@@ -445,7 +445,7 @@ export function App() {
                   type="button"
                   onClick={() => openAuthPage('connection')}
                   title="Backend connection & Demo Sandbox settings"
-                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition sm:inline-flex ${
+                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition md:inline-flex ${
                     service.getMode() === 'supabase'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
                       : 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
@@ -561,7 +561,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => openAuthPage('admin', 'signin')}
-                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs transition sm:inline-flex ${
+                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs transition md:inline-flex ${
                     activeTab === 'auth' && authPortal === 'admin'
                       ? 'border-stone-900 bg-stone-900 text-white'
                       : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'

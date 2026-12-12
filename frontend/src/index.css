@@ -67,25 +67,40 @@ html.dark .bg-\[\#faf8f5\] {
   color: #e7e5e4;
 }
 
-html.dark header.bg-white\/95,
-html.dark header.bg-white\/90,
+html.dark header,
 html.dark footer,
 html.dark .bg-white,
-html.dark .bg-white\/95 {
+html.dark .bg-white\/95,
+html.dark .bg-white\/90,
+html.dark .bg-white\/85 {
   background-color: #131c18 !important;
 }
 
 html.dark .bg-stone-50,
 html.dark .bg-stone-50\/80,
+html.dark .bg-stone-50\/75,
 html.dark .bg-stone-50\/70,
-html.dark .bg-stone-100 {
+html.dark .bg-stone-100,
+html.dark .bg-stone-100\/90,
+html.dark .bg-stone-100\/80,
+html.dark .bg-stone-200\/70 {
   background-color: #192520 !important;
 }
 
 html.dark .border-stone-200,
+html.dark .border-stone-200\/90,
+html.dark .border-stone-200\/80,
 html.dark .border-stone-300,
+html.dark .border-stone-300\/90,
 html.dark .border-stone-100 {
   border-color: #293a33 !important;
+}
+
+html.dark .bg-emerald-900,
+html.dark .bg-stone-900,
+html.dark .bg-amber-800,
+html.dark .bg-sky-800 {
+  color: #ffffff !important;
 }
 
 html.dark .text-stone-900,
