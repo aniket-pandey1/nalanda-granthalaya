@@ -49,6 +49,7 @@ interface LibrarianAdminPageProps {
   onRecordPayment: (fineId: string, amount: number, notes: string) => Promise<void>;
   onWaiveFine: (fineId: string, notes: string) => Promise<void>;
   onRunOverdueScan: () => Promise<{ newlyOverdue: number; finesUpdated: number; expiredHolds: number }>;
+  onOpenAdminLogin?: () => void;
 }
 
 export function LibrarianAdminPage({
@@ -66,6 +67,7 @@ export function LibrarianAdminPage({
   onRecordPayment,
   onWaiveFine,
   onRunOverdueScan,
+  onOpenAdminLogin,
 }: LibrarianAdminPageProps) {
   const [subTab, setSubTab] = useState<'desk' | 'inventory' | 'members' | 'fines'>('desk');
   const [scannerTarget, setScannerTarget] = useState<'checkout' | 'return' | null>(null);
@@ -102,6 +104,15 @@ export function LibrarianAdminPage({
           This workspace requires <code className="font-mono">librarian</code> or{' '}
           <code className="font-mono">admin</code> privileges enforced by PostgreSQL Row-Level Security.
         </p>
+        {onOpenAdminLogin && (
+          <button
+            type="button"
+            onClick={onOpenAdminLogin}
+            className="mt-5 rounded-xl bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-800"
+          >
+            Go to Admin Login
+          </button>
+        )}
       </div>
     );
   }

@@ -2,10 +2,35 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database.ts';
 
 const RUNTIME_CONFIG_KEY = 'alexandria_supabase_runtime_v1';
+const FORCE_DEMO_KEY = 'nalanda_force_demo_v1';
 
 export interface SupabaseRuntimeConfig {
   url: string;
   anonKey: string;
+}
+
+export function isForcedDemoMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(FORCE_DEMO_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setForcedDemoMode(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (enabled) {
+      window.localStorage.setItem(FORCE_DEMO_KEY, 'true');
+    } else {
+      window.localStorage.removeItem(FORCE_DEMO_KEY);
+    }
+    cachedClient = null;
+    cachedKey = '';
+  } catch {
+    // ignore storage restriction
+  }
 }
 
 function decodeJwtRole(token: string): string | null {
@@ -48,6 +73,8 @@ export function getEnvSupabaseConfig(): SupabaseRuntimeConfig | null {
 }
 
 export function getRuntimeSupabaseConfig(): SupabaseRuntimeConfig | null {
+  if (isForcedDemoMode()) return null;
+
   const envCfg = getEnvSupabaseConfig();
   if (envCfg) return envCfg;
 
@@ -76,6 +103,7 @@ export function saveRuntimeSupabaseConfig(config: SupabaseRuntimeConfig | null):
     return;
   }
   assertSafePublicAnonKey(config.anonKey);
+  setForcedDemoMode(false);
   window.localStorage.setItem(
     RUNTIME_CONFIG_KEY,
     JSON.stringify({ url: config.url.trim(), anonKey: config.anonKey.trim() })

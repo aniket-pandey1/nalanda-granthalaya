@@ -30,6 +30,7 @@ interface AnalyticsDashboardPageProps {
   currentMember: Member | null;
   onBulkImportBooks: (books: Book[]) => Promise<number>;
   onUpdateSettings: (next: Partial<LibrarySettings>) => Promise<void>;
+  onOpenAdminLogin?: () => void;
 }
 
 export function AnalyticsDashboardPage({
@@ -38,6 +39,7 @@ export function AnalyticsDashboardPage({
   currentMember,
   onBulkImportBooks,
   onUpdateSettings,
+  onOpenAdminLogin,
 }: AnalyticsDashboardPageProps) {
   const [subTab, setSubTab] = useState<'kpis' | 'audit' | 'bulk' | 'settings'>('kpis');
 
@@ -75,6 +77,15 @@ export function AnalyticsDashboardPage({
         <p className="mt-2 text-sm text-stone-600">
           Operational KPIs, audit logs, bulk imports, and library policy settings require Librarian or Admin privileges.
         </p>
+        {onOpenAdminLogin && (
+          <button
+            type="button"
+            onClick={onOpenAdminLogin}
+            className="mt-5 rounded-xl bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-800"
+          >
+            Go to Admin Login
+          </button>
+        )}
       </div>
     );
   }

@@ -11,6 +11,7 @@
 
 - **Catalog Search & Discovery (`Catalog`)**: Full-text + fuzzy trigram search (`tsvector` + GIN + `pg_trgm`) across genres, formats, publication years, languages, ISBN, and call numbers, pre-seeded with Indian classics (*Godaan (गोदान)*, *Gitanjali (गीतांजलि)*, *Malgudi Days*, *The Discovery of India*, *Wings of Fire*, *The Arthashastra (अर्थशास्त्र)*, *Train to Pakistan*, *Chanakya Neeti (चाणक्य नीति)*) alongside foundational software engineering books.
 - **Patron Self-Service Portal (`My Library`)**: Active loans, borrow requests, due dates, loan renewals, FIFO waitlist holds, synced reading list, and notifications.
+- **Dedicated Authentication Pages (`#login`, `#register`, `#admin-login`, `#connection`)**: Separate full-page portals for **User Login / Register** (with email confirmation status + resend handling and GitHub OAuth), **Admin & Librarian Login** (with post-login PostgreSQL role verification), and **Connection / Demo Sandbox** switching.
 - **Librarian Operations Desk (`Librarian Desk`)**: Approve/decline patron borrow requests, check out and return individual copies (`COPY-1001`..), scan barcodes/ISBNs via camera or USB scanner (`html5-qrcode`), and manage partial payments or fine waivers in `INR`.
 - **Analytics, Audit & System Policies (`Analytics & Policies`)**: SQL-aggregated KPIs, circulation charts, append-only PostgreSQL audit logs, bulk CSV/JSON import-export (`Zod`-validated), and configurable `library_settings` policies (`14`-day loans, `INR 5/day` late fee, `INR 250` cap, `INR 100` block threshold, `48`-hour hold pickup window).
 - **Live Cloud & Local Sandbox Modes (`Supabase Live` / `Demo Sandbox`)**: Connects to cloud Supabase when configured, or allows instant client-side evaluation via the interactive Role Switcher (`Public Guest`, `Patron`, `Librarian`, `Admin`).
@@ -100,7 +101,10 @@ npm run db:reset
 ## Self-Hosting / Fork-to-Deploy Setup
 
 1. **Provision Supabase Free-Tier Project**: Create a project on [supabase.com](https://supabase.com) and run the SQL files in `supabase/migrations/` (`0001`–`0006`).
-2. **Configure Auth Redirects** *(for GitHub OAuth / Magic Link logins)*: Under **Authentication → URL Configuration**, set **Site URL** to your GitHub Pages URL (`https://<username>.github.io/<repo>/`) and allowlist `https://<username>.github.io/<repo>/**` under **Redirect URLs**.
+2. **Configure Auth Redirects & Email Confirmation**:
+   - Under **Authentication → URL Configuration**, set **Site URL** to your GitHub Pages URL (`https://<username>.github.io/<repo>/`) and allowlist `https://<username>.github.io/<repo>/**` under **Redirect URLs**.
+   - Under **Authentication → Providers → Email**, disable **Confirm email** if you want new registrations to sign in immediately without SMTP confirmation links (matching `supabase/config.toml`).
+   - Promote an initial administrator in Supabase SQL Editor (`UPDATE public.members SET role = 'admin' WHERE email = 'you@example.com';`).
 3. **Configure GitHub Variables** (`Settings → Secrets and variables → Actions → Variables`):
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY` *(public publishable or `anon` key only)*

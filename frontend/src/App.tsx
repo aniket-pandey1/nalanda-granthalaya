@@ -4,6 +4,8 @@ import {
   BookMarked,
   Database,
   Library,
+  LogIn,
+  LogOut,
   Menu,
   Shield,
   UserCircle2,
@@ -24,12 +26,12 @@ import {
   type LibraryService,
   type LibrarySnapshot,
 } from './services/libraryService.ts';
-import { isSupabaseConfigured } from './services/supabaseClient.ts';
+import { getSupabaseClient, isSupabaseConfigured } from './services/supabaseClient.ts';
 import { CatalogPage } from './pages/CatalogPage.tsx';
 import { PatronPortalPage } from './pages/PatronPortalPage.tsx';
+import { AuthPage, type AuthPortal, type UserAuthMode } from './pages/AuthPage.tsx';
 import { BookDetailModal } from './components/BookDetailModal.tsx';
 import { BookFormModal } from './components/BookFormModal.tsx';
-import { AuthAndConnectionModal } from './components/AuthAndConnectionModal.tsx';
 
 const LibrarianAdminPage = lazy(() =>
   import('./pages/LibrarianAdminPage.tsx').then((m) => ({
@@ -43,7 +45,53 @@ const AnalyticsDashboardPage = lazy(() =>
   }))
 );
 
-type NavTab = 'catalog' | 'patron' | 'desk' | 'analytics';
+type NavTab = 'catalog' | 'patron' | 'desk' | 'analytics' | 'auth';
+
+interface RouteState {
+  tab: NavTab;
+  portal: AuthPortal;
+  userMode: UserAuthMode;
+}
+
+function parseHashRoute(hashStr: string): RouteState | null {
+  const cleaned = hashStr.replace(/^#\/?/, '').trim().toLowerCase();
+  if (!cleaned || cleaned.includes('access_token=') || cleaned.includes('error=')) {
+    return null;
+  }
+  switch (cleaned) {
+    case 'catalog':
+      return { tab: 'catalog', portal: 'user', userMode: 'signin' };
+    case 'my-library':
+    case 'patron':
+      return { tab: 'patron', portal: 'user', userMode: 'signin' };
+    case 'desk':
+      return { tab: 'desk', portal: 'admin', userMode: 'signin' };
+    case 'analytics':
+      return { tab: 'analytics', portal: 'admin', userMode: 'signin' };
+    case 'login':
+    case 'user-login':
+    case 'auth':
+      return { tab: 'auth', portal: 'user', userMode: 'signin' };
+    case 'register':
+      return { tab: 'auth', portal: 'user', userMode: 'signup' };
+    case 'admin-login':
+      return { tab: 'auth', portal: 'admin', userMode: 'signin' };
+    case 'connection':
+      return { tab: 'auth', portal: 'connection', userMode: 'signin' };
+    default:
+      return null;
+  }
+}
+
+function buildHashForRoute(tab: NavTab, portal: AuthPortal, userMode: UserAuthMode): string {
+  if (tab === 'catalog') return '#catalog';
+  if (tab === 'patron') return '#my-library';
+  if (tab === 'desk') return '#desk';
+  if (tab === 'analytics') return '#analytics';
+  if (portal === 'admin') return '#admin-login';
+  if (portal === 'connection') return '#connection';
+  return userMode === 'signup' ? '#register' : '#login';
+}
 
 function createService(): LibraryService {
   return isSupabaseConfigured()
@@ -52,8 +100,15 @@ function createService(): LibraryService {
 }
 
 export function App() {
+  const initialRoute =
+    typeof window !== 'undefined' ? parseHashRoute(window.location.hash) : null;
+
   const [service, setService] = useState<LibraryService>(() => createService());
-  const [activeTab, setActiveTab] = useState<NavTab>('catalog');
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRoute?.tab ?? 'catalog');
+  const [authPortal, setAuthPortal] = useState<AuthPortal>(initialRoute?.portal ?? 'user');
+  const [userAuthMode, setUserAuthMode] = useState<UserAuthMode>(
+    initialRoute?.userMode ?? 'signin'
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
@@ -67,7 +122,50 @@ export function App() {
   const [bookFormTarget, setBookFormTarget] = useState<Book | null | undefined>(
     undefined
   );
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const navigateTo = useCallback(
+    (tab: NavTab, portal: AuthPortal = authPortal, userMode: UserAuthMode = userAuthMode) => {
+      setActiveTab(tab);
+      setAuthPortal(portal);
+      setUserAuthMode(userMode);
+      setMobileMenuOpen(false);
+      if (typeof window !== 'undefined') {
+        const nextHash = buildHashForRoute(tab, portal, userMode);
+        if (window.location.hash !== nextHash) {
+          window.history.pushState(null, '', nextHash);
+        }
+      }
+    },
+    [authPortal, userAuthMode]
+  );
+
+  const openAuthPage = useCallback(
+    (portal: AuthPortal = 'user', userMode: UserAuthMode = 'signin') => {
+      setSelectedBookId(null);
+      navigateTo('auth', portal, userMode);
+    },
+    [navigateTo]
+  );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const h = window.location.hash;
+      if (!h || h === '#') {
+        setActiveTab('catalog');
+        setMobileMenuOpen(false);
+        return;
+      }
+      const parsed = parseHashRoute(h);
+      if (parsed) {
+        setActiveTab(parsed.tab);
+        setAuthPortal(parsed.portal);
+        setUserAuthMode(parsed.userMode);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const refreshAll = useCallback(
     async (svc: LibraryService = service, activeFilters: CatalogFilterState = filters) => {
@@ -100,8 +198,22 @@ export function App() {
   }, [refreshAll]);
 
   useEffect(() => {
+    if (service.getMode() !== 'supabase') return;
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const {
+      data: { subscription },
+    } = sb.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        void refreshAll(service, filters);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [service, filters, refreshAll]);
+
+  useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [activeTab]);
+  }, [activeTab, authPortal]);
 
   const localEngine = useMemo(() => {
     if (!snapshot) return null;
@@ -187,24 +299,36 @@ export function App() {
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-900 text-white shadow-sm">
+            <button
+              type="button"
+              onClick={() => navigateTo('catalog')}
+              aria-label="Go to Catalog home"
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-900 text-white shadow-sm transition hover:bg-emerald-800"
+            >
               <Library className="h-5 w-5" aria-hidden="true" />
-            </div>
+            </button>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-serif-display text-lg font-bold text-stone-900">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('catalog')}
+                  className="font-serif-display text-lg font-bold text-stone-900 hover:text-emerald-900"
+                >
                   {snapshot?.library_settings.library_name ?? 'Nalanda Library'}
-                </span>
-                <span
-                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAuthPage('connection')}
+                  title="Backend connection & Demo Sandbox settings"
+                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition sm:inline-flex ${
                     service.getMode() === 'supabase'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                      : 'border-amber-200 bg-amber-50 text-amber-900'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                      : 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
                   }`}
                 >
                   <Database className="h-3 w-3" aria-hidden="true" />
                   {service.getMode() === 'supabase' ? 'Supabase Live' : 'Demo Sandbox'}
-                </span>
+                </button>
               </div>
               <p className="hidden text-xs text-stone-500 md:block">
                 {snapshot?.library_settings.library_tagline ??
@@ -213,7 +337,7 @@ export function App() {
             </div>
           </div>
 
-          <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
+          <nav aria-label="Primary navigation" className="hidden items-center gap-1 lg:flex">
             {(
               [
                 ['catalog', 'Catalog', BookMarked, true],
@@ -227,7 +351,7 @@ export function App() {
                 <button
                   key={tabId}
                   type="button"
-                  onClick={() => setActiveTab(tabId)}
+                  onClick={() => navigateTo(tabId)}
                   className={`relative inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                     activeTab === tabId
                       ? 'bg-emerald-900 text-white shadow-sm'
@@ -246,23 +370,76 @@ export function App() {
           </nav>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50"
-            >
-              <UserCircle2 className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-              <span className="max-w-48 truncate">
-                {currentMember ? `${currentMember.full_name} (${currentMember.role})` : 'Sign In / Role'}
-              </span>
-            </button>
+            {currentMember ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openAuthPage(
+                      currentMember.role === 'admin' || currentMember.role === 'librarian'
+                        ? 'admin'
+                        : 'user'
+                    )
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50"
+                >
+                  <UserCircle2 className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                  <span className="max-w-44 truncate">
+                    {currentMember.full_name} ({currentMember.role})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await service.signOut();
+                    if (activeTab === 'desk' || activeTab === 'analytics') {
+                      navigateTo('catalog');
+                    }
+                    await refreshAll();
+                  }}
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="hidden items-center gap-1 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 sm:inline-flex"
+                >
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  <span className="sr-only sm:not-sr-only">Sign Out</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openAuthPage('user', 'signin')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-xs transition ${
+                    activeTab === 'auth' && authPortal === 'user'
+                      ? 'border-emerald-900 bg-emerald-900 text-white'
+                      : 'border-stone-300 bg-white text-stone-800 hover:bg-stone-50'
+                  }`}
+                >
+                  <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                  User Login / Register
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAuthPage('admin', 'signin')}
+                  className={`hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-xs transition sm:inline-flex ${
+                    activeTab === 'auth' && authPortal === 'admin'
+                      ? 'border-stone-900 bg-stone-900 text-white'
+                      : 'border-stone-300 bg-stone-50 text-stone-800 hover:bg-stone-100'
+                  }`}
+                >
+                  <Shield className="h-3.5 w-3.5 text-emerald-900" aria-hidden="true" />
+                  Admin Login
+                </button>
+              </>
+            )}
 
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Toggle mobile menu"
               aria-expanded={mobileMenuOpen}
-              className="rounded-xl border border-stone-300 p-2 text-stone-700 md:hidden"
+              className="rounded-xl border border-stone-300 p-2 text-stone-700 lg:hidden"
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
@@ -273,7 +450,7 @@ export function App() {
         {mobileMenuOpen && (
           <nav
             aria-label="Mobile navigation"
-            className="flex flex-col gap-1 border-t border-stone-200 bg-white px-4 py-3 md:hidden"
+            className="flex flex-col gap-1 border-t border-stone-200 bg-white px-4 py-3 lg:hidden"
           >
             {(
               [
@@ -288,10 +465,7 @@ export function App() {
                 <button
                   key={tabId}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(tabId);
-                    setMobileMenuOpen(false);
-                  }}
+                  onClick={() => navigateTo(tabId)}
                   className={`rounded-lg px-3 py-2 text-left text-sm font-medium ${
                     activeTab === tabId
                       ? 'bg-emerald-900 text-white'
@@ -301,6 +475,45 @@ export function App() {
                   {label}
                 </button>
               ))}
+            <div className="my-1 border-t border-stone-200 pt-2 flex flex-col gap-1">
+              {!currentMember ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openAuthPage('user', 'signin')}
+                    className="rounded-lg px-3 py-2 text-left text-sm font-medium text-stone-800 hover:bg-stone-100"
+                  >
+                    User Login / Register
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthPage('admin', 'signin')}
+                    className="rounded-lg px-3 py-2 text-left text-sm font-medium text-stone-800 hover:bg-stone-100"
+                  >
+                    Admin Login
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await service.signOut();
+                    navigateTo('catalog');
+                    await refreshAll();
+                  }}
+                  className="rounded-lg px-3 py-2 text-left text-sm font-medium text-rose-700 hover:bg-rose-50"
+                >
+                  Sign Out ({currentMember.full_name})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openAuthPage('connection')}
+                className="rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-600 hover:bg-stone-100"
+              >
+                Connection / Demo Sandbox ({service.getMode() === 'supabase' ? 'Supabase Live' : 'Demo Sandbox'})
+              </button>
+            </div>
           </nav>
         )}
       </header>
@@ -340,7 +553,7 @@ export function App() {
                 onSelectBook={(item) => setSelectedBookId(item.book.id)}
                 onToggleBookmark={async (bookId) => {
                   if (!currentMember) {
-                    setAuthModalOpen(true);
+                    openAuthPage('user', 'signin');
                     return;
                   }
                   await service.toggleReadingList(bookId);
@@ -353,7 +566,7 @@ export function App() {
               <PatronPortalPage
                 snapshot={snapshot}
                 currentMember={currentMember}
-                onOpenAuth={() => setAuthModalOpen(true)}
+                onOpenAuth={() => openAuthPage('user', 'signin')}
                 onRenewLoan={async (loanId) => {
                   await service.renewLoan(loanId);
                   await refreshAll();
@@ -387,6 +600,7 @@ export function App() {
                   snapshot={snapshot}
                   currentMember={currentMember}
                   onOpenBookForm={(book) => setBookFormTarget(book)}
+                  onOpenAdminLogin={() => openAuthPage('admin', 'signin')}
                   onSaveBook={async (book) => {
                     await service.upsertBook(book);
                     await refreshAll();
@@ -453,6 +667,7 @@ export function App() {
                     })
                   }
                   currentMember={currentMember}
+                  onOpenAdminLogin={() => openAuthPage('admin', 'signin')}
                   onBulkImportBooks={async (books) => {
                     const count = await service.bulkImportBooks(books);
                     await refreshAll();
@@ -464,6 +679,51 @@ export function App() {
                   }}
                 />
               </Suspense>
+            )}
+
+            {activeTab === 'auth' && (
+              <AuthPage
+                portal={authPortal}
+                userMode={userAuthMode}
+                mode={service.getMode()}
+                currentMember={currentMember}
+                onChangePortal={(portal) => navigateTo('auth', portal, userAuthMode)}
+                onChangeUserMode={(userMode) => navigateTo('auth', 'user', userMode)}
+                onBackToCatalog={() => navigateTo('catalog')}
+                onNavigateAfterLogin={(targetTab) => navigateTo(targetTab)}
+                onSignInPassword={async (email, pw) => {
+                  const member = await service.signInWithPassword(email, pw);
+                  await refreshAll();
+                  return member;
+                }}
+                onSignUpPassword={async (email, pw, name) => {
+                  const outcome = await service.signUpWithPassword(email, pw, name);
+                  if (outcome.sessionCreated) {
+                    await refreshAll();
+                  }
+                  return outcome;
+                }}
+                onResendConfirmation={async (email) => {
+                  await service.resendSignupConfirmation(email);
+                }}
+                onSignInGitHub={async () => {
+                  await service.signInWithGitHubOAuth();
+                  await refreshAll();
+                }}
+                onSignOut={async () => {
+                  await service.signOut();
+                  await refreshAll();
+                }}
+                onSwitchDemoRole={(memberId) => {
+                  service.switchDemoRole?.(memberId);
+                  refreshAll();
+                }}
+                onResetDemoData={() => {
+                  service.resetDemoData?.();
+                  refreshAll();
+                }}
+                onConnectionChanged={handleReconnect}
+              />
             )}
           </>
         )}
@@ -522,10 +782,7 @@ export function App() {
           await refreshAll();
         }}
         onEditBook={(item) => setBookFormTarget(item.book)}
-        onOpenAuth={() => {
-          setSelectedBookId(null);
-          setAuthModalOpen(true);
-        }}
+        onOpenAuth={() => openAuthPage('user', 'signin')}
       />
 
       <BookFormModal
@@ -537,44 +794,6 @@ export function App() {
           await service.upsertBook(book);
           await refreshAll();
         }}
-      />
-
-      <AuthAndConnectionModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        mode={service.getMode()}
-        currentMember={currentMember}
-        onSignInPassword={async (email, pw) => {
-          await service.signInWithPassword(email, pw);
-          await refreshAll();
-        }}
-        onSignUpPassword={async (email, pw, name) => {
-          await service.signUpWithPassword(email, pw, name);
-          await refreshAll();
-        }}
-        onSignInGitHub={async () => {
-          await service.signInWithGitHubOAuth();
-          await refreshAll();
-        }}
-        onSignOut={async () => {
-          await service.signOut();
-          if (activeTab === 'desk' || activeTab === 'analytics') {
-            setActiveTab('catalog');
-          }
-          await refreshAll();
-        }}
-        onSwitchDemoRole={(memberId) => {
-          service.switchDemoRole?.(memberId);
-          if (!memberId && (activeTab === 'desk' || activeTab === 'analytics')) {
-            setActiveTab('catalog');
-          }
-          refreshAll();
-        }}
-        onResetDemoData={() => {
-          service.resetDemoData?.();
-          refreshAll();
-        }}
-        onConnectionChanged={handleReconnect}
       />
     </div>
   );

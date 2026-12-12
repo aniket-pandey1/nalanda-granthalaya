@@ -58,11 +58,18 @@ export interface LibrarySnapshot {
   enrichedCatalog: EnrichedBook[];
 }
 
+export interface SignUpOutcome {
+  sessionCreated: boolean;
+  needsEmailConfirmation: boolean;
+  email: string;
+}
+
 export interface LibraryService {
   getMode(): ConnectionMode;
   getCurrentMember(): Promise<Member | null>;
-  signInWithPassword(email: string, password: string): Promise<void>;
-  signUpWithPassword(email: string, password: string, fullName: string): Promise<void>;
+  signInWithPassword(email: string, password: string): Promise<Member | null>;
+  signUpWithPassword(email: string, password: string, fullName: string): Promise<SignUpOutcome>;
+  resendSignupConfirmation(email: string): Promise<void>;
   signInWithGitHubOAuth(): Promise<void>;
   signOut(): Promise<void>;
   switchDemoRole?(memberId: string | null): void;
@@ -174,30 +181,42 @@ export class DemoLibraryService implements LibraryService {
     return this.currentMemberSync();
   }
 
-  async signInWithPassword(email: string): Promise<void> {
+  async signInWithPassword(email: string, password: string): Promise<Member | null> {
+    if (!password) {
+      throw new Error('Password is required.');
+    }
     const match = this.db.members.find(
       (m) => m.email.toLowerCase() === email.trim().toLowerCase()
     );
     if (!match) {
       throw new Error(
-        `No demo member matches ${email}. Try arundhati@nalanda.in, raghav@nalanda.in, or ananya@nalanda.in.`
+        `No demo member matches ${email}. Try arundhati@nalanda.in (Admin), raghav@nalanda.in (Librarian), or ananya@nalanda.in (Patron).`
       );
     }
     this.switchDemoRole(match.id);
+    return match;
   }
 
-  async signUpWithPassword(email: string, _password: string, fullName: string): Promise<void> {
+  async signUpWithPassword(
+    email: string,
+    password: string,
+    fullName: string
+  ): Promise<SignUpOutcome> {
+    if (password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
     const existing = this.db.members.find(
       (m) => m.email.toLowerCase() === email.trim().toLowerCase()
     );
     if (existing) throw new Error('Email is already registered.');
     const now = new Date().toISOString();
     const id = generateUuid();
+    const cleanEmail = email.trim().toLowerCase();
     const newMember: Member = {
       id,
       member_code: `MEM-${String(this.db.members.length + 1).padStart(3, '0')}`,
-      full_name: fullName.trim() || email.split('@')[0]!,
-      email: email.trim(),
+      full_name: fullName.trim() || cleanEmail.split('@')[0]!,
+      email: cleanEmail,
       phone: '',
       github_username: null,
       role: 'patron',
@@ -212,6 +231,15 @@ export class DemoLibraryService implements LibraryService {
       audit_logs: appendAudit(this.db, id, 'INSERT', 'members', id, { new: newMember }, now),
     });
     this.switchDemoRole(id);
+    return {
+      sessionCreated: true,
+      needsEmailConfirmation: false,
+      email: cleanEmail,
+    };
+  }
+
+  async resendSignupConfirmation(): Promise<void> {
+    // Demo Sandbox accounts are immediately active
   }
 
   async signInWithGitHubOAuth(): Promise<void> {
@@ -641,6 +669,11 @@ export class SupabaseLibraryService implements LibraryService {
     return 'supabase';
   }
 
+  private getAuthRedirectUrl(): string | undefined {
+    if (typeof window === 'undefined') return undefined;
+    return `${window.location.origin}${window.location.pathname}`;
+  }
+
   async getCurrentMember(): Promise<Member | null> {
     const sb = this.client();
     const { data: userData } = await sb.auth.getUser();
@@ -651,21 +684,80 @@ export class SupabaseLibraryService implements LibraryService {
       .eq('id', userData.user.id)
       .maybeSingle();
     if (error) throw new Error(error.message);
-    return (data as Member | null) ?? null;
+    if (data) return data as Member;
+
+    const fallbackCode = `MEM-${userData.user.id.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+    const meta = (userData.user.user_metadata ?? {}) as Record<string, unknown>;
+    const fullName =
+      String(meta.full_name ?? meta.name ?? meta.user_name ?? '').trim() ||
+      (userData.user.email?.split('@')[0] ?? 'Reader');
+    const { data: created, error: insertErr } = await (sb.from('members') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: Member; error: { message: string } | null }> } };
+    })
+      .insert({
+        id: userData.user.id,
+        member_code: fallbackCode,
+        full_name: fullName,
+        email: userData.user.email ?? `${fallbackCode}@users.noreply.library.local`,
+        github_username: typeof meta.user_name === 'string' ? meta.user_name : null,
+        role: 'patron',
+        status: 'Active',
+      })
+      .select()
+      .single();
+    if (insertErr) throw new Error(insertErr.message);
+    return created;
   }
 
-  async signInWithPassword(email: string, password: string): Promise<void> {
+  async signInWithPassword(email: string, password: string): Promise<Member | null> {
     const sb = this.client();
-    const { error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) throw new Error(error.message);
-  }
-
-  async signUpWithPassword(email: string, password: string, fullName: string): Promise<void> {
-    const sb = this.client();
-    const { error } = await sb.auth.signUp({
-      email,
+    const { data, error } = await sb.auth.signInWithPassword({
+      email: email.trim(),
       password,
-      options: { data: { full_name: fullName } },
+    });
+    if (error) {
+      if (error.message.toLowerCase().includes('email not confirmed')) {
+        throw new Error(
+          'Email not confirmed yet. Check your inbox for the verification link, click "Resend Verification Email" below, or disable "Confirm email" in Supabase Auth Providers -> Email.'
+        );
+      }
+      throw new Error(error.message);
+    }
+    if (!data.session) {
+      throw new Error('Sign in succeeded without an active session. Check email confirmation.');
+    }
+    return this.getCurrentMember();
+  }
+
+  async signUpWithPassword(
+    email: string,
+    password: string,
+    fullName: string
+  ): Promise<SignUpOutcome> {
+    const sb = this.client();
+    const cleanEmail = email.trim();
+    const { data, error } = await sb.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: {
+        data: { full_name: fullName.trim() },
+        emailRedirectTo: this.getAuthRedirectUrl(),
+      },
+    });
+    if (error) throw new Error(error.message);
+    return {
+      sessionCreated: Boolean(data.session),
+      needsEmailConfirmation: Boolean(data.user && !data.session),
+      email: data.user?.email ?? cleanEmail,
+    };
+  }
+
+  async resendSignupConfirmation(email: string): Promise<void> {
+    const sb = this.client();
+    const { error } = await sb.auth.resend({
+      type: 'signup',
+      email: email.trim(),
+      options: { emailRedirectTo: this.getAuthRedirectUrl() },
     });
     if (error) throw new Error(error.message);
   }
@@ -674,7 +766,7 @@ export class SupabaseLibraryService implements LibraryService {
     const sb = this.client();
     const { error } = await sb.auth.signInWithOAuth({
       provider: 'github',
-      options: { redirectTo: window.location.href },
+      options: { redirectTo: this.getAuthRedirectUrl() },
     });
     if (error) throw new Error(error.message);
   }
