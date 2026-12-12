@@ -84,8 +84,7 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_books_search_tsv ON public.books;
-CREATE TRIGGER trg_books_search_tsv
+CREATE OR REPLACE TRIGGER trg_books_search_tsv
   BEFORE INSERT OR UPDATE ON public.books
   FOR EACH ROW
   EXECUTE FUNCTION public.books_update_search_tsv();
@@ -157,7 +156,7 @@ CREATE TABLE IF NOT EXISTS public.fines (
   member_id UUID NOT NULL REFERENCES public.members(id) ON DELETE RESTRICT,
   amount NUMERIC(10, 2) NOT NULL CHECK (amount >= 0),
   paid_amount NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
-  currency TEXT NOT NULL DEFAULT 'USD',
+  currency TEXT NOT NULL DEFAULT 'INR',
   status public.fine_status NOT NULL DEFAULT 'Unpaid',
   assessed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   settled_at TIMESTAMPTZ,

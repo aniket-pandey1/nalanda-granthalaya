@@ -37,8 +37,7 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
-CREATE TRIGGER on_auth_user_created
+CREATE OR REPLACE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW
   EXECUTE FUNCTION private.handle_new_auth_user();
@@ -74,8 +73,7 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_protect_member_columns ON public.members;
-CREATE TRIGGER trg_protect_member_columns
+CREATE OR REPLACE TRIGGER trg_protect_member_columns
   BEFORE UPDATE ON public.members
   FOR EACH ROW
   EXECUTE FUNCTION private.protect_member_privileged_columns();
@@ -116,32 +114,25 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_audit_books ON public.books;
-CREATE TRIGGER trg_audit_books AFTER INSERT OR UPDATE OR DELETE ON public.books
+CREATE OR REPLACE TRIGGER trg_audit_books AFTER INSERT OR UPDATE OR DELETE ON public.books
   FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
-DROP TRIGGER IF EXISTS trg_audit_copies ON public.copies;
-CREATE TRIGGER trg_audit_copies AFTER INSERT OR UPDATE OR DELETE ON public.copies
+CREATE OR REPLACE TRIGGER trg_audit_copies AFTER INSERT OR UPDATE OR DELETE ON public.copies
   FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
-DROP TRIGGER IF EXISTS trg_audit_members ON public.members;
-CREATE TRIGGER trg_audit_members AFTER INSERT OR UPDATE OR DELETE ON public.members
+CREATE OR REPLACE TRIGGER trg_audit_members AFTER INSERT OR UPDATE OR DELETE ON public.members
   FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
-DROP TRIGGER IF EXISTS trg_audit_loans ON public.loans;
-CREATE TRIGGER trg_audit_loans AFTER INSERT OR UPDATE OR DELETE ON public.loans
+CREATE OR REPLACE TRIGGER trg_audit_loans AFTER INSERT OR UPDATE OR DELETE ON public.loans
   FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
-DROP TRIGGER IF EXISTS trg_audit_reservations ON public.reservations;
-CREATE TRIGGER trg_audit_reservations AFTER INSERT OR UPDATE OR DELETE ON public.reservations
+CREATE OR REPLACE TRIGGER trg_audit_reservations AFTER INSERT OR UPDATE OR DELETE ON public.reservations
   FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
-DROP TRIGGER IF EXISTS trg_audit_fines ON public.fines;
-CREATE TRIGGER trg_audit_fines AFTER INSERT OR UPDATE OR DELETE ON public.fines
+CREATE OR REPLACE TRIGGER trg_audit_fines AFTER INSERT OR UPDATE OR DELETE ON public.fines
   FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
-DROP TRIGGER IF EXISTS trg_audit_settings ON public.library_settings;
-CREATE TRIGGER trg_audit_settings AFTER UPDATE ON public.library_settings
+CREATE OR REPLACE TRIGGER trg_audit_settings AFTER UPDATE ON public.library_settings
   FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
 -- 4. Full-Text + Trigram Search RPC (anonymized copy counts & next available date safe for anon)
