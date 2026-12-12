@@ -174,20 +174,20 @@ export function AnalyticsDashboardPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-serif-display text-2xl font-bold text-stone-900">
-            Visleshan, Lekha & Granthalaya Niyam
+            Analytics, Audit & System Policies
           </h1>
           <p className="text-sm text-stone-600">
-            Karya suchak (KPI), lekha itihas, thok aayat-niryat aur granthalaya niyamavali.
+            SQL-aggregated KPIs, tamper-evident PostgreSQL audit trail, bulk import/export, and policy rules.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           {(
             [
-              ['kpis', 'Karya Suchak (KPIs)', BarChart3],
-              ['audit', 'Lekha Itihas (Audit)', History],
-              ['bulk', 'Thok Aayat / Niryat', FileSpreadsheet],
-              ['settings', 'Granthalaya Niyamavali', Settings],
+              ['kpis', 'Operational KPIs', BarChart3],
+              ['audit', 'Audit Trail', History],
+              ['bulk', 'Bulk Import / Export', FileSpreadsheet],
+              ['settings', 'Library Policies', Settings],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -223,36 +223,36 @@ export function AnalyticsDashboardPage({
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div className="rounded-2xl border border-stone-200 bg-white p-4">
-              <p className="text-xs font-medium text-stone-500">Sakriya Pustakein / Pratiyan</p>
+              <p className="text-xs font-medium text-stone-500">Active Titles / Copies</p>
               <p className="mt-1 text-2xl font-bold text-stone-900">
                 {kpis.active_titles}{' '}
                 <span className="text-sm font-normal text-stone-500">/ {kpis.total_copies}</span>
               </p>
             </div>
             <div className="rounded-2xl border border-stone-200 bg-white p-4">
-              <p className="text-xs font-medium text-stone-500">Chalu Vitran & Vilambit %</p>
+              <p className="text-xs font-medium text-stone-500">Active Loans & Overdue %</p>
               <p className="mt-1 text-2xl font-bold text-stone-900">
                 {kpis.active_loans}{' '}
                 <span className="text-sm font-normal text-rose-700">
-                  ({kpis.overdue_rate_percent}% vilambit)
+                  ({kpis.overdue_rate_percent}% overdue)
                 </span>
               </p>
             </div>
             <div className="rounded-2xl border border-stone-200 bg-white p-4">
-              <p className="text-xs font-medium text-stone-500">Bakaya / Vasoola Shulk</p>
+              <p className="text-xs font-medium text-stone-500">Unpaid / Collected Fines</p>
               <p className="mt-1 text-xl font-bold text-stone-900">
                 {snapshot.library_settings.currency} {kpis.unpaid_fine_balance.toFixed(2)}{' '}
                 <span className="text-xs font-normal text-emerald-800">
-                  ({kpis.collected_fine_total.toFixed(2)} vasoola)
+                  ({kpis.collected_fine_total.toFixed(2)} paid)
                 </span>
               </p>
             </div>
             <div className="rounded-2xl border border-stone-200 bg-white p-4">
-              <p className="text-xs font-medium text-stone-500">Sakriya Sadasya / Pratiksha</p>
+              <p className="text-xs font-medium text-stone-500">Active Members / Holds</p>
               <p className="mt-1 text-2xl font-bold text-stone-900">
                 {kpis.active_members}{' '}
                 <span className="text-sm font-normal text-amber-800">
-                  ({kpis.pending_holds} pratiksha)
+                  ({kpis.pending_holds} holds)
                 </span>
               </p>
             </div>
@@ -263,16 +263,16 @@ export function AnalyticsDashboardPage({
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-stone-900">
-                  Masik Vitran Pravah
+                  Monthly Circulation Trends
                 </h2>
                 <div className="flex items-center gap-3 text-xs">
                   <span className="inline-flex items-center gap-1">
                     <span className="h-2.5 w-2.5 rounded-sm bg-emerald-800" />
-                    Vitran
+                    Checkouts
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="h-2.5 w-2.5 rounded-sm bg-amber-600" />
-                    Wapasi
+                    Returns
                   </span>
                 </div>
               </div>
@@ -346,7 +346,7 @@ export function AnalyticsDashboardPage({
             {/* Top Borrowed Genres */}
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <h2 className="text-base font-semibold text-stone-900">
-                Lokpriya Vishay (Top Genres)
+                Top Borrowed Genres
               </h2>
               <div className="mt-4 space-y-3">
                 {kpis.top_genres.map((g) => (
@@ -354,7 +354,7 @@ export function AnalyticsDashboardPage({
                     <div className="flex justify-between text-xs font-medium text-stone-800">
                       <span>{g.genre}</span>
                       <span className="font-mono">
-                        {g.count} {g.count === 1 ? 'vitran' : 'vitran'}
+                        {g.count} {g.count === 1 ? 'loan' : 'loans'}
                       </span>
                     </div>
                     <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-stone-100">
@@ -373,23 +373,23 @@ export function AnalyticsDashboardPage({
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <h2 className="text-base font-semibold text-stone-900">
-                Prati Sthiti Vitaran ({kpis.total_copies} pratiyan)
+                Inventory Status Distribution ({kpis.total_copies} copies)
               </h2>
               <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
                 <div className="rounded-xl bg-emerald-50 p-3">
-                  <p className="text-emerald-900">Uplabdh</p>
+                  <p className="text-emerald-900">Available</p>
                   <p className="mt-1 text-xl font-bold text-emerald-950">{kpis.available_copies}</p>
                 </div>
                 <div className="rounded-xl bg-sky-50 p-3">
-                  <p className="text-sky-900">Vitarit</p>
+                  <p className="text-sky-900">Checked Out</p>
                   <p className="mt-1 text-xl font-bold text-sky-950">{kpis.checked_out_copies}</p>
                 </div>
                 <div className="rounded-xl bg-amber-50 p-3">
-                  <p className="text-amber-900">Aarakshit</p>
+                  <p className="text-amber-900">Reserved</p>
                   <p className="mt-1 text-xl font-bold text-amber-950">{kpis.reserved_copies}</p>
                 </div>
                 <div className="rounded-xl bg-rose-50 p-3">
-                  <p className="text-rose-900">Marammat</p>
+                  <p className="text-rose-900">Maint. / Lost</p>
                   <p className="mt-1 text-xl font-bold text-rose-950">{kpis.maintenance_or_lost_copies}</p>
                 </div>
               </div>
@@ -397,14 +397,14 @@ export function AnalyticsDashboardPage({
 
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <h2 className="text-base font-semibold text-stone-900">
-                Sarvadhik Padhi Pustakein
+                Most Borrowed Titles
               </h2>
               <ul className="mt-3 divide-y divide-stone-100 text-xs">
                 {kpis.top_books.map((tb) => (
                   <li key={tb.book_id} className="flex items-center justify-between py-2">
                     <span className="font-medium text-stone-900">{tb.title}</span>
                     <StatusBadge tone="emerald">
-                      {tb.loans} vitran
+                      {tb.loans} {tb.loans === 1 ? 'loan' : 'loans'}
                     </StatusBadge>
                   </li>
                 ))}
@@ -424,7 +424,7 @@ export function AnalyticsDashboardPage({
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-base font-semibold text-stone-900">
-                  Lekha Itihas — Audit Trail ({filteredAudits.length})
+                  Append-Only PostgreSQL Audit Trail ({filteredAudits.length})
                 </h2>
                 <div className="flex flex-wrap gap-2">
                   <select
@@ -538,7 +538,7 @@ export function AnalyticsDashboardPage({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="text-base font-semibold text-stone-900">
-              Sangrah Niryat (Export Snapshot)
+              Export Catalog & Inventory Snapshot
             </h2>
             <p className="mt-1 text-xs text-stone-600">
               Download the complete catalog and availability counts as CSV or structured JSON.
@@ -578,7 +578,7 @@ export function AnalyticsDashboardPage({
 
           <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="text-base font-semibold text-stone-900">
-              Thok Aayat (Bulk CSV / JSON Import)
+              Bulk Import Catalog (CSV / JSON with Zod Validation)
             </h2>
             {!isAdmin ? (
               <p className="mt-2 text-xs text-stone-600">
@@ -658,7 +658,7 @@ export function AnalyticsDashboardPage({
       {subTab === 'settings' && (
         <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
           <h2 className="text-base font-semibold text-stone-900">
-            Granthalaya Niyamavali (<code className="font-mono text-xs">library_settings</code>)
+            Configurable Library Policies (<code className="font-mono text-xs">library_settings</code>)
           </h2>
           {!isAdmin ? (
             <p className="mt-2 text-sm text-stone-600">

@@ -20,7 +20,7 @@ import { DEMO_USER_IDS, createInitialDemoDatabase } from '../frontend/src/servic
 describe('Circulation & Eligibility Engine', () => {
   it('checks out an available copy and updates copy status, due date, and audit logs', () => {
     const db = createInitialDemoDatabase('2026-12-12T10:00:00.000Z');
-    const copyId = 'c1111111-1111-4111-8111-111111111001'; // Effective Java PRATI-1001
+    const copyId = 'c1111111-1111-4111-8111-111111111001'; // Effective Java COPY-1001
     const res = checkoutCopy(db, {
       copyId,
       memberId: DEMO_USER_IDS.vikram,
@@ -99,7 +99,7 @@ describe('Circulation & Eligibility Engine', () => {
       ...db,
       library_settings: { ...db.library_settings, max_active_loans: 1 },
     };
-    // Vikram already has 1 active loan (PRATI-1003)
+    // Vikram already has 1 active loan (COPY-1003)
     const check = checkBorrowEligibility(
       cappedDb,
       DEMO_USER_IDS.vikram,
@@ -181,7 +181,7 @@ describe('Circulation & Eligibility Engine', () => {
 
   it('assigns returned copy to next FIFO queued patron and promotes next on cancel', () => {
     const db = createInitialDemoDatabase('2026-12-12T10:00:00.000Z');
-    // Vikram returns PRATI-1003 (DDIA). Meera has Queued hold 33333333-...-3302.
+    // Vikram returns COPY-1003 (DDIA). Meera has Queued hold 33333333-...-3302.
     const ret = returnCopy(db, {
       copyId: 'c1111111-1111-4111-8111-111111111003',
       actorId: DEMO_USER_IDS.librarian,
@@ -195,7 +195,7 @@ describe('Circulation & Eligibility Engine', () => {
       ret.db.copies.find((c) => c.id === 'c1111111-1111-4111-8111-111111111003')?.status
     ).toBe('Reserved');
 
-    // Cancel Ananya's ReadyForPickup hold on PRATI-1004 when no queued holds remain
+    // Cancel Ananya's ReadyForPickup hold on COPY-1004 when no queued holds remain
     const cancelled = cancelHold(ret.db, {
       reservationId: '33333333-3333-4333-8333-333333333301',
       actorId: DEMO_USER_IDS.ananya,

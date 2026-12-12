@@ -24,9 +24,9 @@ interface AuthAndConnectionModalProps {
 }
 
 const DEMO_ACCOUNTS = [
-  { id: null, label: 'Aam Pathak / Guest (Unauthenticated)', role: 'anon' },
+  { id: null, label: 'Public Guest (Unauthenticated)', role: 'anon' },
   { id: DEMO_USER_IDS.ananya, label: 'Ananya Iyer (ananya@nalanda.in)', role: 'patron' },
-  { id: DEMO_USER_IDS.meera, label: 'Meera Chatterjee · Vilambit & Shulk', role: 'patron' },
+  { id: DEMO_USER_IDS.meera, label: 'Meera Chatterjee · Has Overdue & Fine', role: 'patron' },
   { id: DEMO_USER_IDS.librarian, label: 'Raghavendra Kulkarni (raghav@nalanda.in)', role: 'librarian' },
   { id: DEMO_USER_IDS.admin, label: 'Arundhati Deshmukh (arundhati@nalanda.in)', role: 'admin' },
 ];
@@ -121,7 +121,7 @@ export function AuthAndConnectionModal({
           <div className="flex items-center gap-2">
             <KeyRound className="h-5 w-5 text-emerald-800" aria-hidden="true" />
             <h2 id="auth-modal-title" className="text-lg font-semibold text-stone-900">
-              Khata & Supabase Sthiti
+              Account & Supabase Connection
             </h2>
           </div>
           <button
@@ -144,7 +144,7 @@ export function AuthAndConnectionModal({
                 : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
             }`}
           >
-            Pravesh / Bhoomika
+            Sign In / Role
           </button>
           <button
             type="button"
@@ -155,7 +155,7 @@ export function AuthAndConnectionModal({
                 : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
             }`}
           >
-            Supabase Setup
+            Supabase Backend Config
           </button>
         </div>
 
@@ -205,23 +205,23 @@ export function AuthAndConnectionModal({
                   <div className="flex items-center gap-2">
                     <UserCheck className="h-4 w-4 text-amber-900" aria-hidden="true" />
                     <span className="text-sm font-semibold text-amber-950">
-                      Abhyas Sandbox Bhoomika (Role Switcher)
+                      Interactive Local Sandbox Role Switcher
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
                       onResetDemoData();
-                      setInfo('Abhyas sandbox database punarsthaapit ho gaya.');
+                      setInfo('Demo sandbox database reset to initial seed state.');
                     }}
                     className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
                   >
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Beej Punarsthaapit
+                    Reset Seed
                   </button>
                 </div>
                 <p className="mt-1 text-xs text-amber-900">
-                  Guest, Pathak, Granthpal aur Prashasak bhoomika badal kar RLS suraksha aur karyapranali parikshan karein.
+                  Switch active user to test PostgreSQL RLS boundaries across Guest, Patron, Librarian, and Admin views.
                 </p>
                 <div className="mt-3 grid gap-2">
                   {DEMO_ACCOUNTS.map((acct) => {

@@ -190,20 +190,20 @@ export function LibrarianAdminPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-serif-display text-2xl font-bold text-stone-900">
-            Granthpal Karya Kaksh
+            Librarian Operations Desk
           </h1>
           <p className="text-sm text-stone-600">
-            Pustak vitran, sangrah prabandhan, sadasya suchi aur shulk khata (PostgreSQL RPC).
+            Atomic PostgreSQL RPC circulation, multi-copy inventory, patron directory, and fine ledger.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           {(
             [
-              ['desk', 'Vitran & Aavedan', ArrowLeftRight],
-              ['inventory', 'Sangrah & Pratiyan', Layers],
-              ['members', 'Sadasya Suchi', Users],
-              ['fines', 'Shulk Khata', Coins],
+              ['desk', 'Checkout & Requests', ArrowLeftRight],
+              ['inventory', 'Catalog & Copies', Layers],
+              ['members', 'Members', Users],
+              ['fines', 'Fines Ledger', Coins],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -247,7 +247,7 @@ export function LibrarianAdminPage({
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-stone-900">
-                  Pustak Vitran (<code className="font-mono text-xs">checkout_copy</code>)
+                  Direct Desk Checkout (<code className="font-mono text-xs">checkout_copy</code>)
                 </h2>
                 <button
                   type="button"
@@ -255,7 +255,7 @@ export function LibrarianAdminPage({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50"
                 >
                   <QrCode className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
-                  Barcode Scan
+                  Scan Barcode
                 </button>
               </div>
 
@@ -328,7 +328,7 @@ export function LibrarianAdminPage({
                   }
                   className="w-full rounded-xl bg-emerald-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
-                  Prati Jaari Karein
+                  Issue Copy
                 </button>
               </form>
             </section>
@@ -337,7 +337,7 @@ export function LibrarianAdminPage({
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-stone-900">
-                  Pustak Wapasi (<code className="font-mono text-xs">return_copy</code>)
+                  Return Copy (<code className="font-mono text-xs">return_copy</code>)
                 </h2>
                 <button
                   type="button"
@@ -345,7 +345,7 @@ export function LibrarianAdminPage({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50"
                 >
                   <QrCode className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
-                  Barcode Scan
+                  Scan Barcode
                 </button>
               </div>
 
@@ -406,7 +406,7 @@ export function LibrarianAdminPage({
                   disabled={busy || !returnCopyId}
                   className="w-full rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50"
                 >
-                  Wapasi Darj Karein
+                  Process Return
                 </button>
               </form>
             </section>
@@ -415,11 +415,11 @@ export function LibrarianAdminPage({
           {/* Pending Borrow Requests Queue */}
           <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="text-base font-semibold text-stone-900">
-              Pathak Aavedan Suchi ({pendingRequests.length})
+              Patron Borrow Requests Queue ({pendingRequests.length})
             </h2>
             {pendingRequests.length === 0 ? (
               <p className="mt-2 text-sm text-stone-600">
-                Sabhi pathak aavedan poore ho chuke hain.
+                All patron borrow requests have been processed.
               </p>
             ) : (
               <div className="mt-3 overflow-x-auto">
@@ -505,7 +505,7 @@ export function LibrarianAdminPage({
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-stone-900">
-              Sangrah & Pratiyan ({snapshot.books.length} pustakein · {snapshot.copies.length} pratiyan)
+              Catalog & Multi-Copy Inventory ({snapshot.books.length} titles · {snapshot.copies.length} copies)
             </h2>
             <button
               type="button"
@@ -513,7 +513,7 @@ export function LibrarianAdminPage({
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
             >
               <BookPlus className="h-4 w-4" aria-hidden="true" />
-              Nayi Pustak Jodein
+              Add Book Title
             </button>
           </div>
 
@@ -693,7 +693,7 @@ export function LibrarianAdminPage({
                                 onSubmit={(e) => {
                                   e.preventDefault();
                                   const nextNum = snapshot.copies.length + 1001;
-                                  const code = newCopyCode.trim() || `PRATI-${nextNum}`;
+                                  const code = newCopyCode.trim() || `COPY-${nextNum}`;
                                   const bar =
                                     newBarcode.trim() ||
                                     `${book.isbn_13 || '999000'}-${String(bookCopies.length + 1).padStart(2, '0')}`;
@@ -771,13 +771,13 @@ export function LibrarianAdminPage({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-base font-semibold text-stone-900">
-              Sadasya Suchi ({filteredMembers.length})
+              Member Directory ({filteredMembers.length})
             </h2>
             <input
               type="search"
               value={memberSearch}
               onChange={(e) => setMemberSearch(e.target.value)}
-              placeholder="Sadasya naam, code ya email khojen..."
+              placeholder="Filter members by name, code, or email..."
               className="w-72 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm"
             />
           </div>
@@ -883,7 +883,7 @@ export function LibrarianAdminPage({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <h2 className="text-base font-semibold text-stone-900">
-                Shulk Khata & Vilambit Mulyankan
+                Fine Ledger & Overdue Assessment
               </h2>
               <select
                 aria-label="Filter fines by status"
@@ -893,10 +893,10 @@ export function LibrarianAdminPage({
                 }
                 className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
               >
-                <option value="all">Sabhi Shulk</option>
-                <option value="Unpaid">Bakaya (Unpaid)</option>
-                <option value="Paid">Bhugtan (Paid)</option>
-                <option value="Waived">Maaf (Waived)</option>
+                <option value="all">All Fines</option>
+                <option value="Unpaid">Unpaid</option>
+                <option value="Paid">Paid</option>
+                <option value="Waived">Waived</option>
               </select>
             </div>
 
@@ -909,14 +909,14 @@ export function LibrarianAdminPage({
                     const res = await onRunOverdueScan();
                     setBanner({
                       tone: 'ok',
-                      text: `Vilambit jaanch poori: ${res.newlyOverdue} nayi vilambit, ${res.finesUpdated} shulk update, ${res.expiredHolds} aarakshan samapt.`,
+                      text: `Overdue cron completed: ${res.newlyOverdue} newly overdue, ${res.finesUpdated} fine(s) updated, ${res.expiredHolds} expired hold(s).`,
                     });
                   }, 'Daily overdue scan completed.')
                 }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-stone-800"
               >
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                Vilambit Jaanch Chalayein
+                Run Overdue Scan Now
               </button>
             )}
           </div>

@@ -6,7 +6,7 @@ export const LibrarySettingsSchema = z.object({
   library_tagline: z
     .string()
     .max(250)
-    .default('Sarva-Janata Gyan Sangrah · GitHub + Supabase PostgreSQL'),
+    .default('Open Community Library · GitHub Pages + Supabase PostgreSQL'),
   loan_period_days: z.number().int().min(1).max(180).default(14),
   max_active_loans: z.number().int().min(1).max(50).default(5),
   max_renewals: z.number().int().min(0).max(20).default(2),

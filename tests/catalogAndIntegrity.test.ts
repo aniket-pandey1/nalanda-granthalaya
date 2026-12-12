@@ -24,7 +24,7 @@ describe('Catalog Search, Facets, KPIs & Referential Integrity', () => {
         {
           ...db.copies[0]!,
           id: 'c9999999-9999-4999-8999-999999999999',
-          copy_code: 'PRATI-BAD',
+          copy_code: 'COPY-BAD',
           barcode: 'BAD-BARCODE',
           book_id: '99999999-9999-4999-8999-999999999999',
         },
