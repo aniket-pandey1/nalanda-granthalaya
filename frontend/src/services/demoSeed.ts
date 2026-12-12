@@ -59,7 +59,7 @@ export const DEMO_USER_IDS = {
 export function createInitialDemoDatabase(referenceNowIso = new Date().toISOString()): LibraryDatabase {
   const today = toISODate(referenceNowIso);
 
-  const books: LibraryDatabase['books'] = [
+  const rawBooks: Array<Omit<LibraryDatabase['books'][number], 'digital_url'> & { digital_url?: string }> = [
     {
       id: '11111111-1111-4111-8111-111111111101',
       isbn_13: '9780134685991',
@@ -314,6 +314,14 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
     },
   ];
 
+  const books: LibraryDatabase['books'] = rawBooks.map((b) => ({
+    ...b,
+    digital_url:
+      b.id === '11111111-1111-4111-8111-111111111112'
+        ? 'https://eloquentjavascript.net/'
+        : b.digital_url ?? '',
+  }));
+
   const copies: LibraryDatabase['copies'] = [
     { id: 'c1111111-1111-4111-8111-111111111001', copy_code: 'COPY-1001', book_id: '11111111-1111-4111-8111-111111111101', barcode: '9780134685991-01', shelf_location: 'Floor 2 · Technology Wing · A3', condition: 'Good', status: 'Available', acquired_at: '2026-01-12', notes: '' },
     { id: 'c1111111-1111-4111-8111-111111111002', copy_code: 'COPY-1002', book_id: '11111111-1111-4111-8111-111111111101', barcode: '9780134685991-02', shelf_location: 'Floor 2 · Technology Wing · A3', condition: 'New', status: 'CheckedOut', acquired_at: '2026-02-05', notes: '' },
@@ -333,14 +341,14 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
     { id: 'c1111111-1111-4111-8111-111111111016', copy_code: 'COPY-1016', book_id: '11111111-1111-4111-8111-111111111112', barcode: '9781593279509-01', shelf_location: 'Digital Collection · Ebook-12', condition: 'New', status: 'Available', acquired_at: '2026-08-20', notes: '' },
   ];
 
-  const members: LibraryDatabase['members'] = [
-    { id: DEMO_USER_IDS.admin, member_code: 'MEM-001', full_name: 'Arundhati Deshmukh', email: 'arundhati@nalanda.in', phone: '+91-98201-10101', github_username: 'arundhati-admin', role: 'admin', status: 'Active', max_loans_override: 10, notify_email: true, joined_at: '2026-01-01T00:00:00.000Z' },
-    { id: DEMO_USER_IDS.librarian, member_code: 'MEM-002', full_name: 'Raghavendra Kulkarni', email: 'raghav@nalanda.in', phone: '+91-98201-10102', github_username: 'raghav-librarian', role: 'librarian', status: 'Active', max_loans_override: 8, notify_email: true, joined_at: '2026-01-05T00:00:00.000Z' },
-    { id: DEMO_USER_IDS.ananya, member_code: 'MEM-003', full_name: 'Ananya Iyer', email: 'ananya@nalanda.in', phone: '+91-98201-10103', github_username: 'ananya-reader', role: 'patron', status: 'Active', max_loans_override: null, notify_email: true, joined_at: '2026-02-11T00:00:00.000Z' },
-    { id: DEMO_USER_IDS.vikram, member_code: 'MEM-004', full_name: 'Vikramaditya Rao', email: 'vikram@nalanda.in', phone: '+91-98201-10104', github_username: 'vikram-reader', role: 'patron', status: 'Active', max_loans_override: null, notify_email: true, joined_at: '2026-03-19T00:00:00.000Z' },
-    { id: DEMO_USER_IDS.meera, member_code: 'MEM-005', full_name: 'Meera Chatterjee', email: 'meera@nalanda.in', phone: '+91-98201-10105', github_username: 'meera-author', role: 'patron', status: 'Active', max_loans_override: null, notify_email: true, joined_at: '2026-04-22T00:00:00.000Z' },
-    { id: DEMO_USER_IDS.kabir, member_code: 'MEM-006', full_name: 'Kabir Malhotra', email: 'kabir@nalanda.in', phone: '+91-98201-10106', github_username: 'kabir-member', role: 'patron', status: 'Suspended', max_loans_override: null, notify_email: false, joined_at: '2026-01-28T00:00:00.000Z' },
-  ];
+  const members: LibraryDatabase['members'] = ([
+    { id: DEMO_USER_IDS.admin, member_code: 'MEM-001', full_name: 'Arundhati Deshmukh', email: 'arundhati@nalanda.in', phone: '+91-98201-10101', github_username: 'arundhati-admin', role: 'admin' as const, status: 'Active' as const, max_loans_override: 10, notify_email: true, joined_at: '2026-01-01T00:00:00.000Z' },
+    { id: DEMO_USER_IDS.librarian, member_code: 'MEM-002', full_name: 'Raghavendra Kulkarni', email: 'raghav@nalanda.in', phone: '+91-98201-10102', github_username: 'raghav-librarian', role: 'librarian' as const, status: 'Active' as const, max_loans_override: 8, notify_email: true, joined_at: '2026-01-05T00:00:00.000Z' },
+    { id: DEMO_USER_IDS.ananya, member_code: 'MEM-003', full_name: 'Ananya Iyer', email: 'ananya@nalanda.in', phone: '+91-98201-10103', github_username: 'ananya-reader', role: 'patron' as const, status: 'Active' as const, max_loans_override: null, notify_email: true, joined_at: '2026-02-11T00:00:00.000Z' },
+    { id: DEMO_USER_IDS.vikram, member_code: 'MEM-004', full_name: 'Vikramaditya Rao', email: 'vikram@nalanda.in', phone: '+91-98201-10104', github_username: 'vikram-reader', role: 'patron' as const, status: 'Active' as const, max_loans_override: null, notify_email: true, joined_at: '2026-03-19T00:00:00.000Z' },
+    { id: DEMO_USER_IDS.meera, member_code: 'MEM-005', full_name: 'Meera Chatterjee', email: 'meera@nalanda.in', phone: '+91-98201-10105', github_username: 'meera-author', role: 'patron' as const, status: 'Active' as const, max_loans_override: null, notify_email: true, joined_at: '2026-04-22T00:00:00.000Z' },
+    { id: DEMO_USER_IDS.kabir, member_code: 'MEM-006', full_name: 'Kabir Malhotra', email: 'kabir@nalanda.in', phone: '+91-98201-10106', github_username: 'kabir-member', role: 'patron' as const, status: 'Suspended' as const, max_loans_override: null, notify_email: false, joined_at: '2026-01-28T00:00:00.000Z' },
+  ]).map((m) => ({ ...m, reading_goal_yearly: 12 }));
 
   const loans: LibraryDatabase['loans'] = [
     { id: '22222222-2222-4222-8222-222222222201', copy_id: 'c1111111-1111-4111-8111-111111111002', book_id: '11111111-1111-4111-8111-111111111101', member_id: DEMO_USER_IDS.ananya, issued_by: DEMO_USER_IDS.librarian, checkout_date: addDays(today, -10), due_date: addDays(today, 4), returned_date: null, renewal_count: 0, status: 'Active', request_notes: '' },
@@ -410,8 +418,68 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
     reservations,
     fines,
     reading_lists: [
-      { id: '55555555-5555-4555-8555-555555555501', member_id: DEMO_USER_IDS.ananya, book_id: '11111111-1111-4111-8111-111111111101', created_at: referenceNowIso },
-      { id: '55555555-5555-4555-8555-555555555502', member_id: DEMO_USER_IDS.ananya, book_id: '11111111-1111-4111-8111-111111111103', created_at: referenceNowIso },
+      { id: '55555555-5555-4555-8555-555555555501', member_id: DEMO_USER_IDS.ananya, book_id: '11111111-1111-4111-8111-111111111101', shelf: 'reading', created_at: referenceNowIso },
+      { id: '55555555-5555-4555-8555-555555555502', member_id: DEMO_USER_IDS.ananya, book_id: '11111111-1111-4111-8111-111111111103', shelf: 'finished', created_at: referenceNowIso },
+    ],
+    book_reviews: [
+      {
+        id: '77777777-7777-4777-8777-777777777701',
+        book_id: '11111111-1111-4111-8111-111111111101',
+        member_id: DEMO_USER_IDS.vikram,
+        reviewer_name: 'Vikramaditya Rao',
+        rating: 5,
+        review_text: 'Still the clearest practical guide to designing clean APIs, immutability, and generics.',
+        created_at: referenceNowIso,
+        updated_at: referenceNowIso,
+      },
+      {
+        id: '77777777-7777-4777-8777-777777777702',
+        book_id: '11111111-1111-4111-8111-111111111103',
+        member_id: DEMO_USER_IDS.ananya,
+        reviewer_name: 'Ananya Iyer',
+        rating: 5,
+        review_text: 'Deeply inspiring account of curiosity, teamwork, and scientific perseverance.',
+        created_at: referenceNowIso,
+        updated_at: referenceNowIso,
+      },
+    ],
+    book_suggestions: [
+      {
+        id: '88888888-8888-4888-8888-888888888801',
+        requested_by: DEMO_USER_IDS.ananya,
+        requester_name: 'Ananya Iyer',
+        isbn: '9780132350884',
+        title: 'Clean Code: A Handbook of Agile Software Craftsmanship',
+        authors: 'Robert C. Martin',
+        notes: 'Would be great for our weekend engineering reading circle.',
+        status: 'Approved',
+        staff_notes: 'Queued in next procurement batch.',
+        added_book_id: null,
+        created_at: referenceNowIso,
+        updated_at: referenceNowIso,
+      },
+      {
+        id: '88888888-8888-4888-8888-888888888802',
+        requested_by: DEMO_USER_IDS.meera,
+        requester_name: 'Meera Chatterjee',
+        isbn: '9780143451754',
+        title: 'The Ivory Throne',
+        authors: 'Manu S. Pillai',
+        notes: 'Requested for the Indian History wing.',
+        status: 'Pending',
+        staff_notes: '',
+        added_book_id: null,
+        created_at: referenceNowIso,
+        updated_at: referenceNowIso,
+      },
+    ],
+    suggestion_upvotes: [
+      {
+        id: '99999999-9999-4999-8999-999999999901',
+        suggestion_id: '88888888-8888-4888-8888-888888888801',
+        member_id: DEMO_USER_IDS.vikram,
+        created_at: referenceNowIso,
+      },
     ],
     notifications: [
       {
@@ -447,6 +515,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
       hold_expiry_hours: 48,
       reminder_days_before_due: 2,
       currency: 'INR',
+      upi_id: 'nalanda.library@upi',
       updated_at: referenceNowIso,
     },
     audit_logs: [

@@ -1,22 +1,60 @@
-import { useEffect, useState } from 'react';
-import { BookPlus, ImageUp, Loader2, Search, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BookPlus,
+  FileUp,
+  ImageUp,
+  Layers,
+  Loader2,
+  QrCode,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import {
   BookFormatSchema,
   BookSchema,
   type Book,
   type BookFormat,
+  type CopyCondition,
 } from '../schemas/index.ts';
 import { generateUuid } from '../domain/dateUtils.ts';
-import { lookupBookByIsbn } from '../services/isbnLookup.ts';
-import { uploadBookCover } from '../services/coverUpload.ts';
+import {
+  lookupBookByIsbn,
+  normalizeIsbn,
+  searchExternalBooks,
+  suggestCallNumber,
+  type IsbnLookupResult,
+} from '../services/isbnLookup.ts';
+import { uploadBookCover, uploadDigitalBookFile } from '../services/coverUpload.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
+import type { InitialCopiesSpec } from '../services/libraryService.ts';
+
+const BarcodeScannerModal = lazy(() =>
+  import('./BarcodeScannerModal.tsx').then((m) => ({
+    default: m.BarcodeScannerModal,
+  }))
+);
+
+export interface BookFormPrefill {
+  title?: string;
+  authors?: string[];
+  isbn_13?: string;
+  isbn_10?: string;
+  synopsis?: string;
+}
 
 interface BookFormModalProps {
   isOpen: boolean;
   initialBook: Book | null;
+  initialPrefill?: BookFormPrefill | null;
+  existingBooks?: Book[];
   useSupabaseStorage: boolean;
   onClose: () => void;
-  onSave: (book: Omit<Book, 'created_at' | 'updated_at'> & { id?: string }) => Promise<void>;
+  onSave: (
+    book: Omit<Book, 'created_at' | 'updated_at'> & { id?: string },
+    initialCopies?: InitialCopiesSpec
+  ) => Promise<void>;
 }
 
 const FORMATS: BookFormat[] = ['Hardcover', 'Paperback', 'Ebook', 'Audiobook', 'Reference'];
@@ -24,11 +62,18 @@ const FORMATS: BookFormat[] = ['Hardcover', 'Paperback', 'Ebook', 'Audiobook', '
 export function BookFormModal({
   isOpen,
   initialBook,
+  initialPrefill,
+  existingBooks = [],
   useSupabaseStorage,
   onClose,
   onSave,
 }: BookFormModalProps) {
+  const [lookupMode, setLookupMode] = useState<'isbn' | 'keyword'>('isbn');
   const [isbnQuery, setIsbnQuery] = useState('');
+  const [keywordQuery, setKeywordQuery] = useState('');
+  const [searchCandidates, setSearchCandidates] = useState<IsbnLookupResult[]>([]);
+  const [scannerOpen, setScannerOpen] = useState(false);
+
   const [title, setTitle] = useState('');
   const [authorsText, setAuthorsText] = useState('');
   const [publisher, setPublisher] = useState('');
@@ -43,11 +88,19 @@ export function BookFormModal({
   const [isbn10, setIsbn10] = useState('');
   const [replacementCost, setReplacementCost] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
+  const [digitalUrl, setDigitalUrl] = useState('');
   const [synopsis, setSynopsis] = useState('');
   const [isArchived, setIsArchived] = useState(false);
 
+  // Initial physical copy stock (only when creating a new title)
+  const [initialCopyCount, setInitialCopyCount] = useState(1);
+  const [initialShelfLocation, setInitialShelfLocation] = useState('Floor 1 · General · A1');
+  const [initialCondition, setInitialCondition] = useState<CopyCondition>('New');
+
   const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupSourceNote, setLookupSourceNote] = useState<string | null>(null);
   const [uploadStats, setUploadStats] = useState<string | null>(null);
+  const [ebookUploadNote, setEbookUploadNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,8 +108,13 @@ export function BookFormModal({
     if (!isOpen) return;
     setError(null);
     setUploadStats(null);
+    setEbookUploadNote(null);
+    setLookupSourceNote(null);
+    setSearchCandidates([]);
+    setScannerOpen(false);
     if (initialBook) {
       setIsbnQuery(initialBook.isbn_13 || initialBook.isbn_10);
+      setKeywordQuery('');
       setTitle(initialBook.title);
       setAuthorsText(initialBook.authors.join(', '));
       setPublisher(initialBook.publisher);
@@ -75,12 +133,15 @@ export function BookFormModal({
           : ''
       );
       setCoverUrl(initialBook.cover_url);
+      setDigitalUrl(initialBook.digital_url ?? '');
       setSynopsis(initialBook.synopsis);
       setIsArchived(initialBook.is_archived);
+      setInitialCopyCount(0);
     } else {
-      setIsbnQuery('');
-      setTitle('');
-      setAuthorsText('');
+      setIsbnQuery(initialPrefill?.isbn_13 ?? initialPrefill?.isbn_10 ?? '');
+      setKeywordQuery(initialPrefill?.title ?? '');
+      setTitle(initialPrefill?.title ?? '');
+      setAuthorsText(initialPrefill?.authors?.join(', ') ?? '');
       setPublisher('');
       setPubYear(String(new Date().getFullYear()));
       setEdition('');
@@ -88,47 +149,91 @@ export function BookFormModal({
       setTagsText('');
       setLanguage('English');
       setFormat('Paperback');
-      setCallNumber('');
-      setIsbn13('');
-      setIsbn10('');
+      setCallNumber(
+        initialPrefill?.authors?.length
+          ? suggestCallNumber(['General'], initialPrefill.authors)
+          : ''
+      );
+      setIsbn13(initialPrefill?.isbn_13 ?? '');
+      setIsbn10(initialPrefill?.isbn_10 ?? '');
       setReplacementCost('');
       setCoverUrl('');
-      setSynopsis('');
+      setDigitalUrl('');
+      setSynopsis(initialPrefill?.synopsis ?? '');
       setIsArchived(false);
+      setInitialCopyCount(1);
+      setInitialShelfLocation('Floor 1 · General · A1');
+      setInitialCondition('New');
     }
-  }, [isOpen, initialBook]);
+  }, [isOpen, initialBook, initialPrefill]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !scannerOpen) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, scannerOpen]);
+
+  const duplicateBook = useMemo(() => {
+    const clean13 = normalizeIsbn(isbn13);
+    const clean10 = normalizeIsbn(isbn10);
+    if (!clean13 && !clean10) return null;
+    return (
+      existingBooks.find(
+        (b) =>
+          b.id !== initialBook?.id &&
+          ((clean13 && b.isbn_13 === clean13) || (clean10 && b.isbn_10 === clean10))
+      ) ?? null
+    );
+  }, [existingBooks, initialBook?.id, isbn13, isbn10]);
 
   if (!isOpen) return null;
 
-  const handleIsbnAutoFill = async () => {
+  const applyLookupMeta = (meta: IsbnLookupResult) => {
+    setTitle(meta.title);
+    setAuthorsText(meta.authors.join(', '));
+    setPublisher(meta.publisher);
+    setPubYear(String(meta.pub_year));
+    setGenresText(meta.genres.join(', '));
+    if (meta.isbn_13) setIsbn13(meta.isbn_13);
+    if (meta.isbn_10) setIsbn10(meta.isbn_10);
+    if (meta.cover_url) setCoverUrl(meta.cover_url);
+    if (meta.synopsis) setSynopsis(meta.synopsis);
+    if (!callNumber.trim()) {
+      setCallNumber(suggestCallNumber(meta.genres, meta.authors));
+    }
+    setLookupSourceNote(`Auto-filled from ${meta.source}`);
+    setSearchCandidates([]);
+  };
+
+  const handleIsbnAutoFill = async (overrideCode?: string) => {
     setLookupBusy(true);
     setError(null);
+    setLookupSourceNote(null);
     try {
-      const meta = await lookupBookByIsbn(isbnQuery || isbn13 || isbn10);
-      setTitle(meta.title);
-      setAuthorsText(meta.authors.join(', '));
-      setPublisher(meta.publisher);
-      setPubYear(String(meta.pub_year));
-      setGenresText(meta.genres.join(', '));
-      setIsbn13(meta.isbn_13);
-      setIsbn10(meta.isbn_10);
-      if (meta.cover_url) setCoverUrl(meta.cover_url);
-      if (meta.synopsis) setSynopsis(meta.synopsis);
-      if (!callNumber.trim()) {
-        const last = meta.authors[0]?.split(/\s+/).pop()?.slice(0, 3).toUpperCase() ?? 'GEN';
-        setCallNumber(`000 ${last}`);
-      }
+      const meta = await lookupBookByIsbn(overrideCode ?? (isbnQuery || isbn13 || isbn10));
+      applyLookupMeta(meta);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ISBN lookup failed.');
+    } finally {
+      setLookupBusy(false);
+    }
+  };
+
+  const handleKeywordSearch = async () => {
+    setLookupBusy(true);
+    setError(null);
+    setLookupSourceNote(null);
+    try {
+      const results = await searchExternalBooks(keywordQuery);
+      setSearchCandidates(results);
+      if (results.length === 0) {
+        setError('No matching titles found in Open Library or Google Books.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'External catalog search failed.');
     } finally {
       setLookupBusy(false);
     }
@@ -152,6 +257,22 @@ export function BookFormModal({
     }
   };
 
+  const handleDigitalUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setEbookUploadNote('Uploading digital edition...');
+    try {
+      const bookId = initialBook?.id ?? generateUuid();
+      const res = await uploadDigitalBookFile(file, bookId, useSupabaseStorage);
+      setDigitalUrl(res.url);
+      setEbookUploadNote(`Attached (${(res.bytes / 1024).toFixed(1)} KB)`);
+    } catch (err) {
+      setEbookUploadNote(null);
+      setError(err instanceof Error ? err.message : 'Digital book upload failed.');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -162,13 +283,15 @@ export function BookFormModal({
     const id = initialBook?.id ?? generateUuid();
 
     const parsedFormat = BookFormatSchema.parse(format);
+    const resolvedCall =
+      callNumber.trim() || suggestCallNumber(genres.length ? genres : ['General'], authors);
     const resolvedCover =
       coverUrl.trim() ||
       makeFallbackCoverDataUrl(
         title.trim() || 'Untitled',
         authors[0] || 'Author',
         genres[0] || 'General',
-        callNumber.trim() || '000'
+        resolvedCall
       );
 
     const candidate = {
@@ -186,7 +309,8 @@ export function BookFormModal({
       format: parsedFormat,
       synopsis: synopsis.trim(),
       cover_url: resolvedCover,
-      call_number: callNumber.trim(),
+      digital_url: digitalUrl.trim(),
+      call_number: resolvedCall,
       replacement_cost: replacementCost.trim() ? Number(replacementCost) : null,
       is_archived: isArchived,
       created_at: initialBook?.created_at ?? new Date().toISOString(),
@@ -200,7 +324,15 @@ export function BookFormModal({
 
     setSaving(true);
     try {
-      await onSave(validation.data);
+      const copiesSpec: InitialCopiesSpec | undefined =
+        !initialBook && initialCopyCount > 0
+          ? {
+              count: initialCopyCount,
+              shelfLocation: initialShelfLocation.trim() || 'Floor 1 · General · A1',
+              condition: initialCondition,
+            }
+          : undefined;
+      await onSave(validation.data, copiesSpec);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save book.');
@@ -221,7 +353,7 @@ export function BookFormModal({
           <div className="flex items-center gap-2">
             <BookPlus className="h-5 w-5 text-emerald-800" aria-hidden="true" />
             <h2 id="book-form-title" className="text-lg font-semibold text-stone-900">
-              {initialBook ? 'Edit Catalog Title' : 'Add New Book Title'}
+              {initialBook ? 'Edit Catalog Title' : 'Add New Book to Catalog'}
             </h2>
           </div>
           <button
@@ -234,34 +366,132 @@ export function BookFormModal({
           </button>
         </div>
 
+        {/* Dual-Source Metadata Lookup (ISBN / Scan Barcode / Title & Author Search) */}
         <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3">
-          <label htmlFor="isbn-lookup" className="block text-xs font-semibold text-stone-700">
-            ISBN Auto-Fill (Open Library API)
-          </label>
-          <div className="mt-1.5 flex gap-2">
-            <input
-              id="isbn-lookup"
-              type="text"
-              value={isbnQuery}
-              onChange={(e) => setIsbnQuery(e.target.value)}
-              placeholder="Enter 10 or 13 digit ISBN (e.g. 9780134685991)"
-              className="flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-mono"
-            />
-            <button
-              type="button"
-              onClick={handleIsbnAutoFill}
-              disabled={lookupBusy}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
-            >
-              {lookupBusy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Search className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              Fetch Metadata
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex gap-1 rounded-lg bg-stone-200/70 p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setLookupMode('isbn')}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  lookupMode === 'isbn' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                }`}
+              >
+                ISBN & Barcode Scan
+              </button>
+              <button
+                type="button"
+                onClick={() => setLookupMode('keyword')}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  lookupMode === 'keyword' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                }`}
+              >
+                Search Title / Author
+              </button>
+            </div>
+            <span className="text-[11px] text-stone-500">Open Library + Google Books</span>
           </div>
+
+          {lookupMode === 'isbn' ? (
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              <input
+                id="isbn-lookup"
+                type="text"
+                value={isbnQuery}
+                onChange={(e) => setIsbnQuery(e.target.value)}
+                placeholder="Enter 10 or 13 digit ISBN (e.g. 9780134685991)"
+                aria-label="ISBN Auto-Fill"
+                className="min-w-44 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100"
+              >
+                <QrCode className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+                Scan ISBN
+              </button>
+              <button
+                type="button"
+                onClick={() => handleIsbnAutoFill()}
+                disabled={lookupBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+              >
+                {lookupBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Fetch Metadata
+              </button>
+            </div>
+          ) : (
+            <div className="mt-2.5 space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={keywordQuery}
+                  onChange={(e) => setKeywordQuery(e.target.value)}
+                  placeholder="Search by book title or author (e.g. Godaan Premchand)"
+                  aria-label="Search external books by title or author"
+                  className="flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={handleKeywordSearch}
+                  disabled={lookupBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                >
+                  {lookupBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  Search
+                </button>
+              </div>
+              {searchCandidates.length > 0 && (
+                <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-stone-200 bg-white p-2">
+                  {searchCandidates.map((cand, idx) => (
+                    <button
+                      key={`${cand.isbn_13 || cand.title}-${idx}`}
+                      type="button"
+                      onClick={() => applyLookupMeta(cand)}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg p-2 text-left text-xs hover:bg-emerald-50"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-stone-900">{cand.title}</p>
+                        <p className="truncate text-stone-600">
+                          {cand.authors.join(', ')} · {cand.pub_year}
+                          {cand.isbn_13 ? ` · ${cand.isbn_13}` : ''}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded bg-stone-100 px-2 py-0.5 font-mono text-[10px] text-stone-700">
+                        {cand.source}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {lookupSourceNote && (
+            <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-800">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              {lookupSourceNote}
+            </p>
+          )}
         </div>
+
+        {duplicateBook && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" aria-hidden="true" />
+            <div>
+              <strong>Possible Duplicate ISBN:</strong> "{duplicateBook.title}" ({duplicateBook.call_number}) is already in the catalog. Add extra physical copies under <em>Librarian Desk → Books &amp; Copies</em> instead of creating a duplicate title.
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
@@ -322,8 +552,19 @@ export function BookFormModal({
           </div>
 
           <div>
-            <label htmlFor="book-call" className="block text-xs font-medium text-stone-700">
-              Call Number *
+            <label htmlFor="book-call" className="flex items-center justify-between text-xs font-medium text-stone-700">
+              <span>Call Number *</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const genres = genresText.split(',').map((s) => s.trim()).filter(Boolean);
+                  const authors = authorsText.split(',').map((s) => s.trim()).filter(Boolean);
+                  setCallNumber(suggestCallNumber(genres, authors));
+                }}
+                className="text-[11px] font-semibold text-emerald-800 hover:underline"
+              >
+                Auto-suggest
+              </button>
             </label>
             <input
               id="book-call"
@@ -475,6 +716,34 @@ export function BookFormModal({
             )}
           </div>
 
+          <div className="sm:col-span-2 space-y-2">
+            <label htmlFor="book-digital-url" className="block text-xs font-medium text-stone-700">
+              Digital Edition / Open-Access PDF or EPUB Link (optional)
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="book-digital-url"
+                value={digitalUrl}
+                onChange={(e) => setDigitalUrl(e.target.value)}
+                placeholder="https://... (or upload PDF/EPUB ≤ 5 MB)"
+                className="min-w-48 flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-xs font-medium text-stone-800 hover:bg-stone-100">
+                <FileUp className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                Upload PDF / EPUB
+                <input
+                  type="file"
+                  accept=".pdf,.epub,application/pdf,application/epub+zip"
+                  onChange={handleDigitalUpload}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+            {ebookUploadNote && (
+              <p className="text-xs font-medium text-emerald-800">{ebookUploadNote}</p>
+            )}
+          </div>
+
           <div className="sm:col-span-2">
             <label htmlFor="book-synopsis" className="block text-xs font-medium text-stone-700">
               Synopsis
@@ -487,6 +756,61 @@ export function BookFormModal({
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
+
+          {!initialBook && (
+            <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-emerald-950">
+                <Layers className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                Initial Stock Copies (Make Borrowable Immediately)
+              </div>
+              <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="initial-copy-count" className="block text-[11px] font-medium text-stone-700">
+                    Copies to Add (0–20)
+                  </label>
+                  <input
+                    id="initial-copy-count"
+                    type="number"
+                    min={0}
+                    max={20}
+                    value={initialCopyCount}
+                    onChange={(e) =>
+                      setInitialCopyCount(Math.max(0, Math.min(20, Number(e.target.value) || 0)))
+                    }
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="initial-shelf" className="block text-[11px] font-medium text-stone-700">
+                    Shelf Location
+                  </label>
+                  <input
+                    id="initial-shelf"
+                    value={initialShelfLocation}
+                    onChange={(e) => setInitialShelfLocation(e.target.value)}
+                    disabled={initialCopyCount === 0}
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="initial-condition" className="block text-[11px] font-medium text-stone-700">
+                    Condition
+                  </label>
+                  <select
+                    id="initial-condition"
+                    value={initialCondition}
+                    onChange={(e) => setInitialCondition(e.target.value as CopyCondition)}
+                    disabled={initialCopyCount === 0}
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm disabled:opacity-50"
+                  >
+                    <option value="New">New</option>
+                    <option value="Good">Good</option>
+                    <option value="Fair">Fair</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
 
           {initialBook && (
             <label className="sm:col-span-2 flex items-center gap-2 text-sm text-stone-800">
@@ -513,11 +837,33 @@ export function BookFormModal({
               disabled={saving}
               className="rounded-lg bg-emerald-900 px-5 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
             >
-              {saving ? 'Saving...' : initialBook ? 'Update Title' : 'Create Title'}
+              {saving
+                ? 'Saving...'
+                : initialBook
+                  ? 'Update Title'
+                  : initialCopyCount > 0
+                    ? `Create Title + ${initialCopyCount} ${initialCopyCount === 1 ? 'Copy' : 'Copies'}`
+                    : 'Create Title'}
             </button>
           </div>
         </form>
       </div>
+
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            isOpen={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            onScan={(scanned) => {
+              const cleaned = normalizeIsbn(scanned);
+              setIsbnQuery(cleaned || scanned);
+              if (cleaned.length === 10 || cleaned.length === 13) {
+                void handleIsbnAutoFill(cleaned);
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

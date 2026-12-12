@@ -4,16 +4,25 @@ import {
   Bookmark,
   BookOpen,
   Clock,
+  CreditCard,
   Download,
+  Lightbulb,
+  Printer,
   RefreshCw,
+  Search,
+  Target,
+  ThumbsUp,
   User,
+  X,
 } from 'lucide-react';
 import type { LibrarySnapshot } from '../services/libraryService.ts';
-import type { Member } from '../schemas/index.ts';
+import type { Member, ReadingShelf } from '../schemas/index.ts';
 import { checkRenewEligibility, getMemberUnpaidFineTotal } from '../domain/eligibility.ts';
 import { diffDays, toISODate } from '../domain/dateUtils.ts';
 import { StatusBadge, loanStatusTone } from '../components/StatusBadge.tsx';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
+import { buildUpiPaymentUri, generateQrDataUrl } from '../services/barcodePrint.ts';
+import { lookupBookByIsbn } from '../services/isbnLookup.ts';
 
 interface PatronPortalPageProps {
   snapshot: LibrarySnapshot;
@@ -21,14 +30,28 @@ interface PatronPortalPageProps {
   onOpenAuth: () => void;
   onRenewLoan: (loanId: string) => Promise<void>;
   onCancelHold: (reservationId: string) => Promise<void>;
-  onToggleBookmark: (bookId: string) => Promise<void>;
+  onSetReadingShelf: (bookId: string, shelf: ReadingShelf | null) => Promise<void>;
   onMarkNotificationRead: (id: string) => Promise<void>;
   onUpdateProfile: (updates: {
     full_name: string;
     phone: string;
     notify_email: boolean;
+    reading_goal_yearly?: number;
   }) => Promise<void>;
+  onSubmitSuggestion: (input: {
+    isbn: string;
+    title: string;
+    authors: string;
+    notes: string;
+  }) => Promise<void>;
+  onToggleSuggestionUpvote: (suggestionId: string) => Promise<void>;
 }
+
+const SHELF_META: Record<ReadingShelf, string> = {
+  want_to_read: 'Want to Read',
+  reading: 'Currently Reading',
+  finished: 'Finished',
+};
 
 export function PatronPortalPage({
   snapshot,
@@ -36,13 +59,29 @@ export function PatronPortalPage({
   onOpenAuth,
   onRenewLoan,
   onCancelHold,
-  onToggleBookmark,
+  onSetReadingShelf,
   onMarkNotificationRead,
   onUpdateProfile,
+  onSubmitSuggestion,
+  onToggleSuggestionUpvote,
 }: PatronPortalPageProps) {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [notifyEmail, setNotifyEmail] = useState(true);
+  const [readingGoal, setReadingGoal] = useState(12);
+  const [shelfFilter, setShelfFilter] = useState<'all' | ReadingShelf>('all');
+
+  const [showCardModal, setShowCardModal] = useState(false);
+  const [memberQrUrl, setMemberQrUrl] = useState('');
+  const [upiQrUrl, setUpiQrUrl] = useState('');
+
+  // Book suggestion form
+  const [sugIsbn, setSugIsbn] = useState('');
+  const [sugTitle, setSugTitle] = useState('');
+  const [sugAuthors, setSugAuthors] = useState('');
+  const [sugNotes, setSugNotes] = useState('');
+  const [sugLookupBusy, setSugLookupBusy] = useState(false);
+
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
@@ -51,8 +90,52 @@ export function PatronPortalPage({
       setFullName(currentMember.full_name);
       setPhone(currentMember.phone);
       setNotifyEmail(currentMember.notify_email);
+      setReadingGoal(currentMember.reading_goal_yearly ?? 12);
     }
   }, [currentMember]);
+
+  useEffect(() => {
+    if (!currentMember || !showCardModal) return;
+    let active = true;
+    generateQrDataUrl(currentMember.member_code, 200)
+      .then((url) => {
+        if (active) setMemberQrUrl(url);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [currentMember, showCardModal]);
+
+  const myFines = currentMember
+    ? snapshot.fines.filter((f) => f.member_id === currentMember.id)
+    : [];
+  const unpaidTotal = currentMember
+    ? getMemberUnpaidFineTotal(currentMember.id, myFines)
+    : 0;
+
+  useEffect(() => {
+    const upi = snapshot.library_settings.upi_id?.trim();
+    if (!currentMember || !upi || unpaidTotal <= 0) {
+      setUpiQrUrl('');
+      return;
+    }
+    let active = true;
+    const uri = buildUpiPaymentUri({
+      upiId: upi,
+      payeeName: snapshot.library_settings.library_name,
+      amount: unpaidTotal,
+      note: `Library Fine ${currentMember.member_code}`,
+    });
+    generateQrDataUrl(uri, 160)
+      .then((url) => {
+        if (active) setUpiQrUrl(url);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [currentMember, snapshot.library_settings.upi_id, snapshot.library_settings.library_name, unpaidTotal]);
 
   if (!currentMember) {
     return (
@@ -62,7 +145,7 @@ export function PatronPortalPage({
           Patron Self-Service Portal
         </h1>
         <p className="mt-2 text-sm text-stone-600">
-          Sign in with your Supabase account, GitHub OAuth, or switch to a Demo Patron account to view active loans, renew books, manage holds, and update contact preferences.
+          Sign in with your Supabase account, GitHub OAuth, or switch to a Demo Patron account to view active loans, digital library card, reading shelves, holds, and book suggestions.
         </p>
         <button
           type="button"
@@ -90,21 +173,37 @@ export function PatronPortalPage({
       r.member_id === currentMember.id &&
       (r.status === 'Queued' || r.status === 'ReadyForPickup')
   );
-  const myFines = snapshot.fines.filter((f) => f.member_id === currentMember.id);
-  const unpaidTotal = getMemberUnpaidFineTotal(currentMember.id, myFines);
   const myNotifications = snapshot.notifications.filter(
     (n) => n.member_id === currentMember.id
   );
-  const myBookmarks = snapshot.reading_lists
+
+  const myShelfRows = snapshot.reading_lists
     .filter((r) => r.member_id === currentMember.id)
-    .map((r) => bookMap.get(r.book_id))
-    .filter((b): b is NonNullable<typeof b> => Boolean(b));
+    .map((r) => ({
+      item: r,
+      shelf: (r.shelf ?? 'want_to_read') as ReadingShelf,
+      book: bookMap.get(r.book_id),
+    }))
+    .filter((x): x is { item: typeof x.item; shelf: ReadingShelf; book: NonNullable<typeof x.book> } =>
+      Boolean(x.book)
+    );
+
+  const filteredShelves =
+    shelfFilter === 'all'
+      ? myShelfRows
+      : myShelfRows.filter((row) => row.shelf === shelfFilter);
+
+  const finishedCount = Math.max(
+    myShelfRows.filter((r) => r.shelf === 'finished').length,
+    myLoans.filter((l) => l.status === 'Returned').length
+  );
+  const goalTarget = currentMember.reading_goal_yearly ?? 12;
+  const goalPct = Math.min(100, Math.round((finishedCount / Math.max(1, goalTarget)) * 100));
 
   const maxLoans =
     currentMember.max_loans_override ?? snapshot.library_settings.max_active_loans;
   const today = toISODate(new Date());
 
-  // Build local database view for eligibility checking
   const pseudoDb = {
     books: snapshot.books,
     copies: snapshot.copies,
@@ -134,6 +233,26 @@ export function PatronPortalPage({
     }
   };
 
+  const handleSuggestionIsbnLookup = async () => {
+    if (!sugIsbn.trim()) return;
+    setSugLookupBusy(true);
+    setMessage(null);
+    try {
+      const meta = await lookupBookByIsbn(sugIsbn);
+      setSugTitle(meta.title);
+      setSugAuthors(meta.authors.join(', '));
+      if (meta.isbn_13) setSugIsbn(meta.isbn_13);
+      setMessage({ tone: 'ok', text: `Auto-filled "${meta.title}" from ${meta.source}.` });
+    } catch (err) {
+      setMessage({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'ISBN lookup failed.',
+      });
+    } finally {
+      setSugLookupBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -149,6 +268,15 @@ export function PatronPortalPage({
             </StatusBadge>
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setShowCardModal(true)}
+          className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50"
+        >
+          <CreditCard className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+          Digital Library Card (QR)
+        </button>
       </div>
 
       {message && (
@@ -163,16 +291,16 @@ export function PatronPortalPage({
         </div>
       )}
 
-      {/* Summary KPIs */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      {/* Summary KPIs + Annual Reading Goal */}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <p className="text-xs font-medium text-stone-500">Active & Pending Loans</p>
+          <p className="text-xs font-medium text-stone-500">Active &amp; Pending Loans</p>
           <p className="mt-1 text-2xl font-bold text-stone-900">
             {openLoans.length} <span className="text-sm font-normal text-stone-500">/ {maxLoans}</span>
           </p>
         </div>
         <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <p className="text-xs font-medium text-stone-500">Waitlist & Ready Holds</p>
+          <p className="text-xs font-medium text-stone-500">Waitlist &amp; Ready Holds</p>
           <p className="mt-1 text-2xl font-bold text-stone-900">{myReservations.length}</p>
         </div>
         <div className="rounded-2xl border border-stone-200 bg-white p-4">
@@ -182,8 +310,26 @@ export function PatronPortalPage({
           </p>
         </div>
         <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <p className="text-xs font-medium text-stone-500">Saved Reading List</p>
-          <p className="mt-1 text-2xl font-bold text-stone-900">{myBookmarks.length}</p>
+          <p className="text-xs font-medium text-stone-500">Saved on Shelves</p>
+          <p className="mt-1 text-2xl font-bold text-stone-900">{myShelfRows.length}</p>
+        </div>
+        <div className="col-span-2 rounded-2xl border border-stone-200 bg-white p-4 lg:col-span-1">
+          <p className="flex items-center justify-between text-xs font-medium text-stone-500">
+            <span className="inline-flex items-center gap-1">
+              <Target className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+              Reading Goal
+            </span>
+            <span className="font-mono font-semibold text-stone-800">
+              {finishedCount} / {goalTarget}
+            </span>
+          </p>
+          <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-stone-100">
+            <div
+              className="h-full rounded-full bg-emerald-800 transition-all"
+              style={{ width: `${goalPct}%` }}
+            />
+          </div>
+          <p className="mt-1.5 text-[11px] text-stone-500">{goalPct}% of yearly target</p>
         </div>
       </div>
 
@@ -191,7 +337,7 @@ export function PatronPortalPage({
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
         <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
           <BookOpen className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-          Current Loans & Borrow Requests
+          Current Loans &amp; Borrow Requests
         </h2>
         {openLoans.length === 0 ? (
           <p className="mt-3 text-sm text-stone-600">You have no active loans or pending requests.</p>
@@ -275,7 +421,7 @@ export function PatronPortalPage({
         <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
             <Clock className="h-4 w-4 text-amber-700" aria-hidden="true" />
-            Reservations & Waitlist Queue
+            Reservations &amp; Waitlist Queue
           </h2>
           {myReservations.length === 0 ? (
             <p className="mt-3 text-sm text-stone-600">No active waitlist holds.</p>
@@ -368,21 +514,21 @@ export function PatronPortalPage({
         </section>
       </div>
 
-      {/* Reading List & Profile Preferences */}
+      {/* Reading Shelves & Profile Preferences */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
               <Bookmark className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-              Synced Reading List
+              Reading Shelves ({myShelfRows.length})
             </h2>
-            {myBookmarks.length > 0 && (
+            {myShelfRows.length > 0 && (
               <button
                 type="button"
                 onClick={() =>
                   triggerFileDownload(
-                    'my-reading-list.json',
-                    JSON.stringify(myBookmarks, null, 2),
+                    'my-reading-shelves.json',
+                    JSON.stringify(myShelfRows, null, 2),
                     'application/json'
                   )
                 }
@@ -393,28 +539,80 @@ export function PatronPortalPage({
               </button>
             )}
           </div>
-          {myBookmarks.length === 0 ? (
+
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {(
+              [
+                ['all', 'All'],
+                ['want_to_read', 'Want to Read'],
+                ['reading', 'Currently Reading'],
+                ['finished', 'Finished'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setShelfFilter(key)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                  shelfFilter === key
+                    ? 'bg-emerald-900 text-white'
+                    : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {filteredShelves.length === 0 ? (
             <p className="mt-3 text-sm text-stone-600">
-              Bookmark titles in the Catalog to save them to your PostgreSQL reading list.
+              Add books from the Catalog to organize your Want to Read, Currently Reading, and Finished shelves.
             </p>
           ) : (
             <ul className="mt-3 space-y-2">
-              {myBookmarks.map((b) => (
+              {filteredShelves.map(({ item, shelf, book }) => (
                 <li
-                  key={b.id}
-                  className="flex items-center justify-between rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs"
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs"
                 >
                   <div>
-                    <p className="font-semibold text-stone-900">{b.title}</p>
-                    <p className="text-stone-600">{b.authors.join(', ')}</p>
+                    <p className="font-semibold text-stone-900">{book.title}</p>
+                    <p className="text-stone-600">
+                      {book.authors.join(', ')} · <span className="font-medium">{SHELF_META[shelf]}</span>
+                    </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onToggleBookmark(b.id)}
-                    className="rounded-md border border-stone-300 bg-white px-2.5 py-1 text-stone-700 hover:bg-stone-100"
-                  >
-                    Remove
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label={`Shelf for ${book.title}`}
+                      value={shelf}
+                      disabled={busyId === item.id}
+                      onChange={(e) =>
+                        runAction(
+                          item.id,
+                          () => onSetReadingShelf(book.id, e.target.value as ReadingShelf),
+                          `Moved "${book.title}" to ${SHELF_META[e.target.value as ReadingShelf]}.`
+                        )
+                      }
+                      className="rounded-md border border-stone-300 bg-white px-2 py-1 text-[11px]"
+                    >
+                      <option value="want_to_read">Want to Read</option>
+                      <option value="reading">Currently Reading</option>
+                      <option value="finished">Finished</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        runAction(
+                          item.id,
+                          () => onSetReadingShelf(book.id, null),
+                          `Removed "${book.title}" from shelves.`
+                        )
+                      }
+                      className="rounded-md border border-stone-300 bg-white px-2 py-1 text-stone-700 hover:bg-stone-100"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -423,10 +621,10 @@ export function PatronPortalPage({
 
         <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="text-base font-semibold text-stone-900">
-            Contact & Notification Preferences
+            Profile, Reading Goal &amp; Notification Preferences
           </h2>
           <p className="mt-1 text-xs text-stone-600">
-            Patrons can update their own profile contact fields under PostgreSQL RLS (<code className="font-mono">auth.uid() = id</code>).
+            Patrons can update their own contact details and yearly goal under PostgreSQL RLS (<code className="font-mono">auth.uid() = id</code>).
           </p>
           <form
             onSubmit={(e) => {
@@ -438,6 +636,7 @@ export function PatronPortalPage({
                     full_name: fullName,
                     phone,
                     notify_email: notifyEmail,
+                    reading_goal_yearly: readingGoal,
                   }),
                 'Profile preferences saved.'
               );
@@ -456,16 +655,32 @@ export function PatronPortalPage({
                 className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
             </div>
-            <div>
-              <label htmlFor="prof-phone" className="block text-xs font-medium text-stone-700">
-                Phone Number
-              </label>
-              <input
-                id="prof-phone"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="prof-phone" className="block text-xs font-medium text-stone-700">
+                  Phone Number
+                </label>
+                <input
+                  id="prof-phone"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="prof-goal" className="block text-xs font-medium text-stone-700">
+                  Yearly Reading Goal (Books)
+                </label>
+                <input
+                  id="prof-goal"
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={readingGoal}
+                  onChange={(e) => setReadingGoal(Math.max(1, Number(e.target.value) || 12))}
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
             <label className="flex items-center gap-2 text-xs text-stone-800">
               <input
@@ -487,10 +702,166 @@ export function PatronPortalPage({
         </section>
       </div>
 
-      {/* Borrowing & Fine History */}
+      {/* Suggest a Book / Acquisition Requests */}
+      <section id="suggest-book-section" className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+          <div className="lg:col-span-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+              <Lightbulb className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              Suggest a Book to Acquire
+            </h2>
+            <p className="mt-1 text-xs text-stone-600">
+              Request titles missing from the catalog. Other patrons can upvote requests so librarians prioritize high-demand books.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runAction(
+                  'suggest',
+                  async () => {
+                    await onSubmitSuggestion({
+                      isbn: sugIsbn,
+                      title: sugTitle,
+                      authors: sugAuthors,
+                      notes: sugNotes,
+                    });
+                    setSugIsbn('');
+                    setSugTitle('');
+                    setSugAuthors('');
+                    setSugNotes('');
+                  },
+                  'Book suggestion submitted to library acquisitions!'
+                );
+              }}
+              className="mt-3 space-y-2.5"
+            >
+              <div className="flex gap-2">
+                <input
+                  value={sugIsbn}
+                  onChange={(e) => setSugIsbn(e.target.value)}
+                  placeholder="Optional ISBN (10/13 digits)"
+                  aria-label="Suggested book ISBN"
+                  className="flex-1 rounded-lg border border-stone-300 px-3 py-1.5 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={sugLookupBusy || !sugIsbn.trim()}
+                  onClick={handleSuggestionIsbnLookup}
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-50"
+                >
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                  {sugLookupBusy ? '...' : 'Auto-Fill'}
+                </button>
+              </div>
+              <input
+                required
+                value={sugTitle}
+                onChange={(e) => setSugTitle(e.target.value)}
+                placeholder="Book Title *"
+                aria-label="Suggested book title"
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+              />
+              <input
+                value={sugAuthors}
+                onChange={(e) => setSugAuthors(e.target.value)}
+                placeholder="Author(s)"
+                aria-label="Suggested book author"
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={sugNotes}
+                onChange={(e) => setSugNotes(e.target.value)}
+                placeholder="Optional reason or edition preference..."
+                aria-label="Suggestion notes"
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={busyId === 'suggest'}
+                className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                Submit Book Request
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-600">
+              Community Book Requests ({snapshot.book_suggestions.length})
+            </h3>
+            {snapshot.book_suggestions.length === 0 ? (
+              <p className="mt-2 text-xs text-stone-600">No acquisition requests yet.</p>
+            ) : (
+              <ul className="mt-2.5 space-y-2.5">
+                {snapshot.book_suggestions.map((sug) => {
+                  const votes = snapshot.suggestion_upvotes.filter(
+                    (u) => u.suggestion_id === sug.id
+                  );
+                  const upvoted = votes.some((u) => u.member_id === currentMember.id);
+                  return (
+                    <li
+                      key={sug.id}
+                      className="flex items-start justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-stone-900">{sug.title}</span>
+                          <StatusBadge
+                            tone={
+                              sug.status === 'Added' || sug.status === 'Approved'
+                                ? 'emerald'
+                                : sug.status === 'Rejected'
+                                  ? 'rose'
+                                  : 'amber'
+                            }
+                          >
+                            {sug.status}
+                          </StatusBadge>
+                        </div>
+                        <p className="mt-0.5 text-stone-600">
+                          {sug.authors || 'Unknown author'} · Suggested by {sug.requester_name}
+                          {sug.isbn ? ` · ISBN ${sug.isbn}` : ''}
+                        </p>
+                        {sug.notes && <p className="mt-1 text-stone-700">{sug.notes}</p>}
+                        {sug.staff_notes && (
+                          <p className="mt-1 font-medium text-emerald-900">
+                            Librarian note: {sug.staff_notes}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === sug.id}
+                        onClick={() =>
+                          runAction(
+                            sug.id,
+                            () => onToggleSuggestionUpvote(sug.id),
+                            upvoted ? 'Removed upvote.' : 'Upvoted suggestion!'
+                          )
+                        }
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                          upvoted
+                            ? 'border-emerald-800 bg-emerald-900 text-white'
+                            : 'border-stone-300 bg-white text-stone-800 hover:bg-stone-100'
+                        }`}
+                      >
+                        <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        {votes.length}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Borrowing & Fine History (+ Optional UPI QR) */}
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
         <h2 className="text-base font-semibold text-stone-900">
-          Borrowing & Fine History
+          Borrowing &amp; Fine History
         </h2>
         <div className="mt-3 grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div>
@@ -521,43 +892,138 @@ export function PatronPortalPage({
             )}
           </div>
 
-          <div>
+          <div className="space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">
               Fine Ledger ({myFines.length})
             </h3>
             {myFines.length === 0 ? (
               <p className="mt-2 text-xs text-stone-600">Clean record — no fines assessed.</p>
             ) : (
-              <ul className="mt-2 space-y-2">
-                {myFines.map((f) => (
-                  <li
-                    key={f.id}
-                    className="flex items-center justify-between rounded-lg border border-stone-200 px-3 py-2 text-xs"
-                  >
+              <>
+                <ul className="mt-2 space-y-2">
+                  {myFines.map((f) => (
+                    <li
+                      key={f.id}
+                      className="flex items-center justify-between rounded-lg border border-stone-200 px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-stone-900">
+                          {f.currency} {f.amount.toFixed(2)} (Paid: {f.paid_amount.toFixed(2)})
+                        </p>
+                        <p className="text-stone-500">{f.notes}</p>
+                      </div>
+                      <StatusBadge
+                        tone={
+                          f.status === 'Paid'
+                            ? 'emerald'
+                            : f.status === 'Waived'
+                              ? 'slate'
+                              : 'rose'
+                        }
+                      >
+                        {f.status}
+                      </StatusBadge>
+                    </li>
+                  ))}
+                </ul>
+
+                {unpaidTotal > 0 && snapshot.library_settings.upi_id && upiQrUrl && (
+                  <div className="flex items-center gap-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs">
+                    <img
+                      src={upiQrUrl}
+                      alt="UPI Fine Payment QR"
+                      className="h-24 w-24 rounded-lg border border-stone-200 bg-white p-1"
+                    />
                     <div>
                       <p className="font-semibold text-stone-900">
-                        {f.currency} {f.amount.toFixed(2)} (Paid: {f.paid_amount.toFixed(2)})
+                        Pay {snapshot.library_settings.currency} {unpaidTotal.toFixed(2)} via UPI
                       </p>
-                      <p className="text-stone-500">{f.notes}</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-stone-700">
+                        UPI ID: {snapshot.library_settings.upi_id}
+                      </p>
+                      <p className="mt-1 text-[11px] text-stone-600">
+                        Show the transaction confirmation to the librarian at the desk to mark your fine settled.
+                      </p>
                     </div>
-                    <StatusBadge
-                      tone={
-                        f.status === 'Paid'
-                          ? 'emerald'
-                          : f.status === 'Waived'
-                            ? 'slate'
-                            : 'rose'
-                      }
-                    >
-                      {f.status}
-                    </StatusBadge>
-                  </li>
-                ))}
-              </ul>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
       </section>
+
+      {/* Scannable Digital Library Card Modal */}
+      {showCardModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="member-card-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl print-sheet">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3 no-print">
+              <h2 id="member-card-title" className="text-base font-semibold text-stone-900">
+                Digital Library Member Card
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowCardModal(false)}
+                aria-label="Close library card"
+                className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-2xl border-2 border-emerald-900 bg-[#faf8f5] p-5 text-stone-900">
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-900">
+                    {snapshot.library_settings.library_name}
+                  </p>
+                  <p className="mt-1 font-serif-display text-xl font-bold">{currentMember.full_name}</p>
+                  <p className="font-mono text-xs text-stone-700">{currentMember.member_code}</p>
+                </div>
+                <StatusBadge tone={currentMember.status === 'Active' ? 'emerald' : 'rose'}>
+                  {currentMember.status}
+                </StatusBadge>
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-4 border-t border-stone-300 pt-4">
+                <div className="text-xs text-stone-700 space-y-1">
+                  <p>
+                    Role: <strong className="uppercase">{currentMember.role}</strong>
+                  </p>
+                  <p>
+                    Borrow Limit: <strong>{maxLoans} books</strong>
+                  </p>
+                  <p className="text-[11px] text-stone-500">
+                    Scan QR at circulation desk for express checkout
+                  </p>
+                </div>
+                {memberQrUrl && (
+                  <img
+                    src={memberQrUrl}
+                    alt={`Member QR code for ${currentMember.member_code}`}
+                    className="h-28 w-28 rounded-lg border border-stone-300 bg-white p-1"
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2 no-print">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                Print Member Card
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

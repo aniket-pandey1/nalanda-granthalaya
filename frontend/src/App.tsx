@@ -7,7 +7,9 @@ import {
   LogIn,
   LogOut,
   Menu,
+  Moon,
   Shield,
+  Sun,
   UserCircle2,
   X,
 } from 'lucide-react';
@@ -19,7 +21,13 @@ import {
   type EnrichedBook,
   type LibraryKPIs,
 } from './domain/catalogQuery.ts';
-import type { Book, LibrarySettings, Member } from './schemas/index.ts';
+import type {
+  Book,
+  BookSuggestion,
+  LibrarySettings,
+  Member,
+  ReadingShelf,
+} from './schemas/index.ts';
 import {
   DemoLibraryService,
   SupabaseLibraryService,
@@ -31,7 +39,7 @@ import { CatalogPage } from './pages/CatalogPage.tsx';
 import { PatronPortalPage } from './pages/PatronPortalPage.tsx';
 import { AuthPage, type AuthPortal, type UserAuthMode } from './pages/AuthPage.tsx';
 import { BookDetailModal } from './components/BookDetailModal.tsx';
-import { BookFormModal } from './components/BookFormModal.tsx';
+import { BookFormModal, type BookFormPrefill } from './components/BookFormModal.tsx';
 
 const LibrarianAdminPage = lazy(() =>
   import('./pages/LibrarianAdminPage.tsx').then((m) => ({
@@ -47,43 +55,62 @@ const AnalyticsDashboardPage = lazy(() =>
 
 type NavTab = 'catalog' | 'patron' | 'desk' | 'analytics' | 'auth';
 
+const THEME_STORAGE_KEY = 'nalanda_theme_v1';
+
 interface RouteState {
   tab: NavTab;
   portal: AuthPortal;
   userMode: UserAuthMode;
+  bookId: string | null;
 }
 
 function parseHashRoute(hashStr: string): RouteState | null {
-  const cleaned = hashStr.replace(/^#\/?/, '').trim().toLowerCase();
-  if (!cleaned || cleaned.includes('access_token=') || cleaned.includes('error=')) {
+  const raw = hashStr.replace(/^#\/?/, '').trim();
+  if (!raw || raw.includes('access_token=') || raw.includes('error=')) {
     return null;
   }
-  switch (cleaned) {
+  const lower = raw.toLowerCase();
+  if (lower.startsWith('book/')) {
+    const bookId = raw.slice(5).trim();
+    return {
+      tab: 'catalog',
+      portal: 'user',
+      userMode: 'signin',
+      bookId: bookId || null,
+    };
+  }
+  switch (lower) {
     case 'catalog':
-      return { tab: 'catalog', portal: 'user', userMode: 'signin' };
+      return { tab: 'catalog', portal: 'user', userMode: 'signin', bookId: null };
     case 'my-library':
     case 'patron':
-      return { tab: 'patron', portal: 'user', userMode: 'signin' };
+      return { tab: 'patron', portal: 'user', userMode: 'signin', bookId: null };
     case 'desk':
-      return { tab: 'desk', portal: 'admin', userMode: 'signin' };
+      return { tab: 'desk', portal: 'admin', userMode: 'signin', bookId: null };
     case 'analytics':
-      return { tab: 'analytics', portal: 'admin', userMode: 'signin' };
+      return { tab: 'analytics', portal: 'admin', userMode: 'signin', bookId: null };
     case 'login':
     case 'user-login':
     case 'auth':
-      return { tab: 'auth', portal: 'user', userMode: 'signin' };
+      return { tab: 'auth', portal: 'user', userMode: 'signin', bookId: null };
     case 'register':
-      return { tab: 'auth', portal: 'user', userMode: 'signup' };
+      return { tab: 'auth', portal: 'user', userMode: 'signup', bookId: null };
     case 'admin-login':
-      return { tab: 'auth', portal: 'admin', userMode: 'signin' };
+      return { tab: 'auth', portal: 'admin', userMode: 'signin', bookId: null };
     case 'connection':
-      return { tab: 'auth', portal: 'connection', userMode: 'signin' };
+      return { tab: 'auth', portal: 'connection', userMode: 'signin', bookId: null };
     default:
       return null;
   }
 }
 
-function buildHashForRoute(tab: NavTab, portal: AuthPortal, userMode: UserAuthMode): string {
+function buildHashForRoute(
+  tab: NavTab,
+  portal: AuthPortal,
+  userMode: UserAuthMode,
+  bookId: string | null = null
+): string {
+  if (tab === 'catalog' && bookId) return `#book/${bookId}`;
   if (tab === 'catalog') return '#catalog';
   if (tab === 'patron') return '#my-library';
   if (tab === 'desk') return '#desk';
@@ -111,6 +138,11 @@ export function App() {
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const [darkTheme, setDarkTheme] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
+  });
+
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [currentMember, setCurrentMember] = useState<Member | null>(null);
   const [kpis, setKpis] = useState<LibraryKPIs | null>(null);
@@ -118,10 +150,20 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [filters, setFilters] = useState<CatalogFilterState>(DEFAULT_CATALOG_FILTERS);
-  const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
+  const [selectedBookId, setSelectedBookId] = useState<string | null>(
+    initialRoute?.bookId ?? null
+  );
   const [bookFormTarget, setBookFormTarget] = useState<Book | null | undefined>(
     undefined
   );
+  const [bookFormPrefill, setBookFormPrefill] = useState<BookFormPrefill | null>(null);
+  const [pendingSuggestionId, setPendingSuggestionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', darkTheme);
+    window.localStorage.setItem(THEME_STORAGE_KEY, darkTheme ? 'dark' : 'light');
+  }, [darkTheme]);
 
   const navigateTo = useCallback(
     (tab: NavTab, portal: AuthPortal = authPortal, userMode: UserAuthMode = userAuthMode) => {
@@ -129,14 +171,28 @@ export function App() {
       setAuthPortal(portal);
       setUserAuthMode(userMode);
       setMobileMenuOpen(false);
+      if (tab !== 'catalog') setSelectedBookId(null);
       if (typeof window !== 'undefined') {
-        const nextHash = buildHashForRoute(tab, portal, userMode);
+        const nextHash = buildHashForRoute(tab, portal, userMode, tab === 'catalog' ? null : null);
         if (window.location.hash !== nextHash) {
           window.history.pushState(null, '', nextHash);
         }
       }
     },
     [authPortal, userAuthMode]
+  );
+
+  const selectCatalogBook = useCallback(
+    (bookId: string | null) => {
+      setSelectedBookId(bookId);
+      if (typeof window !== 'undefined' && activeTab === 'catalog') {
+        const nextHash = buildHashForRoute('catalog', authPortal, userAuthMode, bookId);
+        if (window.location.hash !== nextHash) {
+          window.history.pushState(null, '', nextHash);
+        }
+      }
+    },
+    [activeTab, authPortal, userAuthMode]
   );
 
   const openAuthPage = useCallback(
@@ -152,6 +208,7 @@ export function App() {
       const h = window.location.hash;
       if (!h || h === '#') {
         setActiveTab('catalog');
+        setSelectedBookId(null);
         setMobileMenuOpen(false);
         return;
       }
@@ -160,6 +217,7 @@ export function App() {
         setActiveTab(parsed.tab);
         setAuthPortal(parsed.portal);
         setUserAuthMode(parsed.userMode);
+        setSelectedBookId(parsed.bookId);
         setMobileMenuOpen(false);
       }
     };
@@ -201,14 +259,46 @@ export function App() {
     if (service.getMode() !== 'supabase') return;
     const sb = getSupabaseClient();
     if (!sb) return;
+
     const {
       data: { subscription },
     } = sb.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+      if (
+        event === 'SIGNED_IN' ||
+        event === 'SIGNED_OUT' ||
+        event === 'TOKEN_REFRESHED' ||
+        event === 'USER_UPDATED'
+      ) {
         void refreshAll(service, filters);
       }
     });
-    return () => subscription.unsubscribe();
+
+    // Live Supabase Realtime sync across open tabs
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refreshAll(service, filters);
+      }, 400);
+    };
+
+    const channel = sb
+      .channel('nalanda-live-updates')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'books' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'copies' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'loans' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reservations' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'book_reviews' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'book_suggestions' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'suggestion_upvotes' }, scheduleSync)
+      .subscribe();
+
+    return () => {
+      subscription.unsubscribe();
+      if (debounceTimer) clearTimeout(debounceTimer);
+      void sb.removeChannel(channel);
+    };
   }, [service, filters, refreshAll]);
 
   useEffect(() => {
@@ -225,6 +315,9 @@ export function App() {
       reservations: snapshot.reservations,
       fines: snapshot.fines,
       reading_lists: snapshot.reading_lists,
+      book_reviews: snapshot.book_reviews,
+      book_suggestions: snapshot.book_suggestions,
+      suggestion_upvotes: snapshot.suggestion_upvotes,
       notifications: snapshot.notifications,
       library_settings: snapshot.library_settings,
       audit_logs: snapshot.audit_logs,
@@ -268,6 +361,14 @@ export function App() {
     [snapshot]
   );
 
+  const shelfByBookId = useMemo(() => {
+    const map = new Map<string, ReadingShelf>();
+    for (const item of snapshot?.reading_lists ?? []) {
+      map.set(item.book_id, (item.shelf ?? 'want_to_read') as ReadingShelf);
+    }
+    return map;
+  }, [snapshot]);
+
   const unreadNotifCount = useMemo(
     () =>
       (snapshot?.notifications ?? []).filter(
@@ -284,6 +385,30 @@ export function App() {
     setService(nextSvc);
     setLoading(true);
     refreshAll(nextSvc, filters);
+  };
+
+  const openSuggestBookFlow = () => {
+    if (!currentMember) {
+      openAuthPage('user', 'signin');
+      return;
+    }
+    navigateTo('patron');
+    setTimeout(() => {
+      document.getElementById('suggest-book-section')?.scrollIntoView({ behavior: 'smooth' });
+    }, 120);
+  };
+
+  const openCatalogFromSuggestion = (sug: BookSuggestion) => {
+    const digits = sug.isbn.replace(/[^0-9X]/gi, '');
+    setBookFormPrefill({
+      title: sug.title,
+      authors: sug.authors ? sug.authors.split(',').map((s) => s.trim()).filter(Boolean) : [],
+      isbn_13: digits.length === 13 ? digits : '',
+      isbn_10: digits.length === 10 ? digits : '',
+      synopsis: sug.notes,
+    });
+    setPendingSuggestionId(sug.id);
+    setBookFormTarget(null);
   };
 
   return (
@@ -370,6 +495,20 @@ export function App() {
           </nav>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDarkTheme((v) => !v)}
+              aria-label={darkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={darkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
+              className="rounded-xl border border-stone-300 bg-white p-2 text-stone-700 hover:bg-stone-50"
+            >
+              {darkTheme ? (
+                <Sun className="h-4 w-4 text-amber-500" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
             {currentMember ? (
               <>
                 <button
@@ -550,7 +689,7 @@ export function App() {
                 currentMember={currentMember}
                 bookmarkedBookIds={bookmarkedIds}
                 onFiltersChange={setFilters}
-                onSelectBook={(item) => setSelectedBookId(item.book.id)}
+                onSelectBook={(item) => selectCatalogBook(item.book.id)}
                 onToggleBookmark={async (bookId) => {
                   if (!currentMember) {
                     openAuthPage('user', 'signin');
@@ -559,6 +698,16 @@ export function App() {
                   await service.toggleReadingList(bookId);
                   await refreshAll();
                 }}
+                onAddBook={
+                  isStaff
+                    ? () => {
+                        setBookFormPrefill(null);
+                        setPendingSuggestionId(null);
+                        setBookFormTarget(null);
+                      }
+                    : undefined
+                }
+                onSuggestBook={openSuggestBookFlow}
               />
             )}
 
@@ -575,8 +724,8 @@ export function App() {
                   await service.cancelHold(reservationId);
                   await refreshAll();
                 }}
-                onToggleBookmark={async (bookId) => {
-                  await service.toggleReadingList(bookId);
+                onSetReadingShelf={async (bookId, shelf) => {
+                  await service.setReadingListShelf(bookId, shelf);
                   await refreshAll();
                 }}
                 onMarkNotificationRead={async (id) => {
@@ -585,6 +734,14 @@ export function App() {
                 }}
                 onUpdateProfile={async (updates) => {
                   await service.updateOwnProfile(updates);
+                  await refreshAll();
+                }}
+                onSubmitSuggestion={async (input) => {
+                  await service.submitBookSuggestion(input);
+                  await refreshAll();
+                }}
+                onToggleSuggestionUpvote={async (suggestionId) => {
+                  await service.toggleSuggestionUpvote(suggestionId);
                   await refreshAll();
                 }}
               />
@@ -599,7 +756,11 @@ export function App() {
                 <LibrarianAdminPage
                   snapshot={snapshot}
                   currentMember={currentMember}
-                  onOpenBookForm={(book) => setBookFormTarget(book)}
+                  onOpenBookForm={(book) => {
+                    setBookFormPrefill(null);
+                    setPendingSuggestionId(null);
+                    setBookFormTarget(book);
+                  }}
                   onOpenAdminLogin={() => openAuthPage('admin', 'signin')}
                   onSaveBook={async (book) => {
                     await service.upsertBook(book);
@@ -647,6 +808,11 @@ export function App() {
                     await refreshAll();
                     return res;
                   }}
+                  onUpdateSuggestion={async (suggestionId, status, staffNotes) => {
+                    await service.updateSuggestionStatus(suggestionId, status, staffNotes);
+                    await refreshAll();
+                  }}
+                  onCatalogSuggestion={openCatalogFromSuggestion}
                 />
               </Suspense>
             )}
@@ -668,8 +834,8 @@ export function App() {
                   }
                   currentMember={currentMember}
                   onOpenAdminLogin={() => openAuthPage('admin', 'signin')}
-                  onBulkImportBooks={async (books) => {
-                    const count = await service.bulkImportBooks(books);
+                  onBulkImportBooks={async (entries) => {
+                    const count = await service.bulkImportBooks(entries);
                     await refreshAll();
                     return count;
                   }}
@@ -733,10 +899,11 @@ export function App() {
       <BookDetailModal
         item={selectedEnrichedBook}
         relatedTitles={relatedTitles}
+        reviews={snapshot?.book_reviews ?? []}
         currentMember={currentMember}
-        isBookmarked={Boolean(
-          selectedEnrichedBook && bookmarkedIds.has(selectedEnrichedBook.book.id)
-        )}
+        currentShelf={
+          selectedEnrichedBook ? (shelfByBookId.get(selectedEnrichedBook.book.id) ?? null) : null
+        }
         hasActiveLoan={Boolean(
           currentMember &&
             selectedEnrichedBook &&
@@ -767,10 +934,18 @@ export function App() {
                 (r.status === 'Queued' || r.status === 'ReadyForPickup')
             )
         )}
-        onClose={() => setSelectedBookId(null)}
-        onSelectRelated={(rel) => setSelectedBookId(rel.book.id)}
-        onToggleBookmark={async (bookId) => {
-          await service.toggleReadingList(bookId);
+        onClose={() => selectCatalogBook(null)}
+        onSelectRelated={(rel) => selectCatalogBook(rel.book.id)}
+        onSetReadingShelf={async (bookId, shelf) => {
+          await service.setReadingListShelf(bookId, shelf);
+          await refreshAll();
+        }}
+        onSaveReview={async (bookId, rating, reviewText) => {
+          await service.saveBookReview(bookId, rating, reviewText);
+          await refreshAll();
+        }}
+        onDeleteReview={async (reviewId) => {
+          await service.deleteBookReview(reviewId);
           await refreshAll();
         }}
         onSubmitBorrowRequest={async (bookId, notes) => {
@@ -781,17 +956,37 @@ export function App() {
           await service.placeHold(bookId);
           await refreshAll();
         }}
-        onEditBook={(item) => setBookFormTarget(item.book)}
+        onEditBook={(item) => {
+          setBookFormPrefill(null);
+          setPendingSuggestionId(null);
+          setBookFormTarget(item.book);
+        }}
         onOpenAuth={() => openAuthPage('user', 'signin')}
       />
 
       <BookFormModal
         isOpen={bookFormTarget !== undefined}
         initialBook={bookFormTarget ?? null}
+        initialPrefill={bookFormPrefill}
+        existingBooks={snapshot?.books ?? []}
         useSupabaseStorage={service.getMode() === 'supabase'}
-        onClose={() => setBookFormTarget(undefined)}
-        onSave={async (book) => {
-          await service.upsertBook(book);
+        onClose={() => {
+          setBookFormTarget(undefined);
+          setBookFormPrefill(null);
+          setPendingSuggestionId(null);
+        }}
+        onSave={async (book, initialCopies) => {
+          const saved = await service.upsertBookWithCopies(book, initialCopies);
+          if (pendingSuggestionId) {
+            await service.updateSuggestionStatus(
+              pendingSuggestionId,
+              'Added',
+              'Added to library catalog.',
+              saved.book.id
+            );
+            setPendingSuggestionId(null);
+          }
+          setBookFormPrefill(null);
           await refreshAll();
         }}
       />

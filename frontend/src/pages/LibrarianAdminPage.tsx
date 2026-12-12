@@ -5,10 +5,13 @@ import {
   Check,
   Coins,
   Layers,
+  Lightbulb,
   Play,
   Plus,
+  Printer,
   QrCode,
   ShieldAlert,
+  Tag,
   Trash2,
   Users,
   X,
@@ -16,14 +19,22 @@ import {
 import type { LibrarySnapshot } from '../services/libraryService.ts';
 import type {
   Book,
+  BookSuggestion,
   Copy,
   CopyCondition,
   CopyStatus,
+  Fine,
   Member,
   MemberRole,
+  SuggestionStatus,
 } from '../schemas/index.ts';
 import { checkBorrowEligibility, getMemberUnpaidFineTotal } from '../domain/eligibility.ts';
 import { StatusBadge, copyStatusTone } from '../components/StatusBadge.tsx';
+import {
+  buildUpiPaymentUri,
+  generateCode128DataUrl,
+  generateQrDataUrl,
+} from '../services/barcodePrint.ts';
 
 const BarcodeScannerModal = lazy(() =>
   import('../components/BarcodeScannerModal.tsx').then((m) => ({
@@ -49,6 +60,12 @@ interface LibrarianAdminPageProps {
   onRecordPayment: (fineId: string, amount: number, notes: string) => Promise<void>;
   onWaiveFine: (fineId: string, notes: string) => Promise<void>;
   onRunOverdueScan: () => Promise<{ newlyOverdue: number; finesUpdated: number; expiredHolds: number }>;
+  onUpdateSuggestion?: (
+    suggestionId: string,
+    status: SuggestionStatus,
+    staffNotes: string
+  ) => Promise<void>;
+  onCatalogSuggestion?: (suggestion: BookSuggestion) => void;
   onOpenAdminLogin?: () => void;
 }
 
@@ -67,14 +84,23 @@ export function LibrarianAdminPage({
   onRecordPayment,
   onWaiveFine,
   onRunOverdueScan,
+  onUpdateSuggestion,
+  onCatalogSuggestion,
   onOpenAdminLogin,
 }: LibrarianAdminPageProps) {
-  const [subTab, setSubTab] = useState<'desk' | 'inventory' | 'members' | 'fines'>('desk');
-  const [scannerTarget, setScannerTarget] = useState<'checkout' | 'return' | null>(null);
+  const [subTab, setSubTab] = useState<'desk' | 'inventory' | 'suggestions' | 'members' | 'fines'>('desk');
+  const [scannerTarget, setScannerTarget] = useState<'checkout-copy' | 'checkout-member' | 'return' | null>(null);
 
   const [checkoutCopyId, setCheckoutCopyId] = useState('');
   const [checkoutMemberId, setCheckoutMemberId] = useState('');
   const [returnCopyId, setReturnCopyId] = useState('');
+
+  const [inventorySearch, setInventorySearch] = useState('');
+  const [showArchivedInventory, setShowArchivedInventory] = useState(true);
+  const [labelBookTarget, setLabelBookTarget] = useState<Book | null>(null);
+  const [receiptFineTarget, setReceiptFineTarget] = useState<Fine | null>(null);
+  const [upiPreviewFine, setUpiPreviewFine] = useState<{ fine: Fine; qrUrl: string } | null>(null);
+  const [suggestionNotes, setSuggestionNotes] = useState<Record<string, string>>({});
 
   const [selectedBookForCopies, setSelectedBookForCopies] = useState<string | null>(null);
   const [newCopyCode, setNewCopyCode] = useState('');
@@ -162,6 +188,24 @@ export function LibrarianAdminPage({
 
   const handleBarcodeScan = (code: string) => {
     const normalized = code.trim().toLowerCase();
+    if (scannerTarget === 'checkout-member') {
+      const matchedMember = snapshot.members.find(
+        (m) =>
+          m.member_code.toLowerCase() === normalized ||
+          m.id.toLowerCase() === normalized
+      );
+      if (!matchedMember) {
+        setBanner({ tone: 'err', text: `No member matches QR/code "${code}".` });
+        return;
+      }
+      setCheckoutMemberId(matchedMember.id);
+      setBanner({
+        tone: 'ok',
+        text: `Selected member ${matchedMember.full_name} (${matchedMember.member_code}).`,
+      });
+      return;
+    }
+
     const matchedCopy = snapshot.copies.find(
       (c) =>
         c.barcode.toLowerCase() === normalized ||
@@ -171,7 +215,7 @@ export function LibrarianAdminPage({
       setBanner({ tone: 'err', text: `No copy matches barcode "${code}".` });
       return;
     }
-    if (scannerTarget === 'checkout') {
+    if (scannerTarget === 'checkout-copy') {
       setCheckoutCopyId(matchedCopy.id);
     } else if (scannerTarget === 'return') {
       setReturnCopyId(matchedCopy.id);
@@ -181,6 +225,29 @@ export function LibrarianAdminPage({
       text: `Scanned ${matchedCopy.copy_code} (${bookMap.get(matchedCopy.book_id)?.title ?? ''}).`,
     });
   };
+
+  const filteredBooks = snapshot.books.filter((book) => {
+    if (!showArchivedInventory && book.is_archived) return false;
+    const q = inventorySearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      book.title.toLowerCase().includes(q) ||
+      book.authors.some((a) => a.toLowerCase().includes(q)) ||
+      book.call_number.toLowerCase().includes(q) ||
+      (book.isbn_13 && book.isbn_13.toLowerCase().includes(q))
+    );
+  });
+
+  const pendingSuggestionsCount = snapshot.book_suggestions.filter(
+    (s) => s.status === 'Pending'
+  ).length;
+
+  const sortedSuggestions = [...snapshot.book_suggestions].sort((a, b) => {
+    const aVotes = snapshot.suggestion_upvotes.filter((u) => u.suggestion_id === a.id).length;
+    const bVotes = snapshot.suggestion_upvotes.filter((u) => u.suggestion_id === b.id).length;
+    if (aVotes !== bVotes) return bVotes - aVotes;
+    return b.created_at.localeCompare(a.created_at);
+  });
 
   const filteredMembers = snapshot.members.filter((m) => {
     const q = memberSearch.trim().toLowerCase();
@@ -213,6 +280,7 @@ export function LibrarianAdminPage({
             [
               ['desk', 'Checkout & Requests', ArrowLeftRight],
               ['inventory', 'Catalog & Copies', Layers],
+              ['suggestions', 'Book Requests', Lightbulb],
               ['members', 'Members', Users],
               ['fines', 'Fines Ledger', Coins],
             ] as const
@@ -232,6 +300,11 @@ export function LibrarianAdminPage({
               {id === 'desk' && pendingRequests.length > 0 && (
                 <span className="ml-1 rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-stone-950">
                   {pendingRequests.length}
+                </span>
+              )}
+              {id === 'suggestions' && pendingSuggestionsCount > 0 && (
+                <span className="ml-1 rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-stone-950">
+                  {pendingSuggestionsCount}
                 </span>
               )}
             </button>
@@ -262,11 +335,11 @@ export function LibrarianAdminPage({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setScannerTarget('checkout')}
+                  onClick={() => setScannerTarget('checkout-copy')}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50"
                 >
                   <QrCode className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
-                  Scan Barcode
+                  Scan Copy
                 </button>
               </div>
 
@@ -304,9 +377,19 @@ export function LibrarianAdminPage({
                 </div>
 
                 <div>
-                  <label htmlFor="co-member" className="block text-xs font-medium text-stone-700">
-                    Patron Member
-                  </label>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="co-member" className="block text-xs font-medium text-stone-700">
+                      Patron Member
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setScannerTarget('checkout-member')}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:underline"
+                    >
+                      <QrCode className="h-3 w-3" aria-hidden="true" />
+                      Scan Card QR
+                    </button>
+                  </div>
                   <select
                     id="co-member"
                     required
@@ -514,18 +597,39 @@ export function LibrarianAdminPage({
 
       {subTab === 'inventory' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-stone-900">
-              Catalog & Multi-Copy Inventory ({snapshot.books.length} titles · {snapshot.copies.length} copies)
-            </h2>
-            <button
-              type="button"
-              onClick={() => onOpenBookForm(null)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
-            >
-              <BookPlus className="h-4 w-4" aria-hidden="true" />
-              Add Book Title
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-stone-900">
+                Catalog &amp; Multi-Copy Inventory ({filteredBooks.length} of {snapshot.books.length} titles · {snapshot.copies.length} copies)
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={inventorySearch}
+                onChange={(e) => setInventorySearch(e.target.value)}
+                placeholder="Search title, author, ISBN, call #..."
+                aria-label="Filter catalog inventory"
+                className="w-60 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <label className="inline-flex items-center gap-1.5 text-xs text-stone-700">
+                <input
+                  type="checkbox"
+                  checked={showArchivedInventory}
+                  onChange={(e) => setShowArchivedInventory(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-stone-300"
+                />
+                Show archived
+              </label>
+              <button
+                type="button"
+                onClick={() => onOpenBookForm(null)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <BookPlus className="h-4 w-4" aria-hidden="true" />
+                Add Book Title
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white shadow-sm">
@@ -540,7 +644,7 @@ export function LibrarianAdminPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
-                {snapshot.books.map((book) => {
+                {filteredBooks.map((book) => {
                   const bookCopies = snapshot.copies.filter((c) => c.book_id === book.id);
                   const avail = bookCopies.filter((c) => c.status === 'Available').length;
                   const expanded = selectedBookForCopies === book.id;
@@ -577,6 +681,17 @@ export function LibrarianAdminPage({
                             >
                               {expanded ? 'Hide Copies' : `Copies (${bookCopies.length})`}
                             </button>
+                            {bookCopies.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setLabelBookTarget(book)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 px-2.5 py-1 font-medium text-stone-800 hover:bg-stone-50"
+                                title="Print spine and barcode labels"
+                              >
+                                <Tag className="h-3 w-3" aria-hidden="true" />
+                                Labels
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => onOpenBookForm(book)}
@@ -775,6 +890,111 @@ export function LibrarianAdminPage({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {subTab === 'suggestions' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-stone-900">
+              Patron Book Requests &amp; Acquisitions ({sortedSuggestions.length})
+            </h2>
+          </div>
+
+          {sortedSuggestions.length === 0 ? (
+            <div className="rounded-2xl border border-stone-200 bg-white p-6 text-sm text-stone-600">
+              No patron book suggestions submitted yet.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {sortedSuggestions.map((sug) => {
+                const voteCount = snapshot.suggestion_upvotes.filter(
+                  (u) => u.suggestion_id === sug.id
+                ).length;
+                const staffNote = suggestionNotes[sug.id] ?? sug.staff_notes ?? '';
+
+                return (
+                  <div
+                    key={sug.id}
+                    className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-stone-900">{sug.title}</span>
+                          <StatusBadge
+                            tone={
+                              sug.status === 'Added' || sug.status === 'Approved'
+                                ? 'emerald'
+                                : sug.status === 'Rejected'
+                                  ? 'rose'
+                                  : 'amber'
+                            }
+                          >
+                            {sug.status}
+                          </StatusBadge>
+                          <StatusBadge tone="slate">{voteCount} upvotes</StatusBadge>
+                        </div>
+                        <p className="mt-1 text-xs text-stone-600">
+                          Author: {sug.authors || '—'} · ISBN: {sug.isbn || '—'} · Suggested by{' '}
+                          {sug.requester_name}
+                        </p>
+                        {sug.notes && (
+                          <p className="mt-1 text-xs text-stone-700">{sug.notes}</p>
+                        )}
+                      </div>
+
+                      {onCatalogSuggestion && sug.status !== 'Added' && (
+                        <button
+                          type="button"
+                          onClick={() => onCatalogSuggestion(sug)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                        >
+                          <BookPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          Catalog This Book
+                        </button>
+                      )}
+                    </div>
+
+                    {onUpdateSuggestion && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3">
+                        <input
+                          type="text"
+                          value={staffNote}
+                          onChange={(e) =>
+                            setSuggestionNotes((prev) => ({ ...prev, [sug.id]: e.target.value }))
+                          }
+                          placeholder="Staff acquisition note..."
+                          aria-label={`Staff note for ${sug.title}`}
+                          className="min-w-48 flex-1 rounded-lg border border-stone-300 px-3 py-1.5 text-xs"
+                        />
+                        {(['Approved', 'Ordered', 'Added', 'Rejected'] as const).map((nextSt) => (
+                          <button
+                            key={nextSt}
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleAction(
+                                () => onUpdateSuggestion(sug.id, nextSt, staffNote),
+                                `Marked "${sug.title}" as ${nextSt}.`
+                              )
+                            }
+                            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                              nextSt === 'Rejected'
+                                ? 'border-rose-200 text-rose-800 hover:bg-rose-50'
+                                : 'border-stone-300 bg-white text-stone-800 hover:bg-stone-50'
+                            }`}
+                          >
+                            {nextSt}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1046,6 +1266,38 @@ export function LibrarianAdminPage({
                         >
                           Waive Fine
                         </button>
+                        {snapshot.library_settings.upi_id && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const uri = buildUpiPaymentUri({
+                                upiId: snapshot.library_settings.upi_id,
+                                payeeName: snapshot.library_settings.library_name,
+                                amount: remaining,
+                                note: `Fine ${member?.member_code ?? fine.id.slice(0, 6)}`,
+                              });
+                              const qrUrl = await generateQrDataUrl(uri, 200);
+                              setUpiPreviewFine({ fine, qrUrl });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100"
+                          >
+                            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                            Show UPI QR
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {(fine.status === 'Paid' || fine.status === 'Waived') && (
+                      <div className="mt-3 flex justify-end border-t border-stone-100 pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setReceiptFineTarget(fine)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1 text-xs font-medium text-stone-800 hover:bg-stone-50"
+                        >
+                          <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                          Print Receipt
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1053,6 +1305,189 @@ export function LibrarianAdminPage({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Printable Spine & Code 128 Barcode Labels Modal */}
+      {labelBookTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="labels-modal-title"
+        >
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl print-sheet">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3 no-print">
+              <div>
+                <h2 id="labels-modal-title" className="text-base font-semibold text-stone-900">
+                  Spine &amp; Copy Barcode Labels — {labelBookTarget.title}
+                </h2>
+                <p className="text-xs text-stone-600">
+                  Formatted for standard adhesive sticker sheets (Call # + Code 128B Barcode).
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  Print Sheet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLabelBookTarget(null)}
+                  aria-label="Close label sheet"
+                  className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {snapshot.copies
+                .filter((c) => c.book_id === labelBookTarget.id)
+                .map((copy) => (
+                  <div
+                    key={copy.id}
+                    className="print-avoid-break flex items-center justify-between gap-3 rounded-xl border border-stone-300 bg-white p-3.5 text-stone-900"
+                  >
+                    <div className="flex h-full w-20 shrink-0 flex-col items-center justify-center rounded-lg border border-stone-300 bg-stone-50 p-2 text-center">
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
+                        SPINE
+                      </span>
+                      <span className="mt-1 font-mono text-xs font-bold leading-tight">
+                        {labelBookTarget.call_number.split(' ').join('\n')}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1 text-center">
+                      <p className="truncate text-[11px] font-semibold">{labelBookTarget.title}</p>
+                      <img
+                        src={generateCode128DataUrl(copy.barcode)}
+                        alt={`Barcode ${copy.barcode}`}
+                        className="mx-auto mt-1.5 h-10 max-w-full"
+                      />
+                      <p className="mt-1 font-mono text-[11px] font-medium">
+                        {copy.copy_code} · {copy.barcode}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Settled Fine Receipt Modal */}
+      {receiptFineTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receipt-modal-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl print-sheet">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3 no-print">
+              <h2 id="receipt-modal-title" className="text-base font-semibold text-stone-900">
+                Library Fine Receipt
+              </h2>
+              <button
+                type="button"
+                onClick={() => setReceiptFineTarget(null)}
+                aria-label="Close receipt"
+                className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3 rounded-xl border border-stone-300 bg-white p-4 text-xs text-stone-900">
+              <div className="border-b border-dashed border-stone-300 pb-2 text-center">
+                <p className="font-serif-display text-lg font-bold">
+                  {snapshot.library_settings.library_name}
+                </p>
+                <p className="font-mono text-[11px] text-stone-600">
+                  RECEIPT #{receiptFineTarget.id.slice(0, 8).toUpperCase()}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p>
+                  <strong>Member:</strong>{' '}
+                  {memberMap.get(receiptFineTarget.member_id)?.full_name ?? receiptFineTarget.member_id} (
+                  {memberMap.get(receiptFineTarget.member_id)?.member_code})
+                </p>
+                <p>
+                  <strong>Assessed Amount:</strong> {receiptFineTarget.currency}{' '}
+                  {receiptFineTarget.amount.toFixed(2)}
+                </p>
+                <p>
+                  <strong>Paid Amount:</strong> {receiptFineTarget.currency}{' '}
+                  {receiptFineTarget.paid_amount.toFixed(2)}
+                </p>
+                <p>
+                  <strong>Status:</strong> {receiptFineTarget.status}
+                </p>
+                <p>
+                  <strong>Settled Date:</strong>{' '}
+                  {(receiptFineTarget.settled_at ?? receiptFineTarget.assessed_at).slice(0, 10)}
+                </p>
+                {receiptFineTarget.notes && (
+                  <p>
+                    <strong>Notes:</strong> {receiptFineTarget.notes}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="mt-4 flex justify-end gap-2 no-print">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                Print Receipt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Desk UPI QR Payment Modal */}
+      {upiPreviewFine && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="upi-modal-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-6 text-center shadow-2xl">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+              <h2 id="upi-modal-title" className="text-base font-semibold text-stone-900">
+                Scan to Pay Fine via UPI
+              </h2>
+              <button
+                type="button"
+                onClick={() => setUpiPreviewFine(null)}
+                aria-label="Close UPI QR"
+                className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <img
+              src={upiPreviewFine.qrUrl}
+              alt="UPI Payment QR"
+              className="mx-auto mt-4 h-48 w-48 rounded-xl border border-stone-200 bg-white p-2"
+            />
+            <p className="mt-3 text-sm font-bold text-stone-900">
+              {upiPreviewFine.fine.currency}{' '}
+              {Math.max(0, upiPreviewFine.fine.amount - upiPreviewFine.fine.paid_amount).toFixed(2)}
+            </p>
+            <p className="font-mono text-xs text-stone-600">
+              {snapshot.library_settings.upi_id}
+            </p>
+          </div>
         </div>
       )}
 

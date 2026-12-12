@@ -17,6 +17,7 @@ export const LibrarySettingsSchema = z.object({
   hold_expiry_hours: z.number().int().min(1).max(336).default(48),
   reminder_days_before_due: z.number().int().min(0).max(14).default(2),
   currency: z.string().trim().min(3).max(5).default('INR'),
+  upi_id: z.string().trim().max(120).default(''),
   updated_at: z.string().optional(),
 });
 

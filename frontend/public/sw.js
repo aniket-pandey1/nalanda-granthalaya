@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alexandria-lms-v1';
+const CACHE_NAME = 'nalanda-lms-v2';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -24,20 +24,27 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Never intercept Supabase API / Auth / Storage calls
-  if (url.hostname.includes('supabase.co') || url.pathname.includes('/rest/v1/') || url.pathname.includes('/auth/v1/')) {
+  // Never intercept Supabase API / Auth / Storage / external API calls
+  if (
+    url.hostname.includes('supabase.co') ||
+    url.pathname.includes('/rest/v1/') ||
+    url.pathname.includes('/auth/v1/') ||
+    url.origin !== self.location.origin
+  ) {
     return;
   }
 
   event.respondWith(
     fetch(req)
       .then((res) => {
-        if (res.ok && url.origin === self.location.origin) {
+        if (res.ok) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
         }
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(() =>
+        caches.match(req).then((cached) => cached ?? caches.match('./index.html'))
+      )
   );
 });

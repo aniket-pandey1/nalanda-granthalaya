@@ -1,6 +1,8 @@
 import type {
   AuditLogEntry,
   Book,
+  BookReview,
+  BookSuggestion,
   Copy,
   Fine,
   LibrarySettings,
@@ -9,6 +11,7 @@ import type {
   PatronNotification,
   ReadingListItem,
   Reservation,
+  SuggestionUpvote,
 } from '../schemas/index.ts';
 
 export interface Database {
@@ -49,6 +52,26 @@ export interface Database {
       reading_lists: {
         Row: ReadingListItem;
         Insert: Omit<ReadingListItem, 'id' | 'created_at'>;
+        Update: Partial<Pick<ReadingListItem, 'shelf'>>;
+      };
+      book_reviews: {
+        Row: BookReview;
+        Insert: Omit<BookReview, 'id' | 'reviewer_name' | 'created_at' | 'updated_at'> & {
+          id?: string;
+        };
+        Update: Partial<Pick<BookReview, 'rating' | 'review_text'>>;
+      };
+      book_suggestions: {
+        Row: BookSuggestion;
+        Insert: Omit<
+          BookSuggestion,
+          'id' | 'requester_name' | 'status' | 'staff_notes' | 'added_book_id' | 'created_at' | 'updated_at'
+        > & { id?: string };
+        Update: Partial<Pick<BookSuggestion, 'status' | 'staff_notes' | 'added_book_id'>>;
+      };
+      suggestion_upvotes: {
+        Row: SuggestionUpvote;
+        Insert: Omit<SuggestionUpvote, 'id' | 'created_at'> & { id?: string };
         Update: never;
       };
       notifications: {

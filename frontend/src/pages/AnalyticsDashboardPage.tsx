@@ -12,14 +12,15 @@ import type { LibrarySnapshot } from '../services/libraryService.ts';
 import type { LibraryKPIs } from '../domain/catalogQuery.ts';
 import {
   LibrarySettingsSchema,
-  type Book,
   type LibrarySettings,
   type Member,
 } from '../schemas/index.ts';
 import {
   exportCatalogToCsv,
+  getSampleCatalogCsv,
   parseBulkCatalogFile,
   triggerFileDownload,
+  type BulkBookImportItem,
   type ParsedImportRow,
 } from '../services/bulkTransfer.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
@@ -28,7 +29,7 @@ interface AnalyticsDashboardPageProps {
   snapshot: LibrarySnapshot;
   kpis: LibraryKPIs | null;
   currentMember: Member | null;
-  onBulkImportBooks: (books: Book[]) => Promise<number>;
+  onBulkImportBooks: (entries: BulkBookImportItem[]) => Promise<number>;
   onUpdateSettings: (next: Partial<LibrarySettings>) => Promise<void>;
   onOpenAdminLogin?: () => void;
 }
@@ -122,18 +123,23 @@ export function AnalyticsDashboardPage({
 
   const handleCommitImport = async () => {
     if (!importRows) return;
-    const validBooks = importRows
+    const validItems: BulkBookImportItem[] = importRows
       .filter((r) => r.valid && r.book)
-      .map((r) => r.book!);
-    if (validBooks.length === 0) return;
+      .map((r) => ({
+        book: r.book!,
+        initialCopies: r.initialCopies ?? 0,
+        shelfLocation: r.shelfLocation ?? 'Floor 1 · General · A1',
+      }));
+    if (validItems.length === 0) return;
 
     setImportBusy(true);
     setBanner(null);
     try {
-      const count = await onBulkImportBooks(validBooks);
+      const count = await onBulkImportBooks(validItems);
+      const copyTotal = validItems.reduce((sum, i) => sum + (i.initialCopies ?? 0), 0);
       setBanner({
         tone: 'ok',
-        text: `Successfully imported ${count} validated book record(s) into PostgreSQL.`,
+        text: `Successfully imported ${count} validated book record(s)${copyTotal > 0 ? ` and generated ${copyTotal} copy record(s)` : ''} in PostgreSQL.`,
       });
       setImportRows(null);
     } catch (err) {
@@ -598,18 +604,34 @@ export function AnalyticsDashboardPage({
             ) : (
               <>
                 <p className="mt-1 text-xs text-stone-600">
-                  Columns: <code className="font-mono">title, authors, pub_year, genres, call_number, isbn_13, format, language</code> (semicolon-separated lists).
+                  Columns: <code className="font-mono">title, authors, pub_year, genres, call_number, isbn_13, format, language, initial_copies, shelf_location, digital_url</code>.
                 </p>
-                <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-4 py-3 text-xs font-medium text-stone-800 hover:bg-stone-100">
-                  <Upload className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-                  Select CSV or JSON File to Preview
-                  <input
-                    type="file"
-                    accept=".csv,.json"
-                    onChange={handleFileUpload}
-                    className="sr-only"
-                  />
-                </label>
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-4 py-3 text-xs font-medium text-stone-800 hover:bg-stone-100">
+                    <Upload className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                    Select CSV or JSON File to Preview
+                    <input
+                      type="file"
+                      accept=".csv,.json"
+                      onChange={handleFileUpload}
+                      className="sr-only"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerFileDownload(
+                        'nalanda-sample-import.csv',
+                        getSampleCatalogCsv(),
+                        'text/csv;charset=utf-8'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-stone-800 hover:bg-stone-50"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Sample CSV Template
+                  </button>
+                </div>
 
                 {importRows && (
                   <div className="mt-4 space-y-3">
@@ -638,6 +660,7 @@ export function AnalyticsDashboardPage({
                           <tr>
                             <th className="px-2.5 py-1.5">Row</th>
                             <th className="px-2.5 py-1.5">Title</th>
+                            <th className="px-2.5 py-1.5">Copies</th>
                             <th className="px-2.5 py-1.5">Status</th>
                           </tr>
                         </thead>
@@ -646,6 +669,7 @@ export function AnalyticsDashboardPage({
                             <tr key={row.rowNumber}>
                               <td className="px-2.5 py-1.5 font-mono">{row.rowNumber}</td>
                               <td className="px-2.5 py-1.5 font-medium">{row.title}</td>
+                              <td className="px-2.5 py-1.5 font-mono">{row.initialCopies ?? 0}</td>
                               <td className="px-2.5 py-1.5">
                                 {row.valid ? (
                                   <StatusBadge tone="emerald">Valid</StatusBadge>
@@ -708,7 +732,7 @@ export function AnalyticsDashboardPage({
                 />
               </div>
 
-              <div className="sm:col-span-3">
+              <div className="sm:col-span-2">
                 <label htmlFor="set-tagline" className="block text-xs font-medium text-stone-700">
                   Tagline
                 </label>
@@ -719,6 +743,21 @@ export function AnalyticsDashboardPage({
                     setSettingsForm({ ...settingsForm, library_tagline: e.target.value })
                   }
                   className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="set-upi" className="block text-xs font-medium text-stone-700">
+                  Fine Collection UPI ID (optional)
+                </label>
+                <input
+                  id="set-upi"
+                  value={settingsForm.upi_id ?? ''}
+                  onChange={(e) =>
+                    setSettingsForm({ ...settingsForm, upi_id: e.target.value })
+                  }
+                  placeholder="nalanda.library@upi"
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm font-mono"
                 />
               </div>
 

@@ -14,6 +14,7 @@ export const MemberSchema = z.object({
   status: MemberStatusSchema.default('Active'),
   max_loans_override: z.number().int().positive().nullable().default(null),
   notify_email: z.boolean().default(true),
+  reading_goal_yearly: z.number().int().min(1).max(200).optional().default(12),
   joined_at: z.string().min(10),
   updated_at: z.string().min(10).optional(),
 });

@@ -19,6 +19,8 @@ export interface EnrichedBook {
   nextAvailableDate: string | null;
   waitlistCount: number;
   totalBorrowCount: number;
+  averageRating: number | null;
+  reviewCount: number;
 }
 
 export interface CatalogFilterState {
@@ -75,6 +77,14 @@ export function enrichCatalog(db: LibraryDatabase): EnrichedBook[] {
     }
   }
 
+  const ratingStatsByBook = new Map<string, { sum: number; count: number }>();
+  for (const rev of db.book_reviews ?? []) {
+    const cur = ratingStatsByBook.get(rev.book_id) ?? { sum: 0, count: 0 };
+    cur.sum += rev.rating;
+    cur.count += 1;
+    ratingStatsByBook.set(rev.book_id, cur);
+  }
+
   return db.books.map((book) => {
     const copies = copiesByBook.get(book.id) ?? [];
     const availableCopies = copies.filter((c) => c.status === 'Available').length;
@@ -94,6 +104,12 @@ export function enrichCatalog(db: LibraryDatabase): EnrichedBook[] {
       nextAvailableDate = sortedDue[0] ?? null;
     }
 
+    const revStats = ratingStatsByBook.get(book.id);
+    const averageRating =
+      revStats && revStats.count > 0
+        ? Math.round((revStats.sum / revStats.count) * 10) / 10
+        : null;
+
     return {
       book,
       copies,
@@ -105,6 +121,8 @@ export function enrichCatalog(db: LibraryDatabase): EnrichedBook[] {
       nextAvailableDate,
       waitlistCount: (waitlistByBook.get(book.id) ?? []).length,
       totalBorrowCount: loanCountByBook.get(book.id) ?? 0,
+      averageRating,
+      reviewCount: revStats?.count ?? 0,
     };
   });
 }

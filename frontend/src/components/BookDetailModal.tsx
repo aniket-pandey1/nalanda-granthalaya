@@ -1,47 +1,72 @@
 import { useEffect, useState } from 'react';
 import {
   Bookmark,
-  BookmarkCheck,
+  BookOpen,
   CalendarClock,
   CheckCircle2,
   Clock,
+  Copy as CopyIcon,
   Edit3,
+  ExternalLink,
   Layers,
+  Share2,
+  Star,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { EnrichedBook } from '../domain/catalogQuery.ts';
-import type { Member } from '../schemas/index.ts';
+import type { BookReview, Member, ReadingShelf } from '../schemas/index.ts';
 import { StatusBadge, copyStatusTone } from './StatusBadge.tsx';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
+import { formatCitation } from '../services/barcodePrint.ts';
 
 interface BookDetailModalProps {
   item: EnrichedBook | null;
   relatedTitles: EnrichedBook[];
+  reviews: BookReview[];
   currentMember: Member | null;
-  isBookmarked: boolean;
+  currentShelf: ReadingShelf | null;
   hasActiveLoan: boolean;
   hasPendingRequest: boolean;
   hasActiveHold: boolean;
   onClose: () => void;
   onSelectRelated: (item: EnrichedBook) => void;
-  onToggleBookmark: (bookId: string) => Promise<void>;
+  onSetReadingShelf: (bookId: string, shelf: ReadingShelf | null) => Promise<void>;
+  onSaveReview: (bookId: string, rating: number, reviewText: string) => Promise<void>;
+  onDeleteReview: (reviewId: string) => Promise<void>;
   onSubmitBorrowRequest: (bookId: string, notes: string) => Promise<void>;
   onPlaceHold: (bookId: string) => Promise<void>;
   onEditBook?: (item: EnrichedBook) => void;
   onOpenAuth: () => void;
 }
 
+const SHELF_LABELS: Record<ReadingShelf, string> = {
+  want_to_read: 'Want to Read',
+  reading: 'Currently Reading',
+  finished: 'Finished',
+};
+
+function safeExternalUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(https?:\/\/|data:application\/pdf)/i.test(trimmed)) return trimmed;
+  return null;
+}
+
 export function BookDetailModal({
   item,
   relatedTitles,
+  reviews,
   currentMember,
-  isBookmarked,
+  currentShelf,
   hasActiveLoan,
   hasPendingRequest,
   hasActiveHold,
   onClose,
   onSelectRelated,
-  onToggleBookmark,
+  onSetReadingShelf,
+  onSaveReview,
+  onDeleteReview,
   onSubmitBorrowRequest,
   onPlaceHold,
   onEditBook,
@@ -50,11 +75,26 @@ export function BookDetailModal({
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
+
+  const ownReview =
+    currentMember && item
+      ? reviews.find((r) => r.member_id === currentMember.id && r.book_id === item.book.id) ?? null
+      : null;
+
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewText, setReviewText] = useState('');
 
   useEffect(() => {
     setFeedback(null);
+    setCopiedNotice(null);
     setNotes('');
   }, [item?.book.id]);
+
+  useEffect(() => {
+    setReviewRating(ownReview?.rating ?? 5);
+    setReviewText(ownReview?.review_text ?? '');
+  }, [ownReview?.id, ownReview?.rating, ownReview?.review_text, item?.book.id]);
 
   useEffect(() => {
     if (!item) return;
@@ -78,6 +118,8 @@ export function BookDetailModal({
     );
   const isStaff =
     currentMember?.role === 'librarian' || currentMember?.role === 'admin';
+  const digitalHref = safeExternalUrl(book.digital_url ?? '');
+  const bookReviews = reviews.filter((r) => r.book_id === book.id);
 
   const handleAction = async (fn: () => Promise<void>, successMessage: string) => {
     setBusy(true);
@@ -95,6 +137,21 @@ export function BookDetailModal({
     }
   };
 
+  const handleCopyText = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedNotice(`${label} copied!`);
+      setTimeout(() => setCopiedNotice(null), 2500);
+    } catch {
+      setFeedback({ tone: 'err', text: `Copy failed. Value: ${value}` });
+    }
+  };
+
+  const shareUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}#book/${book.id}`
+      : `#book/${book.id}`;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
@@ -103,15 +160,32 @@ export function BookDetailModal({
       aria-labelledby="detail-modal-title"
     >
       <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-stone-200 bg-white shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-stone-200 bg-white/95 px-6 py-4 backdrop-blur">
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-white/95 px-6 py-4 backdrop-blur">
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs font-semibold text-emerald-900">
               {book.call_number}
             </span>
             <span className="text-stone-300">•</span>
             <span className="text-xs text-stone-600">{book.format}</span>
+            {item.averageRating !== null && (
+              <>
+                <span className="text-stone-300">•</span>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
+                  <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" aria-hidden="true" />
+                  {item.averageRating} ({item.reviewCount})
+                </span>
+              </>
+            )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleCopyText(shareUrl, 'Book link')}
+              className="inline-flex items-center gap-1 rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Share
+            </button>
             {isStaff && onEditBook && (
               <button
                 type="button"
@@ -137,40 +211,73 @@ export function BookDetailModal({
         </div>
 
         <div className="p-6">
+          {copiedNotice && (
+            <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
+              {copiedNotice}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-6 md:grid-cols-[200px_1fr]">
-            <div>
+            <div className="space-y-3">
               <img
                 src={coverSrc}
                 alt={`Cover of ${book.title}`}
                 className="aspect-[26/38] w-full max-w-[200px] rounded-xl border border-stone-200 object-cover shadow-md"
               />
-              <button
-                type="button"
-                onClick={() =>
-                  currentMember
-                    ? handleAction(
-                        () => onToggleBookmark(book.id),
-                        isBookmarked
-                          ? 'Removed from your reading list.'
-                          : 'Saved to your synced reading list.'
-                      )
-                    : onOpenAuth()
-                }
-                disabled={busy}
-                className="mt-3 flex w-full max-w-[200px] items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-xs font-medium text-stone-800 hover:bg-stone-100"
-              >
-                {isBookmarked ? (
-                  <>
-                    <BookmarkCheck className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-                    In Reading List
-                  </>
+
+              {/* Reading Shelf Control */}
+              <div className="max-w-[200px] space-y-1.5 rounded-xl border border-stone-200 bg-stone-50 p-2.5">
+                <label
+                  htmlFor="reading-shelf-select"
+                  className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-700"
+                >
+                  <Bookmark className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+                  Reading Shelf
+                </label>
+                {currentMember ? (
+                  <select
+                    id="reading-shelf-select"
+                    disabled={busy}
+                    value={currentShelf ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value as ReadingShelf | '';
+                      void handleAction(
+                        () => onSetReadingShelf(book.id, val ? val : null),
+                        val
+                          ? `Moved to "${SHELF_LABELS[val]}" shelf.`
+                          : 'Removed from reading shelves.'
+                      );
+                    }}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs font-medium text-stone-800"
+                  >
+                    <option value="">Not on a shelf</option>
+                    <option value="want_to_read">Want to Read</option>
+                    <option value="reading">Currently Reading</option>
+                    <option value="finished">Finished</option>
+                  </select>
                 ) : (
-                  <>
-                    <Bookmark className="h-4 w-4" aria-hidden="true" />
-                    Save to Reading List
-                  </>
+                  <button
+                    type="button"
+                    onClick={onOpenAuth}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100"
+                  >
+                    Sign in to track shelf
+                  </button>
                 )}
-              </button>
+              </div>
+
+              {digitalHref && (
+                <a
+                  href={digitalHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex max-w-[200px] items-center justify-center gap-1.5 rounded-xl bg-sky-800 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-700"
+                >
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  Read Digital Edition
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              )}
             </div>
 
             <div className="space-y-4">
@@ -220,6 +327,22 @@ export function BookDetailModal({
               <p className="text-sm leading-relaxed text-stone-700">
                 {book.synopsis || 'No synopsis recorded for this title.'}
               </p>
+
+              {/* Academic Citations */}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-stone-600">Cite:</span>
+                {(['APA', 'MLA', 'BibTeX'] as const).map((style) => (
+                  <button
+                    key={style}
+                    type="button"
+                    onClick={() => handleCopyText(formatCitation(book, style), `${style} citation`)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+                  >
+                    <CopyIcon className="h-3 w-3" aria-hidden="true" />
+                    {style}
+                  </button>
+                ))}
+              </div>
 
               {/* Real-Time Circulation Status & Patron Action */}
               <div className="rounded-xl border border-stone-200 bg-[#faf8f5] p-4">
@@ -321,10 +444,10 @@ export function BookDetailModal({
           <div className="mt-6">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
               <Layers className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-              Physical & Digital Copies ({copies.length})
+              Physical &amp; Digital Copies ({copies.length})
             </h3>
             {copies.length === 0 ? (
-              <p className="mt-2 text-xs text-stone-600">No copies cataloged yet.</p>
+              <p className="mt-2 text-xs text-stone-600">No physical copies cataloged yet.</p>
             ) : (
               <div className="mt-2 overflow-x-auto rounded-xl border border-stone-200">
                 <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
@@ -355,6 +478,125 @@ export function BookDetailModal({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </div>
+
+          {/* Patron Ratings & Reviews */}
+          <div className="mt-6 border-t border-stone-200 pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+                <Star className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                Patron Reviews ({bookReviews.length})
+                {item.averageRating !== null && (
+                  <span className="text-xs font-normal text-stone-600">
+                    · Average {item.averageRating} / 5
+                  </span>
+                )}
+              </h3>
+            </div>
+
+            {currentMember && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleAction(
+                    () => onSaveReview(book.id, reviewRating, reviewText),
+                    ownReview ? 'Review updated!' : 'Review published!'
+                  );
+                }}
+                className="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-stone-800">
+                    {ownReview ? 'Update Your Review' : 'Rate & Review This Title'}
+                  </span>
+                  <div className="flex items-center gap-1" role="radiogroup" aria-label="Star rating">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReviewRating(star)}
+                        aria-label={`${star} star${star === 1 ? '' : 's'}`}
+                        className="rounded p-0.5 hover:scale-110 transition"
+                      >
+                        <Star
+                          className={`h-4 w-4 ${
+                            star <= reviewRating
+                              ? 'fill-amber-500 text-amber-500'
+                              : 'text-stone-300'
+                          }`}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <textarea
+                  rows={2}
+                  value={reviewText}
+                  onChange={(e) => setReviewText(e.target.value)}
+                  placeholder="Share thoughts about this book for fellow readers..."
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="rounded-lg bg-emerald-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {ownReview ? 'Update Review' : 'Post Review'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {bookReviews.length === 0 ? (
+              <p className="mt-3 text-xs text-stone-500">
+                No patron reviews yet. {currentMember ? 'Be the first to review!' : 'Sign in to leave a review.'}
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2.5">
+                {bookReviews.map((rev) => (
+                  <div
+                    key={rev.id}
+                    className="rounded-xl border border-stone-200 bg-white p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-stone-900">{rev.reviewer_name}</span>
+                        <span className="inline-flex items-center gap-0.5 text-amber-600">
+                          {Array.from({ length: rev.rating }).map((_, idx) => (
+                            <Star key={idx} className="h-3 w-3 fill-amber-500 text-amber-500" />
+                          ))}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-stone-500">
+                          {rev.created_at.slice(0, 10)}
+                        </span>
+                        {(currentMember?.id === rev.member_id || isStaff) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleAction(
+                                () => onDeleteReview(rev.id),
+                                'Review removed.'
+                              )
+                            }
+                            aria-label="Delete review"
+                            className="rounded p-1 text-rose-700 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {rev.review_text && (
+                      <p className="mt-1.5 leading-relaxed text-stone-700">{rev.review_text}</p>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>

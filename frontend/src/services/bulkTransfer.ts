@@ -12,7 +12,15 @@ export interface ParsedImportRow {
   title: string;
   valid: boolean;
   book?: Book;
+  initialCopies?: number;
+  shelfLocation?: string;
   errors: string[];
+}
+
+export interface BulkBookImportItem {
+  book: Book;
+  initialCopies?: number;
+  shelfLocation?: string;
 }
 
 function splitList(val: unknown): string[] {
@@ -31,6 +39,15 @@ function splitList(val: unknown): string[] {
 function normalizeCandidateRow(raw: Record<string, unknown>, rowNumber: number): ParsedImportRow {
   const now = new Date().toISOString();
   const formatVal = BookFormatSchema.safeParse(raw.format || 'Paperback');
+  const rawCopyCount =
+    raw.initial_copies !== undefined && raw.initial_copies !== null && String(raw.initial_copies).trim() !== ''
+      ? Math.max(0, Math.min(50, Math.floor(Number(raw.initial_copies))))
+      : 0;
+  const shelfLocation =
+    typeof raw.shelf_location === 'string' && raw.shelf_location.trim()
+      ? raw.shelf_location.trim()
+      : 'Floor 1 · General · A1';
+
   const candidate = {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateUuid(),
     isbn_13: raw.isbn_13 ? String(raw.isbn_13).replace(/[^0-9]/g, '') : '',
@@ -46,6 +63,7 @@ function normalizeCandidateRow(raw: Record<string, unknown>, rowNumber: number):
     format: formatVal.success ? formatVal.data : 'Paperback',
     synopsis: String(raw.synopsis ?? '').trim(),
     cover_url: String(raw.cover_url ?? '').trim(),
+    digital_url: String(raw.digital_url ?? '').trim(),
     call_number: String(raw.call_number ?? '').trim(),
     replacement_cost:
       raw.replacement_cost !== undefined &&
@@ -79,6 +97,8 @@ function normalizeCandidateRow(raw: Record<string, unknown>, rowNumber: number):
     title: parsed.data.title,
     valid: true,
     book: parsed.data,
+    initialCopies: Number.isFinite(rawCopyCount) ? rawCopyCount : 0,
+    shelfLocation,
     errors: [],
   };
 }
@@ -103,6 +123,39 @@ export async function parseBulkCatalogFile(file: File): Promise<ParsedImportRow[
   }
 
   return parsed.data.map((row, idx) => normalizeCandidateRow(row, idx + 1));
+}
+
+export function getSampleCatalogCsv(): string {
+  return Papa.unparse([
+    {
+      title: 'Clean Code',
+      authors: 'Robert C. Martin',
+      pub_year: 2008,
+      genres: 'Computer Science; Software Engineering',
+      tags: 'clean-code; refactoring',
+      call_number: '005.1 MAR',
+      isbn_13: '9780132350884',
+      format: 'Paperback',
+      language: 'English',
+      initial_copies: 2,
+      shelf_location: 'Floor 2 · Technology Wing · A4',
+      digital_url: '',
+    },
+    {
+      title: 'Train to Pakistan',
+      authors: 'Khushwant Singh',
+      pub_year: 1956,
+      genres: 'Fiction; Classics',
+      tags: 'history; indian-literature',
+      call_number: '823.914 SIN',
+      isbn_13: '9780143065883',
+      format: 'Paperback',
+      language: 'English',
+      initial_copies: 1,
+      shelf_location: 'Floor 1 · Indian Literature · D3',
+      digital_url: '',
+    },
+  ]);
 }
 
 export function exportCatalogToCsv(books: Book[], copies: Copy[]): string {
@@ -131,6 +184,7 @@ export function exportCatalogToCsv(books: Book[], copies: Copy[]): string {
       format: b.format,
       call_number: b.call_number,
       replacement_cost: b.replacement_cost ?? '',
+      digital_url: b.digital_url ?? '',
       total_copies: counts.total,
       available_copies: counts.available,
       is_archived: b.is_archived,
@@ -148,6 +202,6 @@ export function triggerFileDownload(filename: string, content: string, mimeType:
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
+  a.remove();
   URL.revokeObjectURL(url);
 }

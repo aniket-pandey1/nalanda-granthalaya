@@ -1,7 +1,10 @@
 import type {
   AuditLogEntry,
   Book,
+  BookReview,
+  BookSuggestion,
   Copy,
+  CopyCondition,
   Fine,
   LibraryDatabase,
   LibrarySettings,
@@ -10,8 +13,12 @@ import type {
   MemberRole,
   PatronNotification,
   ReadingListItem,
+  ReadingShelf,
   Reservation,
+  SuggestionStatus,
+  SuggestionUpvote,
 } from '../schemas/index.ts';
+import type { BulkBookImportItem } from './bulkTransfer.ts';
 import {
   CatalogSearchEngine,
   appendAudit,
@@ -42,6 +49,12 @@ export interface AuthContextState {
   member: Member | null;
 }
 
+export interface InitialCopiesSpec {
+  count: number;
+  shelfLocation: string;
+  condition: CopyCondition;
+}
+
 export interface LibrarySnapshot {
   books: Book[];
   copies: Copy[];
@@ -52,10 +65,42 @@ export interface LibrarySnapshot {
   reservations: Reservation[];
   fines: Fine[];
   reading_lists: ReadingListItem[];
+  book_reviews: BookReview[];
+  book_suggestions: BookSuggestion[];
+  suggestion_upvotes: SuggestionUpvote[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
   enrichedCatalog: EnrichedBook[];
+}
+
+function buildCopyPayloads(
+  book: Pick<Book, 'id' | 'isbn_13' | 'call_number'>,
+  spec: InitialCopiesSpec,
+  existingCopyTotal: number,
+  existingBookCopies: number
+): Array<Omit<Copy, 'id' | 'created_at'>> {
+  const count = Math.max(0, Math.min(50, Math.floor(spec.count)));
+  const today = new Date().toISOString().slice(0, 10);
+  const barcodePrefix =
+    book.isbn_13 ||
+    book.call_number.replace(/[^A-Za-z0-9]/g, '').slice(0, 10) ||
+    book.id.slice(0, 8).toUpperCase();
+
+  return Array.from({ length: count }, (_, idx) => {
+    const num = existingCopyTotal + 1001 + idx;
+    const seq = String(existingBookCopies + idx + 1).padStart(2, '0');
+    return {
+      copy_code: `COPY-${num}`,
+      book_id: book.id,
+      barcode: `${barcodePrefix}-${seq}`,
+      shelf_location: spec.shelfLocation.trim() || 'Floor 1 · General · A1',
+      condition: spec.condition,
+      status: 'Available' as const,
+      acquired_at: today,
+      notes: '',
+    };
+  });
 }
 
 export interface SignUpOutcome {
@@ -80,7 +125,11 @@ export interface LibraryService {
 
   // Catalog & Inventory CRUD
   upsertBook(book: Omit<Book, 'id' | 'created_at' | 'updated_at'> & { id?: string }): Promise<Book>;
-  bulkImportBooks(books: Book[]): Promise<number>;
+  upsertBookWithCopies(
+    book: Omit<Book, 'id' | 'created_at' | 'updated_at'> & { id?: string },
+    initialCopies?: InitialCopiesSpec
+  ): Promise<{ book: Book; copiesCreated: number }>;
+  bulkImportBooks(entries: Array<Book | BulkBookImportItem>): Promise<number>;
   upsertCopy(copy: Omit<Copy, 'id' | 'created_at'> & { id?: string }): Promise<Copy>;
   deleteCopy(copyId: string): Promise<void>;
 
@@ -99,10 +148,26 @@ export interface LibraryService {
   waiveFine(fineId: string, notes: string): Promise<Fine>;
   runOverdueScan(scanDate?: string): Promise<{ newlyOverdue: number; finesUpdated: number; expiredHolds: number }>;
 
-  // Patron Profile & Reading Lists & Notifications
+  // Patron Profile, Reading Shelves, Reviews, Suggestions & Notifications
   toggleReadingList(bookId: string): Promise<boolean>;
+  setReadingListShelf(bookId: string, shelf: ReadingShelf | null): Promise<ReadingShelf | null>;
+  saveBookReview(bookId: string, rating: number, reviewText: string): Promise<BookReview>;
+  deleteBookReview(reviewId: string): Promise<void>;
+  submitBookSuggestion(input: { isbn: string; title: string; authors: string; notes: string }): Promise<BookSuggestion>;
+  toggleSuggestionUpvote(suggestionId: string): Promise<boolean>;
+  updateSuggestionStatus(
+    suggestionId: string,
+    status: SuggestionStatus,
+    staffNotes: string,
+    addedBookId?: string | null
+  ): Promise<BookSuggestion>;
   markNotificationRead(notificationId: string): Promise<void>;
-  updateOwnProfile(updates: { full_name: string; phone: string; notify_email: boolean }): Promise<Member>;
+  updateOwnProfile(updates: {
+    full_name: string;
+    phone: string;
+    notify_email: boolean;
+    reading_goal_yearly?: number;
+  }): Promise<Member>;
 
   // Member Management & Admin Settings
   updateMemberAdmin(
@@ -134,7 +199,21 @@ export class DemoLibraryService implements LibraryService {
       try {
         const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
         if (raw) {
-          return JSON.parse(raw) as LibraryDatabase;
+          const parsed = JSON.parse(raw) as LibraryDatabase;
+          return {
+            ...parsed,
+            book_reviews: parsed.book_reviews ?? [],
+            book_suggestions: parsed.book_suggestions ?? [],
+            suggestion_upvotes: parsed.suggestion_upvotes ?? [],
+            books: (parsed.books ?? []).map((b) => ({
+              ...b,
+              digital_url: b.digital_url ?? '',
+            })),
+            library_settings: {
+              ...parsed.library_settings,
+              upi_id: parsed.library_settings?.upi_id ?? '',
+            },
+          };
         }
       } catch {
         // reset below
@@ -223,6 +302,7 @@ export class DemoLibraryService implements LibraryService {
       status: 'Active',
       max_loans_override: null,
       notify_email: true,
+      reading_goal_yearly: 12,
       joined_at: now,
     };
     this.writeDb({
@@ -291,6 +371,9 @@ export class DemoLibraryService implements LibraryService {
       reading_lists: actor
         ? this.db.reading_lists.filter((r) => r.member_id === actor.id)
         : [],
+      book_reviews: this.db.book_reviews ?? [],
+      book_suggestions: actor ? (this.db.book_suggestions ?? []) : [],
+      suggestion_upvotes: actor ? (this.db.suggestion_upvotes ?? []) : [],
       notifications: isStaff
         ? this.db.notifications
         : actor
@@ -344,29 +427,94 @@ export class DemoLibraryService implements LibraryService {
     return book;
   }
 
-  async bulkImportBooks(booksToImport: Book[]): Promise<number> {
+  async upsertBookWithCopies(
+    input: Omit<Book, 'id' | 'created_at' | 'updated_at'> & { id?: string },
+    initialCopies?: InitialCopiesSpec
+  ): Promise<{ book: Book; copiesCreated: number }> {
+    const book = await this.upsertBook(input);
+    const count = initialCopies?.count ?? 0;
+    if (count <= 0) return { book, copiesCreated: 0 };
+
+    const actor = this.requireStaff();
+    const now = new Date().toISOString();
+    const existingBookCopies = this.db.copies.filter((c) => c.book_id === book.id).length;
+    const newCopies: Copy[] = buildCopyPayloads(
+      book,
+      initialCopies!,
+      this.db.copies.length,
+      existingBookCopies
+    ).map((c) => ({
+      ...c,
+      id: generateUuid(),
+      created_at: now,
+    }));
+
+    this.writeDb({
+      ...this.db,
+      copies: [...this.db.copies, ...newCopies],
+      audit_logs: appendAudit(
+        this.db,
+        actor.id,
+        'INSERT',
+        'copies',
+        book.id,
+        { batch_copies: newCopies.length },
+        now
+      ),
+    });
+    return { book, copiesCreated: newCopies.length };
+  }
+
+  async bulkImportBooks(entries: Array<Book | BulkBookImportItem>): Promise<number> {
     const actor = this.requireAdmin();
     const now = new Date().toISOString();
     const existingByIsbn = new Map(
       this.db.books.filter((b) => b.isbn_13).map((b) => [b.isbn_13, b])
     );
     const nextBooks = [...this.db.books];
+    const nextCopies = [...this.db.copies];
     let imported = 0;
 
-    for (const incoming of booksToImport) {
+    for (const entry of entries) {
+      const incoming = 'book' in entry ? entry.book : entry;
+      const copyCount = 'book' in entry ? (entry.initialCopies ?? 0) : 0;
+      const shelfLocation =
+        'book' in entry
+          ? (entry.shelfLocation || 'Floor 1 · General · A1')
+          : 'Floor 1 · General · A1';
+
       const dup = incoming.isbn_13 ? existingByIsbn.get(incoming.isbn_13) : undefined;
+      let savedId = incoming.id;
       if (dup) {
         const idx = nextBooks.findIndex((b) => b.id === dup.id);
         nextBooks[idx] = { ...incoming, id: dup.id, created_at: dup.created_at, updated_at: now };
+        savedId = dup.id;
       } else {
         nextBooks.unshift(incoming);
       }
+
+      if (copyCount > 0) {
+        const existingBookCopies = nextCopies.filter((c) => c.book_id === savedId).length;
+        const created = buildCopyPayloads(
+          { ...incoming, id: savedId },
+          { count: copyCount, shelfLocation, condition: 'New' },
+          nextCopies.length,
+          existingBookCopies
+        ).map((c) => ({
+          ...c,
+          id: generateUuid(),
+          created_at: now,
+        }));
+        nextCopies.push(...created);
+      }
+
       imported += 1;
     }
 
     this.writeDb({
       ...this.db,
       books: nextBooks,
+      copies: nextCopies,
       audit_logs: appendAudit(
         this.db,
         actor.id,
@@ -536,6 +684,44 @@ export class DemoLibraryService implements LibraryService {
     };
   }
 
+  async setReadingListShelf(bookId: string, shelf: ReadingShelf | null): Promise<ReadingShelf | null> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in to organize your reading shelves.');
+    const exists = this.db.reading_lists.find(
+      (r) => r.member_id === actor.id && r.book_id === bookId
+    );
+    if (shelf === null) {
+      if (exists) {
+        this.writeDb({
+          ...this.db,
+          reading_lists: this.db.reading_lists.filter((r) => r.id !== exists.id),
+        });
+      }
+      return null;
+    }
+    if (exists) {
+      this.writeDb({
+        ...this.db,
+        reading_lists: this.db.reading_lists.map((r) =>
+          r.id === exists.id ? { ...r, shelf } : r
+        ),
+      });
+      return shelf;
+    }
+    const item: ReadingListItem = {
+      id: generateUuid(),
+      member_id: actor.id,
+      book_id: bookId,
+      shelf,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      reading_lists: [item, ...this.db.reading_lists],
+    });
+    return shelf;
+  }
+
   async toggleReadingList(bookId: string): Promise<boolean> {
     const actor = this.currentMemberSync();
     if (!actor) throw new Error('Sign in to save titles to your synced reading list.');
@@ -543,23 +729,148 @@ export class DemoLibraryService implements LibraryService {
       (r) => r.member_id === actor.id && r.book_id === bookId
     );
     if (exists) {
-      this.writeDb({
-        ...this.db,
-        reading_lists: this.db.reading_lists.filter((r) => r.id !== exists.id),
-      });
+      await this.setReadingListShelf(bookId, null);
       return false;
     }
-    const item: ReadingListItem = {
+    await this.setReadingListShelf(bookId, 'want_to_read');
+    return true;
+  }
+
+  async saveBookReview(bookId: string, rating: number, reviewText: string): Promise<BookReview> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in to rate or review books.');
+    const clampedRating = Math.max(1, Math.min(5, Math.round(rating)));
+    const now = new Date().toISOString();
+    const current = this.db.book_reviews ?? [];
+    const existing = current.find(
+      (r) => r.book_id === bookId && r.member_id === actor.id
+    );
+    const saved: BookReview = existing
+      ? {
+          ...existing,
+          reviewer_name: actor.full_name,
+          rating: clampedRating,
+          review_text: reviewText.trim().slice(0, 2000),
+          updated_at: now,
+        }
+      : {
+          id: generateUuid(),
+          book_id: bookId,
+          member_id: actor.id,
+          reviewer_name: actor.full_name,
+          rating: clampedRating,
+          review_text: reviewText.trim().slice(0, 2000),
+          created_at: now,
+          updated_at: now,
+        };
+
+    this.writeDb({
+      ...this.db,
+      book_reviews: existing
+        ? current.map((r) => (r.id === existing.id ? saved : r))
+        : [saved, ...current],
+    });
+    return saved;
+  }
+
+  async deleteBookReview(reviewId: string): Promise<void> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const current = this.db.book_reviews ?? [];
+    const target = current.find((r) => r.id === reviewId);
+    if (!target) return;
+    if (target.member_id !== actor.id && actor.role === 'patron') {
+      throw new Error('RLS Denied: You can only remove your own review.');
+    }
+    this.writeDb({
+      ...this.db,
+      book_reviews: current.filter((r) => r.id !== reviewId),
+    });
+  }
+
+  async submitBookSuggestion(input: {
+    isbn: string;
+    title: string;
+    authors: string;
+    notes: string;
+  }): Promise<BookSuggestion> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in to suggest a book for acquisition.');
+    const title = input.title.trim();
+    if (!title) throw new Error('Book title is required.');
+    const now = new Date().toISOString();
+    const suggestion: BookSuggestion = {
       id: generateUuid(),
-      member_id: actor.id,
-      book_id: bookId,
-      created_at: new Date().toISOString(),
+      requested_by: actor.id,
+      requester_name: actor.full_name,
+      isbn: input.isbn.trim(),
+      title,
+      authors: input.authors.trim(),
+      notes: input.notes.trim(),
+      status: 'Pending',
+      staff_notes: '',
+      added_book_id: null,
+      created_at: now,
+      updated_at: now,
     };
     this.writeDb({
       ...this.db,
-      reading_lists: [item, ...this.db.reading_lists],
+      book_suggestions: [suggestion, ...(this.db.book_suggestions ?? [])],
+    });
+    return suggestion;
+  }
+
+  async toggleSuggestionUpvote(suggestionId: string): Promise<boolean> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in to upvote suggestions.');
+    const current = this.db.suggestion_upvotes ?? [];
+    const exists = current.find(
+      (u) => u.suggestion_id === suggestionId && u.member_id === actor.id
+    );
+    if (exists) {
+      this.writeDb({
+        ...this.db,
+        suggestion_upvotes: current.filter((u) => u.id !== exists.id),
+      });
+      return false;
+    }
+    this.writeDb({
+      ...this.db,
+      suggestion_upvotes: [
+        ...current,
+        {
+          id: generateUuid(),
+          suggestion_id: suggestionId,
+          member_id: actor.id,
+          created_at: new Date().toISOString(),
+        },
+      ],
     });
     return true;
+  }
+
+  async updateSuggestionStatus(
+    suggestionId: string,
+    status: SuggestionStatus,
+    staffNotes: string,
+    addedBookId: string | null = null
+  ): Promise<BookSuggestion> {
+    this.requireStaff();
+    const current = this.db.book_suggestions ?? [];
+    const target = current.find((s) => s.id === suggestionId);
+    if (!target) throw new Error('Book suggestion not found.');
+    const updated: BookSuggestion = {
+      ...target,
+      status,
+      staff_notes: staffNotes.trim(),
+      added_book_id: addedBookId ?? target.added_book_id,
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      book_suggestions: current.map((s) => (s.id === suggestionId ? updated : s)),
+    });
+    return updated;
   }
 
   async markNotificationRead(notificationId: string): Promise<void> {
@@ -575,7 +886,12 @@ export class DemoLibraryService implements LibraryService {
     });
   }
 
-  async updateOwnProfile(updates: { full_name: string; phone: string; notify_email: boolean }): Promise<Member> {
+  async updateOwnProfile(updates: {
+    full_name: string;
+    phone: string;
+    notify_email: boolean;
+    reading_goal_yearly?: number;
+  }): Promise<Member> {
     const actor = this.currentMemberSync();
     if (!actor) throw new Error('Authentication required.');
     const updated: Member = {
@@ -583,6 +899,7 @@ export class DemoLibraryService implements LibraryService {
       full_name: updates.full_name.trim(),
       phone: updates.phone.trim(),
       notify_email: updates.notify_email,
+      reading_goal_yearly: updates.reading_goal_yearly ?? actor.reading_goal_yearly ?? 12,
       updated_at: new Date().toISOString(),
     };
     this.writeDb({
@@ -794,13 +1111,23 @@ export class SupabaseLibraryService implements LibraryService {
       reservationsRes,
       finesRes,
       readingRes,
+      reviewsRes,
+      suggestionsRes,
+      upvotesRes,
       notifRes,
       auditRes,
     ] = await Promise.all([
-      sb.from('books').select('id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,language,format,synopsis,cover_url,call_number,replacement_cost,is_archived,created_at,updated_at').order('created_at', { ascending: false }),
+      sb
+        .from('books')
+        .select(
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,created_at,updated_at'
+        )
+        .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
       sb.from('library_settings').select('*').eq('id', 1).single(),
-      (sb as unknown as { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown[]; error: { message: string } | null }> }).rpc('search_books', {
+      (sb as unknown as {
+        rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown[]; error: { message: string } | null }>;
+      }).rpc('search_books', {
         p_query: filters?.query ?? '',
         p_genre: filters?.genre ?? 'all',
         p_availability: filters?.availability ?? 'all',
@@ -810,7 +1137,7 @@ export class SupabaseLibraryService implements LibraryService {
         p_year_max: filters?.yearMax ?? null,
         p_include_archived: filters?.includeArchived ?? false,
         p_sort_by: filters?.sortBy ?? 'relevance',
-        p_limit: 100,
+        p_limit: 200,
         p_offset: 0,
       }),
       member ? sb.from('members').select('*').order('member_code', { ascending: true }) : Promise.resolve({ data: [], error: null }),
@@ -818,6 +1145,9 @@ export class SupabaseLibraryService implements LibraryService {
       member ? sb.from('reservations').select('*').order('requested_at', { ascending: true }) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('fines').select('*').order('assessed_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('reading_lists').select('*') : Promise.resolve({ data: [], error: null }),
+      sb.from('book_reviews').select('*').order('created_at', { ascending: false }),
+      member ? sb.from('book_suggestions').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('suggestion_upvotes').select('*') : Promise.resolve({ data: [], error: null }),
       member ? sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
       isAdmin ? sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
     ]);
@@ -826,8 +1156,20 @@ export class SupabaseLibraryService implements LibraryService {
     if (copiesRes.error) throw new Error(copiesRes.error.message);
     if (settingsRes.error) throw new Error(settingsRes.error.message);
 
-    const books = (booksRes.data ?? []) as Book[];
+    const books = ((booksRes.data ?? []) as Book[]).map((b) => ({
+      ...b,
+      digital_url: b.digital_url ?? '',
+    }));
     const copies = (copiesRes.data ?? []) as Copy[];
+    const reviews = (reviewsRes.data ?? []) as BookReview[];
+    const reviewStats = new Map<string, { sum: number; count: number }>();
+    for (const r of reviews) {
+      const cur = reviewStats.get(r.book_id) ?? { sum: 0, count: 0 };
+      cur.sum += r.rating;
+      cur.count += 1;
+      reviewStats.set(r.book_id, cur);
+    }
+
     const copiesByBook = new Map<string, Copy[]>();
     for (const c of copies) {
       const list = copiesByBook.get(c.book_id) ?? [];
@@ -847,18 +1189,26 @@ export class SupabaseLibraryService implements LibraryService {
       total_borrow_count: number;
     }>;
 
-    const enrichedCatalog: EnrichedBook[] = searchRows.map((row) => ({
-      book: row.book,
-      copies: copiesByBook.get(row.book.id) ?? [],
-      totalCopies: Number(row.total_copies),
-      availableCopies: Number(row.available_copies),
-      checkedOutCopies: Number(row.checked_out_copies),
-      reservedCopies: Number(row.reserved_copies),
-      maintenanceOrLostCopies: Number(row.maintenance_or_lost_copies),
-      nextAvailableDate: row.next_available_date,
-      waitlistCount: Number(row.waitlist_count),
-      totalBorrowCount: Number(row.total_borrow_count),
-    }));
+    const enrichedCatalog: EnrichedBook[] = searchRows.map((row) => {
+      const stats = reviewStats.get(row.book.id);
+      return {
+        book: { ...row.book, digital_url: row.book.digital_url ?? '' },
+        copies: copiesByBook.get(row.book.id) ?? [],
+        totalCopies: Number(row.total_copies),
+        availableCopies: Number(row.available_copies),
+        checkedOutCopies: Number(row.checked_out_copies),
+        reservedCopies: Number(row.reserved_copies),
+        maintenanceOrLostCopies: Number(row.maintenance_or_lost_copies),
+        nextAvailableDate: row.next_available_date,
+        waitlistCount: Number(row.waitlist_count),
+        totalBorrowCount: Number(row.total_borrow_count),
+        averageRating:
+          stats && stats.count > 0
+            ? Math.round((stats.sum / stats.count) * 10) / 10
+            : null,
+        reviewCount: stats?.count ?? 0,
+      };
+    });
 
     return {
       books,
@@ -869,6 +1219,9 @@ export class SupabaseLibraryService implements LibraryService {
       reservations: (reservationsRes.data ?? []) as Reservation[],
       fines: (finesRes.data ?? []) as Fine[],
       reading_lists: (readingRes.data ?? []) as ReadingListItem[],
+      book_reviews: reviews,
+      book_suggestions: (suggestionsRes.data ?? []) as BookSuggestion[],
+      suggestion_upvotes: (upvotesRes.data ?? []) as SuggestionUpvote[],
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -896,15 +1249,109 @@ export class SupabaseLibraryService implements LibraryService {
     return data;
   }
 
-  async bulkImportBooks(books: Book[]): Promise<number> {
+  async upsertBookWithCopies(
+    bookInput: Omit<Book, 'id' | 'created_at' | 'updated_at'> & { id?: string },
+    initialCopies?: InitialCopiesSpec
+  ): Promise<{ book: Book; copiesCreated: number }> {
+    const saved = await this.upsertBook(bookInput);
+    const count = initialCopies?.count ?? 0;
+    if (count <= 0) return { book: saved, copiesCreated: 0 };
+
     const sb = this.client();
-    const { data, error } = await (sb.from('books') as unknown as {
-      upsert: (v: unknown, opts?: unknown) => { select: (cols: string) => Promise<{ data: unknown[]; error: { message: string } | null }> };
-    })
-      .upsert(books, { onConflict: 'isbn_13' })
-      .select('id');
+    const [{ count: totalCopiesCount }, { count: bookCopyCount }] = await Promise.all([
+      sb.from('copies').select('id', { count: 'exact', head: true }),
+      sb.from('copies').select('id', { count: 'exact', head: true }).eq('book_id', saved.id),
+    ]);
+
+    const payloads = buildCopyPayloads(
+      saved,
+      initialCopies!,
+      totalCopiesCount ?? 0,
+      bookCopyCount ?? 0
+    );
+    const { error } = await (sb.from('copies') as unknown as {
+      insert: (v: unknown) => Promise<{ error: { message: string } | null }>;
+    }).insert(payloads);
     if (error) throw new Error(error.message);
-    return data?.length ?? books.length;
+
+    return { book: saved, copiesCreated: payloads.length };
+  }
+
+  async bulkImportBooks(entries: Array<Book | BulkBookImportItem>): Promise<number> {
+    const sb = this.client();
+    const normalized: BulkBookImportItem[] = entries.map((e) =>
+      'book' in e ? e : { book: e, initialCopies: 0, shelfLocation: 'Floor 1 · General · A1' }
+    );
+    const withIsbn = normalized.filter((e) => e.book.isbn_13);
+    const withoutIsbn = normalized.filter((e) => !e.book.isbn_13);
+    const idByIncomingId = new Map<string, string>();
+    let totalSaved = 0;
+
+    if (withIsbn.length > 0) {
+      const { data, error } = await (sb.from('books') as unknown as {
+        upsert: (v: unknown, opts?: unknown) => {
+          select: (cols: string) => Promise<{ data: Array<{ id: string; isbn_13: string }>; error: { message: string } | null }>;
+        };
+      })
+        .upsert(
+          withIsbn.map((e) => e.book),
+          { onConflict: 'isbn_13' }
+        )
+        .select('id,isbn_13');
+      if (error) throw new Error(error.message);
+      totalSaved += data?.length ?? withIsbn.length;
+      const byIsbn = new Map((data ?? []).map((d) => [d.isbn_13, d.id]));
+      for (const item of withIsbn) {
+        idByIncomingId.set(item.book.id, byIsbn.get(item.book.isbn_13) ?? item.book.id);
+      }
+    }
+
+    if (withoutIsbn.length > 0) {
+      const { data, error } = await (sb.from('books') as unknown as {
+        upsert: (v: unknown) => {
+          select: (cols: string) => Promise<{ data: Array<{ id: string }>; error: { message: string } | null }>;
+        };
+      })
+        .upsert(withoutIsbn.map((e) => e.book))
+        .select('id');
+      if (error) throw new Error(error.message);
+      totalSaved += data?.length ?? withoutIsbn.length;
+      for (const item of withoutIsbn) {
+        idByIncomingId.set(item.book.id, item.book.id);
+      }
+    }
+
+    const needCopies = normalized.filter((e) => (e.initialCopies ?? 0) > 0);
+    if (needCopies.length > 0) {
+      const { count: existingTotal } = await sb
+        .from('copies')
+        .select('id', { count: 'exact', head: true });
+      let offset = existingTotal ?? 0;
+      const copyBatch: Array<Omit<Copy, 'id' | 'created_at'>> = [];
+      for (const item of needCopies) {
+        const savedBookId = idByIncomingId.get(item.book.id) ?? item.book.id;
+        const payloads = buildCopyPayloads(
+          { ...item.book, id: savedBookId },
+          {
+            count: item.initialCopies ?? 0,
+            shelfLocation: item.shelfLocation || 'Floor 1 · General · A1',
+            condition: 'New',
+          },
+          offset,
+          0
+        );
+        offset += payloads.length;
+        copyBatch.push(...payloads);
+      }
+      if (copyBatch.length > 0) {
+        const { error: copyErr } = await (sb.from('copies') as unknown as {
+          insert: (v: unknown) => Promise<{ error: { message: string } | null }>;
+        }).insert(copyBatch);
+        if (copyErr) throw new Error(copyErr.message);
+      }
+    }
+
+    return totalSaved;
   }
 
   async upsertCopy(copy: Omit<Copy, 'id' | 'created_at'> & { id?: string }): Promise<Copy> {
@@ -1013,6 +1460,42 @@ export class SupabaseLibraryService implements LibraryService {
     };
   }
 
+  async setReadingListShelf(bookId: string, shelf: ReadingShelf | null): Promise<ReadingShelf | null> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in required.');
+    const { data: existing } = await sb
+      .from('reading_lists')
+      .select('id')
+      .eq('member_id', member.id)
+      .eq('book_id', bookId)
+      .maybeSingle();
+
+    if (shelf === null) {
+      if (existing) {
+        const { error } = await sb.from('reading_lists').delete().eq('id', (existing as { id: string }).id);
+        if (error) throw new Error(error.message);
+      }
+      return null;
+    }
+
+    if (existing) {
+      const { error } = await (sb.from('reading_lists') as unknown as {
+        update: (v: unknown) => { eq: (c: string, val: string) => Promise<{ error: { message: string } | null }> };
+      })
+        .update({ shelf })
+        .eq('id', (existing as { id: string }).id);
+      if (error) throw new Error(error.message);
+      return shelf;
+    }
+
+    const { error } = await (sb.from('reading_lists') as unknown as {
+      insert: (v: unknown) => Promise<{ error: { message: string } | null }>;
+    }).insert({ member_id: member.id, book_id: bookId, shelf });
+    if (error) throw new Error(error.message);
+    return shelf;
+  }
+
   async toggleReadingList(bookId: string): Promise<boolean> {
     const sb = this.client();
     const member = await this.getCurrentMember();
@@ -1025,14 +1508,117 @@ export class SupabaseLibraryService implements LibraryService {
       .maybeSingle();
 
     if (existing) {
-      await sb.from('reading_lists').delete().eq('id', (existing as { id: string }).id);
+      await this.setReadingListShelf(bookId, null);
       return false;
     }
-    const { error } = await (sb.from('reading_lists') as unknown as {
+    await this.setReadingListShelf(bookId, 'want_to_read');
+    return true;
+  }
+
+  async saveBookReview(bookId: string, rating: number, reviewText: string): Promise<BookReview> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in required to submit a review.');
+    const clampedRating = Math.max(1, Math.min(5, Math.round(rating)));
+    const { data, error } = await (sb.from('book_reviews') as unknown as {
+      upsert: (v: unknown, opts?: unknown) => { select: () => { single: () => Promise<{ data: BookReview; error: { message: string } | null }> } };
+    })
+      .upsert(
+        {
+          book_id: bookId,
+          member_id: member.id,
+          rating: clampedRating,
+          review_text: reviewText.trim().slice(0, 2000),
+        },
+        { onConflict: 'book_id,member_id' }
+      )
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async deleteBookReview(reviewId: string): Promise<void> {
+    const sb = this.client();
+    const { error } = await sb.from('book_reviews').delete().eq('id', reviewId);
+    if (error) throw new Error(error.message);
+  }
+
+  async submitBookSuggestion(input: {
+    isbn: string;
+    title: string;
+    authors: string;
+    notes: string;
+  }): Promise<BookSuggestion> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in required to suggest a book.');
+    const { data, error } = await (sb.from('book_suggestions') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: BookSuggestion; error: { message: string } | null }> } };
+    })
+      .insert({
+        requested_by: member.id,
+        isbn: input.isbn.trim(),
+        title: input.title.trim(),
+        authors: input.authors.trim(),
+        notes: input.notes.trim(),
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async toggleSuggestionUpvote(suggestionId: string): Promise<boolean> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in required.');
+    const { data: existing } = await sb
+      .from('suggestion_upvotes')
+      .select('id')
+      .eq('suggestion_id', suggestionId)
+      .eq('member_id', member.id)
+      .maybeSingle();
+
+    if (existing) {
+      const { error } = await sb
+        .from('suggestion_upvotes')
+        .delete()
+        .eq('id', (existing as { id: string }).id);
+      if (error) throw new Error(error.message);
+      return false;
+    }
+
+    const { error } = await (sb.from('suggestion_upvotes') as unknown as {
       insert: (v: unknown) => Promise<{ error: { message: string } | null }>;
-    }).insert({ member_id: member.id, book_id: bookId });
+    }).insert({ suggestion_id: suggestionId, member_id: member.id });
     if (error) throw new Error(error.message);
     return true;
+  }
+
+  async updateSuggestionStatus(
+    suggestionId: string,
+    status: SuggestionStatus,
+    staffNotes: string,
+    addedBookId: string | null = null
+  ): Promise<BookSuggestion> {
+    const sb = this.client();
+    const payload: Record<string, unknown> = {
+      status,
+      staff_notes: staffNotes.trim(),
+    };
+    if (addedBookId !== null) {
+      payload.added_book_id = addedBookId;
+    }
+    const { data, error } = await (sb.from('book_suggestions') as unknown as {
+      update: (v: unknown) => { eq: (c: string, val: string) => { select: () => { single: () => Promise<{ data: BookSuggestion; error: { message: string } | null }> } } };
+    })
+      .update(payload)
+      .eq('id', suggestionId)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
   }
 
   async markNotificationRead(notificationId: string): Promise<void> {
@@ -1045,7 +1631,12 @@ export class SupabaseLibraryService implements LibraryService {
     if (error) throw new Error(error.message);
   }
 
-  async updateOwnProfile(updates: { full_name: string; phone: string; notify_email: boolean }): Promise<Member> {
+  async updateOwnProfile(updates: {
+    full_name: string;
+    phone: string;
+    notify_email: boolean;
+    reading_goal_yearly?: number;
+  }): Promise<Member> {
     const sb = this.client();
     const member = await this.getCurrentMember();
     if (!member) throw new Error('Sign in required.');

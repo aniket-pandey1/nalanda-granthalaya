@@ -123,3 +123,43 @@ export async function uploadBookCover(
     compressedBytes: compressed.compressedBytes,
   };
 }
+
+const MAX_EBOOK_BYTES = 5 * 1024 * 1024;
+
+/** Uploads an open-access PDF or EPUB file (<= 5 MB) to Supabase Storage or small sandbox data URL. */
+export async function uploadDigitalBookFile(
+  file: File,
+  bookId: string,
+  useSupabase: boolean
+): Promise<{ url: string; bytes: number }> {
+  const lower = file.name.toLowerCase();
+  const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
+  const isEpub = file.type === 'application/epub+zip' || lower.endsWith('.epub');
+  if (!isPdf && !isEpub) {
+    throw new Error('Select a valid PDF (.pdf) or EPUB (.epub) file.');
+  }
+  if (file.size > MAX_EBOOK_BYTES) {
+    throw new Error('Digital book file must be 5 MB or smaller.');
+  }
+
+  if (useSupabase) {
+    const supabase = getSupabaseClient();
+    if (!supabase) throw new Error('Supabase client is not configured.');
+    const ext = isPdf ? 'pdf' : 'epub';
+    const contentType = isPdf ? 'application/pdf' : 'application/epub+zip';
+    const path = `ebooks/${bookId}-${Date.now()}.${ext}`;
+    const { error } = await supabase.storage
+      .from('book-files')
+      .upload(path, file, { contentType, upsert: true });
+    if (error) throw new Error(`Digital upload failed: ${error.message}`);
+    const { data } = supabase.storage.from('book-files').getPublicUrl(path);
+    return { url: data.publicUrl, bytes: file.size };
+  }
+
+  if (file.size > 512 * 1024) {
+    throw new Error('Demo Sandbox stores uploads in browser storage (max 512 KB). Paste an external PDF/EPUB URL or switch to Supabase Live.');
+  }
+
+  const dataUrl = await blobToDataUrl(file);
+  return { url: dataUrl, bytes: file.size };
+}

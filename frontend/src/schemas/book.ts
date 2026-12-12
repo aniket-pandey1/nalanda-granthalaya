@@ -33,6 +33,7 @@ export const BookSchema = z.object({
   format: BookFormatSchema.default('Paperback'),
   synopsis: z.string().default(''),
   cover_url: z.string().default(''),
+  digital_url: z.string().trim().default(''),
   call_number: z.string().trim().min(1, 'Call number is required'),
   replacement_cost: z.number().nonnegative().nullable().optional().default(null),
   is_archived: z.boolean().default(false),

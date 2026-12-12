@@ -2,10 +2,13 @@ import {
   Bookmark,
   BookmarkCheck,
   BookOpen,
+  BookPlus,
   Filter,
+  Lightbulb,
   RotateCcw,
   Search,
   Sparkles,
+  Star,
 } from 'lucide-react';
 import {
   DEFAULT_CATALOG_FILTERS,
@@ -32,6 +35,8 @@ interface CatalogPageProps {
   onFiltersChange: (next: CatalogFilterState) => void;
   onSelectBook: (item: EnrichedBook) => void;
   onToggleBookmark: (bookId: string) => void;
+  onAddBook?: () => void;
+  onSuggestBook?: () => void;
 }
 
 export function CatalogPage({
@@ -45,6 +50,8 @@ export function CatalogPage({
   onFiltersChange,
   onSelectBook,
   onToggleBookmark,
+  onAddBook,
+  onSuggestBook,
 }: CatalogPageProps) {
   const isStaff =
     currentMember?.role === 'librarian' || currentMember?.role === 'admin';
@@ -69,15 +76,37 @@ export function CatalogPage({
               Discover the Collection
             </h1>
             <p className="mt-1 text-sm text-stone-600">
-              Full-text & fuzzy search across {totalCatalogCount} cataloged titles with live copy availability.
+              Full-text &amp; fuzzy search across {totalCatalogCount} cataloged titles with live copy availability and digital editions.
             </p>
           </div>
-          <div
-            aria-live="polite"
-            className="inline-flex items-center gap-2 self-start rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-medium text-stone-700"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
-            {items.length} result{items.length === 1 ? '' : 's'} · {searchDurationMs} ms
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-end">
+            <div
+              aria-live="polite"
+              className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+              {items.length} result{items.length === 1 ? '' : 's'} · {searchDurationMs} ms
+            </div>
+            {onSuggestBook && (
+              <button
+                type="button"
+                onClick={onSuggestBook}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50"
+              >
+                <Lightbulb className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                Suggest a Book
+              </button>
+            )}
+            {isStaff && onAddBook && (
+              <button
+                type="button"
+                onClick={onAddBook}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-800"
+              >
+                <BookPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                Add Book to Catalog
+              </button>
+            )}
           </div>
         </div>
 
@@ -133,6 +162,78 @@ export function CatalogPage({
           </div>
         </div>
 
+        {/* Quick Browse Chips */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              onFiltersChange({
+                ...DEFAULT_CATALOG_FILTERS,
+                sortBy: 'newest',
+              })
+            }
+            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+              filters.sortBy === 'newest' && filters.genre === 'all' && filters.format === 'all'
+                ? 'bg-emerald-900 text-white'
+                : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+            }`}
+          >
+            New Arrivals
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onFiltersChange({
+                ...DEFAULT_CATALOG_FILTERS,
+                sortBy: 'popular',
+              })
+            }
+            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+              filters.sortBy === 'popular' && filters.genre === 'all' && filters.format === 'all'
+                ? 'bg-emerald-900 text-white'
+                : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+            }`}
+          >
+            Most Borrowed
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onFiltersChange({
+                ...filters,
+                format: filters.format === 'Ebook' ? 'all' : 'Ebook',
+              })
+            }
+            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+              filters.format === 'Ebook'
+                ? 'bg-sky-800 text-white'
+                : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+            }`}
+          >
+            Digital Ebooks
+          </button>
+          <span className="mx-1 hidden h-3.5 w-px bg-stone-200 sm:inline-block" aria-hidden="true" />
+          {facetOptions.genres.slice(0, 7).map((g) => (
+            <button
+              key={g}
+              type="button"
+              onClick={() =>
+                onFiltersChange({
+                  ...filters,
+                  genre: filters.genre === g ? 'all' : g,
+                })
+              }
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                filters.genre === g
+                  ? 'bg-stone-900 text-white'
+                  : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100'
+              }`}
+            >
+              {g}
+            </button>
+          ))}
+        </div>
+
         {/* Faceted Filters */}
         <div className="mt-4 grid grid-cols-2 gap-3 border-t border-stone-200 pt-4 sm:grid-cols-3 lg:grid-cols-6">
           <div>
@@ -142,7 +243,9 @@ export function CatalogPage({
             <select
               id="facet-genre"
               value={filters.genre}
-              onChange={(e) => onFiltersChange({ ...filters, genre: e.target.value })}
+              onChange={(e) =>
+                onFiltersChange({ ...filters, genre: e.target.value })
+              }
               className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
             >
               <option value="all">All Genres</option>
@@ -155,11 +258,11 @@ export function CatalogPage({
           </div>
 
           <div>
-            <label htmlFor="facet-availability" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+            <label htmlFor="facet-avail" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
               Availability
             </label>
             <select
-              id="facet-availability"
+              id="facet-avail"
               value={filters.availability}
               onChange={(e) =>
                 onFiltersChange({
@@ -191,22 +294,24 @@ export function CatalogPage({
               className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
             >
               <option value="all">All Formats</option>
-              {facetOptions.formats.map((f) => (
-                <option key={f} value={f}>
-                  {f}
+              {facetOptions.formats.map((fmt) => (
+                <option key={fmt} value={fmt}>
+                  {fmt}
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label htmlFor="facet-language" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+            <label htmlFor="facet-lang" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
               Language
             </label>
             <select
-              id="facet-language"
+              id="facet-lang"
               value={filters.language}
-              onChange={(e) => onFiltersChange({ ...filters, language: e.target.value })}
+              onChange={(e) =>
+                onFiltersChange({ ...filters, language: e.target.value })
+              }
               className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
             >
               <option value="all">All Languages</option>
@@ -280,8 +385,18 @@ export function CatalogPage({
             No matching titles found
           </h2>
           <p className="mt-1 text-sm text-stone-600">
-            Try clearing a genre or availability filter or searching a different keyword.
+            Try clearing a genre or availability filter, or suggest this book for the library to acquire.
           </p>
+          {onSuggestBook && (
+            <button
+              type="button"
+              onClick={onSuggestBook}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+            >
+              <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
+              Suggest This Book
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -328,8 +443,8 @@ export function CatalogPage({
                           onClick={() => onToggleBookmark(book.id)}
                           aria-label={
                             bookmarked
-                              ? `Remove ${book.title} from reading list`
-                              : `Save ${book.title} to reading list`
+                              ? `Remove ${book.title} from reading shelf`
+                              : `Save ${book.title} to reading shelf`
                           }
                           className="rounded-md p-1 text-stone-500 hover:bg-stone-100 hover:text-emerald-800"
                         >
@@ -358,6 +473,16 @@ export function CatalogPage({
                     <div className="mt-3 flex flex-wrap items-center gap-1.5">
                       <StatusBadge tone="slate">{book.format}</StatusBadge>
                       <span className="text-[11px] text-stone-500">{book.pub_year}</span>
+                      {item.averageRating !== null && (
+                        <span
+                          title={`${item.averageRating} average rating across ${item.reviewCount} review(s)`}
+                          className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-amber-700"
+                        >
+                          <Star className="h-3 w-3 fill-amber-500 text-amber-500" aria-hidden="true" />
+                          {item.averageRating}
+                        </span>
+                      )}
+                      {book.digital_url && <StatusBadge tone="sky">E-Read</StatusBadge>}
                       {book.is_archived && <StatusBadge tone="rose">Archived</StatusBadge>}
                     </div>
                   </div>
@@ -368,6 +493,8 @@ export function CatalogPage({
                     <StatusBadge tone="emerald">
                       {item.availableCopies}/{item.totalCopies} Available
                     </StatusBadge>
+                  ) : book.digital_url ? (
+                    <StatusBadge tone="sky">Digital Read Online</StatusBadge>
                   ) : (
                     <StatusBadge tone="amber">
                       Waitlist ({item.waitlistCount})

@@ -58,5 +58,15 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     );
     expect(m7).toContain('REFERENCES auth.users(id) ON DELETE CASCADE');
     expect(m7).toContain('ON DELETE SET NULL');
+
+    // Enhancements migration enables RLS on reviews, suggestions, upvotes & Realtime publication
+    const m8 = fs.readFileSync(
+      path.join(migrationsDir, '202612120008_library_enhancements.sql'),
+      'utf8',
+    );
+    expect(m8).toContain('ALTER TABLE public.book_reviews ENABLE ROW LEVEL SECURITY;');
+    expect(m8).toContain('ALTER TABLE public.book_suggestions ENABLE ROW LEVEL SECURITY;');
+    expect(m8).toContain('ALTER TABLE public.suggestion_upvotes ENABLE ROW LEVEL SECURITY;');
+    expect(m8).toContain('book-files');
   });
 });

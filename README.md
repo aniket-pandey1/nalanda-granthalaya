@@ -9,11 +9,12 @@
 
 ## Key Features
 
-- **Catalog Search & Discovery (`Catalog`)**: Full-text + fuzzy trigram search (`tsvector` + GIN + `pg_trgm`) across genres, formats, publication years, languages, ISBN, and call numbers, pre-seeded with Indian classics (*Godaan (गोदान)*, *Gitanjali (गीतांजलि)*, *Malgudi Days*, *The Discovery of India*, *Wings of Fire*, *The Arthashastra (अर्थशास्त्र)*, *Train to Pakistan*, *Chanakya Neeti (चाणक्य नीति)*) alongside foundational software engineering books.
-- **Patron Self-Service Portal (`My Library`)**: Active loans, borrow requests, due dates, loan renewals, FIFO waitlist holds, synced reading list, and notifications.
+- **Catalog Search & Discovery (`Catalog`, `#book/<id>`)**: Full-text + fuzzy trigram search (`tsvector` + GIN + `pg_trgm`) across genres, formats, publication years, languages, ISBN, and call numbers, quick-browse chips, average star ratings, deep book share links, APA/MLA/BibTeX citations, digital Ebook reader links (`Eloquent JavaScript`), and pre-seeded Indian classics + software engineering titles.
+- **1-Step Cataloging, ISBN Scan & Smart Auto-Fill (`Add New Book to Catalog`)**: Direct catalog shortcut for staff, camera/USB ISBN barcode scanning (`html5-qrcode`), dual-source Open Library + Google Books ISBN & title/author search, Dewey call number suggester, duplicate-ISBN detection, initial physical copy creation on save, PDF/EPUB attachment (`book-files` bucket), and printable spine + Code 128 barcode sticker sheets.
+- **Patron Self-Service Portal (`My Library`)**: Active loans, renewals, waitlist holds, scannable QR Digital Library Card, `Want to Read / Currently Reading / Finished` shelves, yearly reading goal progress tracker, book ratings & reviews, community book acquisition suggestions with upvotes, UPI payment QRs, and notifications.
 - **Dedicated Authentication Pages (`#login`, `#register`, `#admin-login`, `#connection`)**: Separate full-page portals for **User Login / Register** (with email confirmation status + resend handling and GitHub OAuth), **Admin & Librarian Login** (with post-login PostgreSQL role verification), and **Connection / Demo Sandbox** switching.
-- **Librarian Operations Desk (`Librarian Desk`)**: Approve/decline patron borrow requests, check out and return individual copies (`COPY-1001`..), scan barcodes/ISBNs via camera or USB scanner (`html5-qrcode`), and manage partial payments or fine waivers in `INR`.
-- **Analytics, Audit & System Policies (`Analytics & Policies`)**: SQL-aggregated KPIs, circulation charts, append-only PostgreSQL audit logs, bulk CSV/JSON import-export (`Zod`-validated), and configurable `library_settings` policies (`14`-day loans, `INR 5/day` late fee, `INR 250` cap, `INR 100` block threshold, `48`-hour hold pickup window).
+- **Librarian Operations Desk (`Librarian Desk`)**: Express 2-scan circulation (Member QR + Copy Barcode), inventory filtering + printable spine/barcode labels, patron suggestion acquisition triage (`Catalog This Book`), and INR fine payments with UPI QR preview & printable receipts.
+- **Analytics, Audit & System Policies (`Analytics & Policies`)**: SQL-aggregated KPIs, circulation charts, append-only PostgreSQL audit logs, sample CSV template + bulk CSV/JSON import with automatic copy stocking (`Zod`-validated), configurable policies (`upi_id`, `14`-day loans, `INR 5/day` late fee, `INR 250` cap), live Supabase Realtime cross-tab sync, and Light/Dark theme toggle.
 - **Live Cloud & Local Sandbox Modes (`Supabase Live` / `Demo Sandbox`)**: Connects to cloud Supabase when configured, or allows instant client-side evaluation via the interactive Role Switcher (`Public Guest`, `Patron`, `Librarian`, `Admin`).
 
 ---
@@ -22,20 +23,22 @@
 
 | Layer | Technology |
 | --- | --- |
-| **Frontend SPA / PWA** | React 19, TypeScript (`strict`), Vite 6, Tailwind CSS v4, Zod, Fuse.js, PapaParse, html5-qrcode, Lucide Icons, Web App Manifest + Service Worker |
-| **Cloud Database** | Supabase PostgreSQL 17.12 (`books`, `copies`, `members`, `loans`, `reservations`, `fines`, `reading_lists`, `notifications`, `library_settings`, `audit_logs`) |
-| **Serverless Logic** | Transactional PL/pgSQL RPCs (`SELECT ... FOR UPDATE` row locks) + `notify-patrons` Deno Edge Function + `book-covers` Storage bucket (200 KiB limit) |
+| **Frontend SPA / PWA** | React 19, TypeScript (`strict`), Vite 6, Tailwind CSS v4, Zod, Fuse.js, PapaParse, html5-qrcode, QRCode + SVG Code 128B, Lucide Icons, Light/Dark Theme, Service Worker |
+| **Cloud Database** | Supabase PostgreSQL 17.12 (`books`, `copies`, `members`, `loans`, `reservations`, `fines`, `reading_lists`, `book_reviews`, `book_suggestions`, `suggestion_upvotes`, `notifications`, `library_settings`, `audit_logs`) |
+| **Serverless Logic** | Transactional PL/pgSQL RPCs (`SELECT ... FOR UPDATE`), Supabase Realtime publications, `notify-patrons` Deno Edge Function, and `book-covers` (200 KiB) / `book-files` (5 MiB) Storage buckets |
 | **Security** | Per-table RLS isolating member PII, unexposed `private` schema helpers, explicit `REVOKE/GRANT` RPC permissions, append-only `audit_logs`, client-side key guard blocking `service_role` and `sb_secret_` keys |
 | **CI/CD & Automation** | GitHub Actions (`deploy-pages.yml`, `db-migrate.yml`, `daily-overdue-cron.yml`, `weekly-db-backup.yml`) + GitHub Pages |
 
 ### Database Migrations (`supabase/migrations/`)
 
 1. `202612120001_initial_schema.sql` — Extensions (`pgcrypto`, `pg_trgm` in `extensions`), custom enums, core tables, weighted `search_tsv` trigger, and partial unique/GIN indexes.
-2. `202612120002_rls_and_storage.sql` — `private` security helper functions, least-privilege grants, RLS policies across all 10 tables, and `book-covers` storage bucket policies.
-3. `202612120003_triggers_and_rpcs.sql` — Auth profile trigger, member column guard, audit log triggers, catalog search, circulation (`checkout_copy`, `return_copy`, `renew_loan`, `submit_borrow_request`, `approve_borrow_request`, `reject_borrow_request`), FIFO holds (`place_hold`, `cancel_hold`), fines (`record_fine_payment`, `waive_fine`), daily overdue processor, and KPI RPCs.
+2. `202612120002_rls_and_storage.sql` — `private` security helper functions, least-privilege grants, RLS policies across core tables, and `book-covers` storage bucket policies.
+3. `202612120003_triggers_and_rpcs.sql` — Auth profile trigger, member column guard, audit log triggers, catalog search, circulation, FIFO holds, fines, daily overdue processor, and KPI RPCs.
 4. `202612120004_default_settings_and_catalog.sql` — Idempotent singleton policy row and starter 12-title / 16-copy catalog.
 5. `202612120005_security_and_performance_hardening.sql` — Defense-in-depth `auth.role()` guard on `process_overdue_loans`, explicit `REVOKE ALL ... FROM PUBLIC, anon` on non-public RPCs, and covering indexes on foreign keys.
 6. `202612120006_english_ui_terms.sql` — Normalizes singleton branding, genres, copy shelf locations, signup codes, and notification text to clean English UI terms while retaining the `Nalanda` collection and `INR` defaults.
+7. `202612120007_allow_auth_user_delete_cascade.sql` — Cascades clean `auth.users` deletion to `public.members` and sets optional staff attribution FKs `ON DELETE SET NULL` while keeping borrower financial ledger constraints `ON DELETE RESTRICT`.
+8. `202612120008_library_enhancements.sql` — Adds `digital_url`, `upi_id`, `reading_goal_yearly`, reading shelves, `book_reviews`, `book_suggestions`, `suggestion_upvotes`, `book-files` Storage bucket, RLS policies, and Supabase Realtime publication.
 
 ---
 

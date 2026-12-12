@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   exportCatalogToCsv,
+  getSampleCatalogCsv,
   parseBulkCatalogFile,
 } from '../frontend/src/services/bulkTransfer.ts';
 import { createInitialDemoDatabase } from '../frontend/src/services/demoSeed.ts';
@@ -31,5 +32,16 @@ describe('Bulk CSV / JSON Catalog Import & Export', () => {
 
     expect(rows[1]?.valid).toBe(false);
     expect(rows[1]?.errors.length).toBeGreaterThan(0);
+  });
+
+  it('parses initial_copies and shelf_location from sample CSV template', async () => {
+    const sample = getSampleCatalogCsv();
+    const file = new File([sample], 'sample.csv', { type: 'text/csv' });
+    const rows = await parseBulkCatalogFile(file);
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.valid).toBe(true);
+    expect(rows[0]?.initialCopies).toBe(2);
+    expect(rows[0]?.shelfLocation).toContain('Floor 2');
   });
 });
