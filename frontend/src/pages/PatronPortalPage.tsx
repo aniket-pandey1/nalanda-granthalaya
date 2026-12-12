@@ -59,17 +59,17 @@ export function PatronPortalPage({
       <div className="mx-auto max-w-xl rounded-2xl border border-stone-200 bg-white p-8 text-center shadow-sm">
         <User className="mx-auto h-10 w-10 text-emerald-800" aria-hidden="true" />
         <h1 className="mt-3 font-serif-display text-2xl font-bold text-stone-900">
-          Patron Self-Service Portal
+          Mera Granthalaya (Pathak Kaksh)
         </h1>
         <p className="mt-2 text-sm text-stone-600">
-          Sign in with your Supabase account, GitHub OAuth, or switch to a Demo Patron account to view active loans, renew books, manage holds, and update contact preferences.
+          Apni chalu pustakein, navikaran, pratiksha suchi aur sampark vivaran dekhne ke liye pravesh karein.
         </p>
         <button
           type="button"
           onClick={onOpenAuth}
           className="mt-5 rounded-xl bg-emerald-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-emerald-800"
         >
-          Sign In / Switch Account
+          Pravesh / Bhoomika Chunein
         </button>
       </div>
     );
@@ -139,11 +139,11 @@ export function PatronPortalPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-serif-display text-2xl font-bold text-stone-900">
-            My Library Portal
+            Mera Granthalaya
           </h1>
           <p className="text-sm text-stone-600">
-            Signed in as <strong>{currentMember.full_name}</strong> ·{' '}
-            <span className="font-mono text-xs">{currentMember.member_code}</span> · Status:{' '}
+            Pathak: <strong>{currentMember.full_name}</strong> ·{' '}
+            <span className="font-mono text-xs">{currentMember.member_code}</span> · Sthiti:{' '}
             <StatusBadge tone={currentMember.status === 'Active' ? 'emerald' : 'rose'}>
               {currentMember.status}
             </StatusBadge>
@@ -166,23 +166,23 @@ export function PatronPortalPage({
       {/* Summary KPIs */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <p className="text-xs font-medium text-stone-500">Active & Pending Loans</p>
+          <p className="text-xs font-medium text-stone-500">Chalu Pustakein & Aavedan</p>
           <p className="mt-1 text-2xl font-bold text-stone-900">
             {openLoans.length} <span className="text-sm font-normal text-stone-500">/ {maxLoans}</span>
           </p>
         </div>
         <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <p className="text-xs font-medium text-stone-500">Waitlist & Ready Holds</p>
+          <p className="text-xs font-medium text-stone-500">Pratiksha & Aarakshan</p>
           <p className="mt-1 text-2xl font-bold text-stone-900">{myReservations.length}</p>
         </div>
         <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <p className="text-xs font-medium text-stone-500">Unpaid Fines</p>
+          <p className="text-xs font-medium text-stone-500">Bakaya Shulk</p>
           <p className={`mt-1 text-2xl font-bold ${unpaidTotal > 0 ? 'text-rose-700' : 'text-emerald-800'}`}>
             {snapshot.library_settings.currency} {unpaidTotal.toFixed(2)}
           </p>
         </div>
         <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <p className="text-xs font-medium text-stone-500">Saved Reading List</p>
+          <p className="text-xs font-medium text-stone-500">Pathan Suchi</p>
           <p className="mt-1 text-2xl font-bold text-stone-900">{myBookmarks.length}</p>
         </div>
       </div>
@@ -191,21 +191,21 @@ export function PatronPortalPage({
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
         <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
           <BookOpen className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-          Current Loans & Borrow Requests
+          Chalu Adhyayan & Pustak Aavedan
         </h2>
         {openLoans.length === 0 ? (
-          <p className="mt-3 text-sm text-stone-600">You have no active loans or pending requests.</p>
+          <p className="mt-3 text-sm text-stone-600">Abhi koi chalu pustak ya aavedan nahi hai.</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
               <thead className="bg-stone-50 font-semibold text-stone-700">
                 <tr>
-                  <th className="px-3 py-2.5">Title</th>
-                  <th className="px-3 py-2.5">Copy</th>
-                  <th className="px-3 py-2.5">Due Date</th>
-                  <th className="px-3 py-2.5">Renewals</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5 text-right">Action</th>
+                  <th className="px-3 py-2.5">Pustak</th>
+                  <th className="px-3 py-2.5">Prati</th>
+                  <th className="px-3 py-2.5">Wapasi Tithi</th>
+                  <th className="px-3 py-2.5">Navikaran</th>
+                  <th className="px-3 py-2.5">Sthiti</th>
+                  <th className="px-3 py-2.5 text-right">Karya</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
@@ -221,13 +221,13 @@ export function PatronPortalPage({
                         {book?.title ?? loan.book_id}
                       </td>
                       <td className="px-3 py-2.5 font-mono text-stone-700">
-                        {copy?.copy_code ?? 'Pending assignment'}
+                        {copy?.copy_code ?? 'Pratiksharat'}
                       </td>
                       <td className="px-3 py-2.5 font-mono text-stone-800">
                         {loan.due_date ?? '—'}
                         {daysLeft !== null && (
                           <span className="ml-1.5 text-[11px] text-stone-500">
-                            ({daysLeft < 0 ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`})
+                            ({daysLeft < 0 ? `${Math.abs(daysLeft)} din vilamb` : `${daysLeft} din shesh`})
                           </span>
                         )}
                       </td>
@@ -241,7 +241,7 @@ export function PatronPortalPage({
                       </td>
                       <td className="px-3 py-2.5 text-right">
                         {loan.status === 'Pending' ? (
-                          <span className="text-[11px] text-stone-500">Awaiting librarian</span>
+                          <span className="text-[11px] text-stone-500">Granthpal sweekriti shesh</span>
                         ) : (
                           <button
                             type="button"
@@ -251,13 +251,13 @@ export function PatronPortalPage({
                               runAction(
                                 loan.id,
                                 () => onRenewLoan(loan.id),
-                                `Renewed "${book?.title ?? 'book'}" successfully.`
+                                `"${book?.title ?? 'Pustak'}" ka navikaran safal raha.`
                               )
                             }
                             className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                            Renew
+                            Navikaran
                           </button>
                         )}
                       </td>
@@ -275,10 +275,10 @@ export function PatronPortalPage({
         <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
             <Clock className="h-4 w-4 text-amber-700" aria-hidden="true" />
-            Reservations & Waitlist Queue
+            Pratiksha & Aarakshan Suchi
           </h2>
           {myReservations.length === 0 ? (
-            <p className="mt-3 text-sm text-stone-600">No active waitlist holds.</p>
+            <p className="mt-3 text-sm text-stone-600">Koi chalu pratiksha aarakshan nahi hai.</p>
           ) : (
             <ul className="mt-3 space-y-3">
               {myReservations.map((res) => {
@@ -299,8 +299,8 @@ export function PatronPortalPage({
                       </p>
                       <p className="mt-0.5 text-xs text-stone-600">
                         {res.status === 'ReadyForPickup'
-                          ? `Ready for pickup until ${res.expires_at?.slice(0, 16).replace('T', ' ')}`
-                          : `Waitlist position: #${pos > 0 ? pos : 1}`}
+                          ? `Sangrah ke liye taiyar: ${res.expires_at?.slice(0, 16).replace('T', ' ')}`
+                          : `Pratiksha kramank: #${pos > 0 ? pos : 1}`}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -314,12 +314,12 @@ export function PatronPortalPage({
                           runAction(
                             res.id,
                             () => onCancelHold(res.id),
-                            'Reservation cancelled.'
+                            'Aarakshan radd kiya gaya.'
                           )
                         }
                         className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
                       >
-                        Cancel
+                        Radd Karein
                       </button>
                     </div>
                   </li>
@@ -333,10 +333,10 @@ export function PatronPortalPage({
         <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
             <Bell className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-            Notifications
+            Suchnaein (Notifications)
           </h2>
           {myNotifications.length === 0 ? (
-            <p className="mt-3 text-sm text-stone-600">No notifications right now.</p>
+            <p className="mt-3 text-sm text-stone-600">Abhi koi nayi suchna nahi hai.</p>
           ) : (
             <ul className="mt-3 space-y-2.5">
               {myNotifications.slice(0, 6).map((n) => (
@@ -358,7 +358,7 @@ export function PatronPortalPage({
                       onClick={() => onMarkNotificationRead(n.id)}
                       className="shrink-0 rounded-md border border-emerald-300 bg-white px-2 py-1 text-[11px] font-medium text-emerald-900 hover:bg-emerald-50"
                     >
-                      Mark Read
+                      Padh Liya
                     </button>
                   )}
                 </li>
@@ -374,14 +374,14 @@ export function PatronPortalPage({
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
               <Bookmark className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-              Synced Reading List
+              Meri Pathan Suchi
             </h2>
             {myBookmarks.length > 0 && (
               <button
                 type="button"
                 onClick={() =>
                   triggerFileDownload(
-                    'my-reading-list.json',
+                    'meri-pathan-suchi.json',
                     JSON.stringify(myBookmarks, null, 2),
                     'application/json'
                   )
@@ -389,13 +389,13 @@ export function PatronPortalPage({
                 className="inline-flex items-center gap-1 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                Export
+                Niryat (Export)
               </button>
             )}
           </div>
           {myBookmarks.length === 0 ? (
             <p className="mt-3 text-sm text-stone-600">
-              Bookmark titles in the Catalog to save them to your PostgreSQL reading list.
+              Pustak Suchi mein kisi bhi granth par bookmark dabakar yahan surakshit karein.
             </p>
           ) : (
             <ul className="mt-3 space-y-2">
@@ -413,7 +413,7 @@ export function PatronPortalPage({
                     onClick={() => onToggleBookmark(b.id)}
                     className="rounded-md border border-stone-300 bg-white px-2.5 py-1 text-stone-700 hover:bg-stone-100"
                   >
-                    Remove
+                    Hataein
                   </button>
                 </li>
               ))}
@@ -423,10 +423,10 @@ export function PatronPortalPage({
 
         <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="text-base font-semibold text-stone-900">
-            Contact & Notification Preferences
+            Sampark Vivaran & Suchna Niyam
           </h2>
           <p className="mt-1 text-xs text-stone-600">
-            Patrons can update their own profile contact fields under PostgreSQL RLS (<code className="font-mono">auth.uid() = id</code>).
+            Pathak apna sampark vivaran surakshit roop se badal sakte hain (<code className="font-mono">auth.uid() = id</code>).
           </p>
           <form
             onSubmit={(e) => {
@@ -439,14 +439,14 @@ export function PatronPortalPage({
                     phone,
                     notify_email: notifyEmail,
                   }),
-                'Profile preferences saved.'
+                'Sampark vivaran surakshit ho gaya.'
               );
             }}
             className="mt-4 space-y-3"
           >
             <div>
               <label htmlFor="prof-name" className="block text-xs font-medium text-stone-700">
-                Full Name
+                Poora Naam
               </label>
               <input
                 id="prof-name"
@@ -458,7 +458,7 @@ export function PatronPortalPage({
             </div>
             <div>
               <label htmlFor="prof-phone" className="block text-xs font-medium text-stone-700">
-                Phone Number
+                Doorbhash (Phone)
               </label>
               <input
                 id="prof-phone"
@@ -474,14 +474,14 @@ export function PatronPortalPage({
                 onChange={(e) => setNotifyEmail(e.target.checked)}
                 className="h-4 w-4 rounded border-stone-300"
               />
-              Receive due-date reminders, hold alerts, and overdue notices
+              Wapasi tithi smaran, aarakshan aur vilambit suchnaein prapt karein
             </label>
             <button
               type="submit"
               disabled={busyId === 'profile'}
               className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
             >
-              Save Contact Preferences
+              Vivaran Surakshit Karein
             </button>
           </form>
         </section>
@@ -490,15 +490,15 @@ export function PatronPortalPage({
       {/* Borrowing & Fine History */}
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
         <h2 className="text-base font-semibold text-stone-900">
-          Borrowing & Fine History
+          Purana Adhyayan Itihas & Shulk Khata
         </h2>
         <div className="mt-3 grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Past Loans ({loanHistory.length})
+              Pichli Pustakein ({loanHistory.length})
             </h3>
             {loanHistory.length === 0 ? (
-              <p className="mt-2 text-xs text-stone-600">No returned loans yet.</p>
+              <p className="mt-2 text-xs text-stone-600">Abhi koi purana adhyayan itihas nahi hai.</p>
             ) : (
               <ul className="mt-2 space-y-2">
                 {loanHistory.map((l) => (
@@ -523,10 +523,10 @@ export function PatronPortalPage({
 
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Fine Ledger ({myFines.length})
+              Shulk Khata ({myFines.length})
             </h3>
             {myFines.length === 0 ? (
-              <p className="mt-2 text-xs text-stone-600">Clean record — no fines assessed.</p>
+              <p className="mt-2 text-xs text-stone-600">Swachh khata — koi shulk bakaya nahi.</p>
             ) : (
               <ul className="mt-2 space-y-2">
                 {myFines.map((f) => (

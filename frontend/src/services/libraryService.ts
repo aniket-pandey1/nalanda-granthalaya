@@ -105,8 +105,8 @@ export interface LibraryService {
   updateSettings(settings: Partial<LibrarySettings>): Promise<LibrarySettings>;
 }
 
-const DEMO_STORAGE_KEY = 'alexandria_demo_db_v1';
-const DEMO_ACTOR_KEY = 'alexandria_demo_actor_v1';
+const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
+const DEMO_ACTOR_KEY = 'nalanda_demo_actor_v1';
 
 export class DemoLibraryService implements LibraryService {
   private db: LibraryDatabase;
@@ -180,7 +180,7 @@ export class DemoLibraryService implements LibraryService {
     );
     if (!match) {
       throw new Error(
-        `No demo member matches ${email}. Try admin@library.local, librarian@library.local, or maya@library.local.`
+        `No demo member matches ${email}. Try arundhati@nalanda.in, raghav@nalanda.in, or ananya@nalanda.in.`
       );
     }
     this.switchDemoRole(match.id);
@@ -215,7 +215,7 @@ export class DemoLibraryService implements LibraryService {
   }
 
   async signInWithGitHubOAuth(): Promise<void> {
-    this.switchDemoRole(DEMO_USER_IDS.maya);
+    this.switchDemoRole(DEMO_USER_IDS.ananya);
   }
 
   async signOut(): Promise<void> {

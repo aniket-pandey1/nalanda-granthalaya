@@ -122,13 +122,13 @@ export function BookDetailModal({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50"
               >
                 <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                Edit Title
+                Sampadan
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close book detail"
+              aria-label="Vivaran band karein"
               className="rounded-lg p-1.5 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
             >
               <X className="h-5 w-5" />
@@ -141,7 +141,7 @@ export function BookDetailModal({
             <div>
               <img
                 src={coverSrc}
-                alt={`Cover of ${book.title}`}
+                alt={`${book.title} aavaran`}
                 className="aspect-[26/38] w-full max-w-[200px] rounded-xl border border-stone-200 object-cover shadow-md"
               />
               <button
@@ -151,8 +151,8 @@ export function BookDetailModal({
                     ? handleAction(
                         () => onToggleBookmark(book.id),
                         isBookmarked
-                          ? 'Removed from your reading list.'
-                          : 'Saved to your synced reading list.'
+                          ? 'Pathan suchi se hata diya gaya.'
+                          : 'Pathan suchi mein surakshit kiya gaya.'
                       )
                     : onOpenAuth()
                 }
@@ -162,12 +162,12 @@ export function BookDetailModal({
                 {isBookmarked ? (
                   <>
                     <BookmarkCheck className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-                    In Reading List
+                    Pathan Suchi Mein Hai
                   </>
                 ) : (
                   <>
                     <Bookmark className="h-4 w-4" aria-hidden="true" />
-                    Save to Reading List
+                    Pathan Suchi Mein Jodein
                   </>
                 )}
               </button>
@@ -181,7 +181,7 @@ export function BookDetailModal({
                       {g}
                     </StatusBadge>
                   ))}
-                  {book.is_archived && <StatusBadge tone="rose">Archived</StatusBadge>}
+                  {book.is_archived && <StatusBadge tone="rose">Sangrahit</StatusBadge>}
                 </div>
                 <h2
                   id="detail-modal-title"
@@ -190,17 +190,17 @@ export function BookDetailModal({
                   {book.title}
                 </h2>
                 <p className="mt-1 text-base font-medium text-stone-700">
-                  by {book.authors.join(', ')}
+                  Lekhak: {book.authors.join(', ')}
                 </p>
               </div>
 
               <dl className="grid grid-cols-2 gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs sm:grid-cols-4">
                 <div>
-                  <dt className="text-stone-500">Publisher</dt>
+                  <dt className="text-stone-500">Prakashak</dt>
                   <dd className="mt-0.5 font-medium text-stone-900">{book.publisher || '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-stone-500">Year / Edition</dt>
+                  <dt className="text-stone-500">Varsh / Sanskaran</dt>
                   <dd className="mt-0.5 font-medium text-stone-900">
                     {book.pub_year} {book.edition ? `· ${book.edition}` : ''}
                   </dd>
@@ -212,13 +212,13 @@ export function BookDetailModal({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-stone-500">Language</dt>
+                  <dt className="text-stone-500">Bhasha</dt>
                   <dd className="mt-0.5 font-medium text-stone-900">{book.language}</dd>
                 </div>
               </dl>
 
               <p className="text-sm leading-relaxed text-stone-700">
-                {book.synopsis || 'No synopsis recorded for this title.'}
+                {book.synopsis || 'Is pustak ka parichay uplabdh nahi hai.'}
               </p>
 
               {/* Real-Time Circulation Status & Patron Action */}
@@ -229,19 +229,19 @@ export function BookDetailModal({
                       {item.availableCopies > 0 ? (
                         <StatusBadge tone="emerald">
                           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          {item.availableCopies} of {item.totalCopies} Available
+                          {item.totalCopies} mein se {item.availableCopies} Uplabdh
                         </StatusBadge>
                       ) : (
                         <StatusBadge tone="amber">
                           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                          0 of {item.totalCopies} Available ({item.waitlistCount} waiting)
+                          0/{item.totalCopies} Uplabdh ({item.waitlistCount} pratiksha mein)
                         </StatusBadge>
                       )}
                     </div>
                     {item.availableCopies === 0 && item.nextAvailableDate && (
                       <p className="mt-1.5 flex items-center gap-1.5 text-xs text-stone-700">
                         <CalendarClock className="h-3.5 w-3.5 text-amber-800" aria-hidden="true" />
-                        Estimated next available date:{' '}
+                        Anumanit agali uplabdh tithi:{' '}
                         <strong className="font-mono">{item.nextAvailableDate}</strong>
                       </p>
                     )}
@@ -253,22 +253,22 @@ export function BookDetailModal({
                       onClick={onOpenAuth}
                       className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
                     >
-                      Sign In to Borrow or Join Waitlist
+                      Pustak Maangne ke Liye Pravesh Karein
                     </button>
                   ) : hasActiveLoan ? (
-                    <StatusBadge tone="sky">Currently Borrowed by You</StatusBadge>
+                    <StatusBadge tone="sky">Aapke Paas Chalu Hai</StatusBadge>
                   ) : hasPendingRequest ? (
-                    <StatusBadge tone="amber">Borrow Request Pending Approval</StatusBadge>
+                    <StatusBadge tone="amber">Aavedan Vicharadhin Hai</StatusBadge>
                   ) : hasActiveHold ? (
-                    <StatusBadge tone="amber">Waitlist Hold Active</StatusBadge>
+                    <StatusBadge tone="amber">Pratiksha Aarakshan Sakriya</StatusBadge>
                   ) : item.availableCopies > 0 ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="text"
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Optional pickup note..."
-                        aria-label="Optional borrow request note"
+                        placeholder="Aavedan tippani (vaikalpik)..."
+                        aria-label="Aavedan tippani"
                         className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
                       />
                       <button
@@ -277,12 +277,12 @@ export function BookDetailModal({
                         onClick={() =>
                           handleAction(
                             () => onSubmitBorrowRequest(book.id, notes),
-                            'Borrow request submitted for librarian approval!'
+                            'Pustak maang aavedan Granthpal sweekriti ke liye bhej diya gaya!'
                           )
                         }
                         className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
                       >
-                        Request to Borrow
+                        Pustak Maang Bhejein
                       </button>
                     </div>
                   ) : (
@@ -292,12 +292,12 @@ export function BookDetailModal({
                       onClick={() =>
                         handleAction(
                           () => onPlaceHold(book.id),
-                          'Added to the FIFO reservation waitlist!'
+                          'Pratiksha suchi mein aapka naam darj ho gaya!'
                         )
                       }
                       className="rounded-lg bg-amber-800 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
                     >
-                      Join Waitlist Queue
+                      Pratiksha Suchi Mein Jodein
                     </button>
                   )}
                 </div>
@@ -321,20 +321,20 @@ export function BookDetailModal({
           <div className="mt-6">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
               <Layers className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-              Physical & Digital Copies ({copies.length})
+              Pustak Pratiyan ({copies.length})
             </h3>
             {copies.length === 0 ? (
-              <p className="mt-2 text-xs text-stone-600">No copies cataloged yet.</p>
+              <p className="mt-2 text-xs text-stone-600">Abhi koi prati darj nahi hai.</p>
             ) : (
               <div className="mt-2 overflow-x-auto rounded-xl border border-stone-200">
                 <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
                   <thead className="bg-stone-50 font-semibold text-stone-700">
                     <tr>
-                      <th className="px-3 py-2">Copy Code</th>
+                      <th className="px-3 py-2">Prati Sankhya</th>
                       <th className="px-3 py-2">Barcode</th>
-                      <th className="px-3 py-2">Shelf Location</th>
-                      <th className="px-3 py-2">Condition</th>
-                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Almari Sthaan</th>
+                      <th className="px-3 py-2">Dashaa</th>
+                      <th className="px-3 py-2">Sthiti</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100 bg-white">
@@ -362,7 +362,7 @@ export function BookDetailModal({
           {/* Related Titles */}
           {relatedTitles.length > 0 && (
             <div className="mt-6 border-t border-stone-200 pt-5">
-              <h3 className="text-sm font-semibold text-stone-900">Related Titles</h3>
+              <h3 className="text-sm font-semibold text-stone-900">Saman Pustakein</h3>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {relatedTitles.map((rel) => (
                   <button
@@ -378,7 +378,7 @@ export function BookDetailModal({
                       {rel.book.authors.join(', ')}
                     </p>
                     <p className="mt-2 text-[11px] font-medium text-emerald-800">
-                      {rel.availableCopies}/{rel.totalCopies} available
+                      {rel.availableCopies}/{rel.totalCopies} uplabdh
                     </p>
                   </button>
                 ))}

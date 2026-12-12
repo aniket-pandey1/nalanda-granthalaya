@@ -24,7 +24,7 @@ describe('Catalog Search, Facets, KPIs & Referential Integrity', () => {
         {
           ...db.copies[0]!,
           id: 'c9999999-9999-4999-8999-999999999999',
-          copy_code: 'COPY-BAD',
+          copy_code: 'PRATI-BAD',
           barcode: 'BAD-BARCODE',
           book_id: '99999999-9999-4999-8999-999999999999',
         },
@@ -39,7 +39,6 @@ describe('Catalog Search, Facets, KPIs & Referential Integrity', () => {
     const db = createInitialDemoDatabase('2026-12-12T10:00:00.000Z');
     const engine = new CatalogSearchEngine(db);
 
-    // Fuzzy typo tolerance ("Desgning Data Intnsive")
     const fuzzy = engine.search({
       ...DEFAULT_CATALOG_FILTERS,
       query: 'Desgning Data Intnsive',
@@ -47,15 +46,13 @@ describe('Catalog Search, Facets, KPIs & Referential Integrity', () => {
     expect(fuzzy.items[0]?.book.title).toBe('Designing Data-Intensive Applications');
     expect(fuzzy.durationMs).toBeLessThan(100);
 
-    // Filter by Language = Spanish
-    const spanish = engine.search({
+    const hindi = engine.search({
       ...DEFAULT_CATALOG_FILTERS,
-      language: 'Spanish',
+      language: 'Hindi',
     });
-    expect(spanish.items).toHaveLength(1);
-    expect(spanish.items[0]?.book.title).toBe('Cien años de soledad');
+    expect(hindi.items).toHaveLength(2);
+    expect(hindi.items.some((b) => b.book.title.includes('Godaan'))).toBe(true);
 
-    // Related titles for Effective Java (Computer Science)
     const related = engine.getRelatedTitles('11111111-1111-4111-8111-111111111101', 3);
     expect(related.length).toBeGreaterThan(0);
     expect(related.some((r) => r.book.genres.includes('Computer Science'))).toBe(true);
@@ -69,8 +66,8 @@ describe('Catalog Search, Facets, KPIs & Referential Integrity', () => {
     expect(kpis.total_copies).toBe(16);
     expect(kpis.active_loans).toBe(4);
     expect(kpis.overdue_loans).toBe(1);
-    expect(kpis.unpaid_fine_balance).toBe(4.5);
-    expect(kpis.collected_fine_total).toBe(4.5);
+    expect(kpis.unpaid_fine_balance).toBe(45);
+    expect(kpis.collected_fine_total).toBe(45);
     expect(kpis.top_genres.length).toBeGreaterThan(0);
   });
 });

@@ -193,7 +193,7 @@ export function App() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-serif-display text-lg font-bold text-stone-900">
-                  {snapshot?.library_settings.library_name ?? 'Alexandria Cloud Library'}
+                  {snapshot?.library_settings.library_name ?? 'Nalanda Granthalaya'}
                 </span>
                 <span
                   className={`hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${
@@ -203,12 +203,12 @@ export function App() {
                   }`}
                 >
                   <Database className="h-3 w-3" aria-hidden="true" />
-                  {service.getMode() === 'supabase' ? 'Supabase Live' : 'Demo Sandbox'}
+                  {service.getMode() === 'supabase' ? 'Supabase Sthiti' : 'Abhyas Sandbox'}
                 </span>
               </div>
               <p className="hidden text-xs text-stone-500 md:block">
                 {snapshot?.library_settings.library_tagline ??
-                  'GitHub Pages + Supabase Free-Tier PostgreSQL'}
+                  'Sarva-Janata Gyan Sangrah · GitHub + Supabase PostgreSQL'}
               </p>
             </div>
           </div>
@@ -216,10 +216,10 @@ export function App() {
           <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
             {(
               [
-                ['catalog', 'Catalog', BookMarked, true],
-                ['patron', 'My Library', UserCircle2, true],
-                ['desk', 'Librarian Desk', Shield, isStaff],
-                ['analytics', 'Analytics & Policies', BarChart3, isStaff],
+                ['catalog', 'Pustak Suchi', BookMarked, true],
+                ['patron', 'Mera Granthalaya', UserCircle2, true],
+                ['desk', 'Granthpal Kaksh', Shield, isStaff],
+                ['analytics', 'Visleshan & Niyam', BarChart3, isStaff],
               ] as const
             )
               .filter(([, , , visible]) => visible)
@@ -252,8 +252,8 @@ export function App() {
               className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50"
             >
               <UserCircle2 className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-              <span className="max-w-32 truncate">
-                {currentMember ? `${currentMember.full_name} (${currentMember.role})` : 'Sign In / Role'}
+              <span className="max-w-40 truncate">
+                {currentMember ? `${currentMember.full_name} (${currentMember.role})` : 'Pravesh / Bhoomika'}
               </span>
             </button>
 
@@ -277,10 +277,10 @@ export function App() {
           >
             {(
               [
-                ['catalog', 'Catalog', true],
-                ['patron', 'My Library', true],
-                ['desk', 'Librarian Desk', isStaff],
-                ['analytics', 'Analytics & Policies', isStaff],
+                ['catalog', 'Pustak Suchi', true],
+                ['patron', 'Mera Granthalaya', true],
+                ['desk', 'Granthpal Kaksh', isStaff],
+                ['analytics', 'Visleshan & Niyam', isStaff],
               ] as const
             )
               .filter(([, , visible]) => visible)

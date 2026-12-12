@@ -24,11 +24,11 @@ interface AuthAndConnectionModalProps {
 }
 
 const DEMO_ACCOUNTS = [
-  { id: null, label: 'Public Guest (Unauthenticated)', role: 'anon' },
-  { id: DEMO_USER_IDS.maya, label: 'Maya Lin (maya@library.local)', role: 'patron' },
-  { id: DEMO_USER_IDS.elena, label: 'Elena Torres · Has Overdue & Fine', role: 'patron' },
-  { id: DEMO_USER_IDS.librarian, label: 'Julian Mercer (librarian@library.local)', role: 'librarian' },
-  { id: DEMO_USER_IDS.admin, label: 'Clara Vance (admin@library.local)', role: 'admin' },
+  { id: null, label: 'Aam Pathak / Guest (Unauthenticated)', role: 'anon' },
+  { id: DEMO_USER_IDS.ananya, label: 'Ananya Iyer (ananya@nalanda.in)', role: 'patron' },
+  { id: DEMO_USER_IDS.meera, label: 'Meera Chatterjee · Vilambit & Shulk', role: 'patron' },
+  { id: DEMO_USER_IDS.librarian, label: 'Raghavendra Kulkarni (raghav@nalanda.in)', role: 'librarian' },
+  { id: DEMO_USER_IDS.admin, label: 'Arundhati Deshmukh (arundhati@nalanda.in)', role: 'admin' },
 ];
 
 export function AuthAndConnectionModal({
@@ -121,7 +121,7 @@ export function AuthAndConnectionModal({
           <div className="flex items-center gap-2">
             <KeyRound className="h-5 w-5 text-emerald-800" aria-hidden="true" />
             <h2 id="auth-modal-title" className="text-lg font-semibold text-stone-900">
-              Account & Supabase Connection
+              Khata & Supabase Sthiti
             </h2>
           </div>
           <button
@@ -144,7 +144,7 @@ export function AuthAndConnectionModal({
                 : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
             }`}
           >
-            Sign In / Role
+            Pravesh / Bhoomika
           </button>
           <button
             type="button"
@@ -155,7 +155,7 @@ export function AuthAndConnectionModal({
                 : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
             }`}
           >
-            Supabase Backend Config
+            Supabase Setup
           </button>
         </div>
 
@@ -205,23 +205,23 @@ export function AuthAndConnectionModal({
                   <div className="flex items-center gap-2">
                     <UserCheck className="h-4 w-4 text-amber-900" aria-hidden="true" />
                     <span className="text-sm font-semibold text-amber-950">
-                      Interactive Local Sandbox Role Switcher
+                      Abhyas Sandbox Bhoomika (Role Switcher)
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
                       onResetDemoData();
-                      setInfo('Demo sandbox database reset to initial seed state.');
+                      setInfo('Abhyas sandbox database punarsthaapit ho gaya.');
                     }}
                     className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
                   >
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Reset Seed
+                    Beej Punarsthaapit
                   </button>
                 </div>
                 <p className="mt-1 text-xs text-amber-900">
-                  Switch active user to test PostgreSQL RLS boundaries across Guest, Patron, Librarian, and Admin views.
+                  Guest, Pathak, Granthpal aur Prashasak bhoomika badal kar RLS suraksha aur karyapranali parikshan karein.
                 </p>
                 <div className="mt-3 grid gap-2">
                   {DEMO_ACCOUNTS.map((acct) => {
@@ -313,7 +313,7 @@ export function AuthAndConnectionModal({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="maya@library.local"
+                    placeholder="ananya@nalanda.in"
                     className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                   />
                 </div>

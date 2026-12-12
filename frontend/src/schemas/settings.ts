@@ -6,17 +6,17 @@ export const LibrarySettingsSchema = z.object({
   library_tagline: z
     .string()
     .max(250)
-    .default('Open Community Catalog — Powered by GitHub & Supabase'),
+    .default('Sarva-Janata Gyan Sangrah · GitHub + Supabase PostgreSQL'),
   loan_period_days: z.number().int().min(1).max(180).default(14),
   max_active_loans: z.number().int().min(1).max(50).default(5),
   max_renewals: z.number().int().min(0).max(20).default(2),
   grace_period_days: z.number().int().min(0).max(30).default(1),
-  daily_fine_rate: z.number().nonnegative().max(100).default(0.5),
-  max_fine_cap: z.number().nonnegative().max(1000).default(25),
-  max_unpaid_fine_threshold: z.number().nonnegative().max(1000).default(10),
+  daily_fine_rate: z.number().nonnegative().max(100).default(5),
+  max_fine_cap: z.number().nonnegative().max(1000).default(250),
+  max_unpaid_fine_threshold: z.number().nonnegative().max(1000).default(100),
   hold_expiry_hours: z.number().int().min(1).max(336).default(48),
   reminder_days_before_due: z.number().int().min(0).max(14).default(2),
-  currency: z.string().trim().min(3).max(5).default('USD'),
+  currency: z.string().trim().min(3).max(5).default('INR'),
   updated_at: z.string().optional(),
 });
 

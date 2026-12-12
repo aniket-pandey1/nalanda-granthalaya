@@ -184,18 +184,18 @@ CREATE TABLE IF NOT EXISTS public.notifications (
 -- 9. Singleton Library Settings Policy Row
 CREATE TABLE IF NOT EXISTS public.library_settings (
   id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  library_name TEXT NOT NULL DEFAULT 'Alexandria Cloud Library',
-  library_tagline TEXT NOT NULL DEFAULT 'Open Community Catalog — Powered by GitHub & Supabase',
+  library_name TEXT NOT NULL DEFAULT 'Nalanda Granthalaya',
+  library_tagline TEXT NOT NULL DEFAULT 'Sarva-Janata Gyan Sangrah · GitHub + Supabase PostgreSQL',
   loan_period_days INTEGER NOT NULL DEFAULT 14 CHECK (loan_period_days BETWEEN 1 AND 180),
   max_active_loans INTEGER NOT NULL DEFAULT 5 CHECK (max_active_loans BETWEEN 1 AND 50),
   max_renewals INTEGER NOT NULL DEFAULT 2 CHECK (max_renewals BETWEEN 0 AND 20),
   grace_period_days INTEGER NOT NULL DEFAULT 1 CHECK (grace_period_days BETWEEN 0 AND 30),
-  daily_fine_rate NUMERIC(10, 2) NOT NULL DEFAULT 0.50 CHECK (daily_fine_rate >= 0),
-  max_fine_cap NUMERIC(10, 2) NOT NULL DEFAULT 25.00 CHECK (max_fine_cap >= 0),
-  max_unpaid_fine_threshold NUMERIC(10, 2) NOT NULL DEFAULT 10.00 CHECK (max_unpaid_fine_threshold >= 0),
+  daily_fine_rate NUMERIC(10, 2) NOT NULL DEFAULT 5.00 CHECK (daily_fine_rate >= 0),
+  max_fine_cap NUMERIC(10, 2) NOT NULL DEFAULT 250.00 CHECK (max_fine_cap >= 0),
+  max_unpaid_fine_threshold NUMERIC(10, 2) NOT NULL DEFAULT 100.00 CHECK (max_unpaid_fine_threshold >= 0),
   hold_expiry_hours INTEGER NOT NULL DEFAULT 48 CHECK (hold_expiry_hours BETWEEN 1 AND 336),
   reminder_days_before_due INTEGER NOT NULL DEFAULT 2 CHECK (reminder_days_before_due BETWEEN 0 AND 14),
-  currency TEXT NOT NULL DEFAULT 'USD',
+  currency TEXT NOT NULL DEFAULT 'INR',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

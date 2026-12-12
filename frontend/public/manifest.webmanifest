@@ -1,7 +1,7 @@
 {
-  "name": "Alexandria Cloud Library LMS",
-  "short_name": "Alexandria LMS",
-  "description": "Full-stack Library Management System powered by GitHub Pages, Actions, and Supabase PostgreSQL.",
+  "name": "Nalanda Granthalaya LMS",
+  "short_name": "Nalanda LMS",
+  "description": "Samudayik Pustakalaya Management System powered by GitHub Pages, Actions, and Supabase PostgreSQL.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#faf8f5",
