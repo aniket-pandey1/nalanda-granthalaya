@@ -255,14 +255,14 @@ export function PatronPortalPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/90 bg-white p-6 shadow-xs">
         <div>
-          <h1 className="font-serif-display text-2xl font-bold text-stone-900">
+          <h1 className="font-serif-display text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
             My Library Portal
           </h1>
-          <p className="text-sm text-stone-600">
+          <p className="mt-1 text-sm text-stone-600">
             Signed in as <strong>{currentMember.full_name}</strong> ·{' '}
-            <span className="font-mono text-xs">{currentMember.member_code}</span> · Status:{' '}
+            <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-xs">{currentMember.member_code}</span> · Status:{' '}
             <StatusBadge tone={currentMember.status === 'Active' ? 'emerald' : 'rose'}>
               {currentMember.status}
             </StatusBadge>
@@ -272,9 +272,9 @@ export function PatronPortalPage({
         <button
           type="button"
           onClick={() => setShowCardModal(true)}
-          className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50"
+          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-900 to-teal-800 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:brightness-110"
         >
-          <CreditCard className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+          <CreditCard className="h-4 w-4 text-amber-300" aria-hidden="true" />
           Digital Library Card (QR)
         </button>
       </div>
@@ -293,27 +293,27 @@ export function PatronPortalPage({
 
       {/* Summary KPIs + Annual Reading Goal */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <div className="rounded-2xl border border-stone-200 bg-white p-4">
+        <div className="rounded-2xl border border-stone-200/90 border-t-4 border-t-emerald-700 bg-white p-4 shadow-2xs">
           <p className="text-xs font-medium text-stone-500">Active &amp; Pending Loans</p>
-          <p className="mt-1 text-2xl font-bold text-stone-900">
-            {openLoans.length} <span className="text-sm font-normal text-stone-500">/ {maxLoans}</span>
+          <p className="mt-1.5 font-serif-display text-2xl font-bold tabular-nums text-stone-900">
+            {openLoans.length} <span className="font-sans text-sm font-normal text-stone-500">/ {maxLoans}</span>
           </p>
         </div>
-        <div className="rounded-2xl border border-stone-200 bg-white p-4">
+        <div className="rounded-2xl border border-stone-200/90 border-t-4 border-t-amber-500 bg-white p-4 shadow-2xs">
           <p className="text-xs font-medium text-stone-500">Waitlist &amp; Ready Holds</p>
-          <p className="mt-1 text-2xl font-bold text-stone-900">{myReservations.length}</p>
+          <p className="mt-1.5 font-serif-display text-2xl font-bold tabular-nums text-stone-900">{myReservations.length}</p>
         </div>
-        <div className="rounded-2xl border border-stone-200 bg-white p-4">
+        <div className="rounded-2xl border border-stone-200/90 border-t-4 border-t-rose-500 bg-white p-4 shadow-2xs">
           <p className="text-xs font-medium text-stone-500">Unpaid Fines</p>
-          <p className={`mt-1 text-2xl font-bold ${unpaidTotal > 0 ? 'text-rose-700' : 'text-emerald-800'}`}>
+          <p className={`mt-1.5 font-serif-display text-2xl font-bold tabular-nums ${unpaidTotal > 0 ? 'text-rose-700' : 'text-emerald-800'}`}>
             {snapshot.library_settings.currency} {unpaidTotal.toFixed(2)}
           </p>
         </div>
-        <div className="rounded-2xl border border-stone-200 bg-white p-4">
+        <div className="rounded-2xl border border-stone-200/90 border-t-4 border-t-sky-600 bg-white p-4 shadow-2xs">
           <p className="text-xs font-medium text-stone-500">Saved on Shelves</p>
-          <p className="mt-1 text-2xl font-bold text-stone-900">{myShelfRows.length}</p>
+          <p className="mt-1.5 font-serif-display text-2xl font-bold tabular-nums text-stone-900">{myShelfRows.length}</p>
         </div>
-        <div className="col-span-2 rounded-2xl border border-stone-200 bg-white p-4 lg:col-span-1">
+        <div className="col-span-2 rounded-2xl border border-stone-200/90 border-t-4 border-t-emerald-900 bg-white p-4 shadow-2xs lg:col-span-1">
           <p className="flex items-center justify-between text-xs font-medium text-stone-500">
             <span className="inline-flex items-center gap-1">
               <Target className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
@@ -956,12 +956,12 @@ export function PatronPortalPage({
       {/* Scannable Digital Library Card Modal */}
       {showCardModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="member-card-title"
         >
-          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl print-sheet">
+          <div className="animate-modal-in w-full max-w-md rounded-3xl border border-stone-200 bg-white p-6 shadow-2xl print-sheet">
             <div className="flex items-center justify-between border-b border-stone-200 pb-3 no-print">
               <h2 id="member-card-title" className="text-base font-semibold text-stone-900">
                 Digital Library Member Card
@@ -976,28 +976,36 @@ export function PatronPortalPage({
               </button>
             </div>
 
-            <div className="mt-4 rounded-2xl border-2 border-emerald-900 bg-[#faf8f5] p-5 text-stone-900">
-              <div className="flex items-start justify-between">
+            <div className="relative mt-4 overflow-hidden rounded-2xl border border-amber-400/50 bg-gradient-to-br from-[#0d3b2b] via-[#134e3a] to-[#0a291f] p-5 text-white shadow-lg">
+              <div
+                className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-amber-300/15 blur-2xl"
+                aria-hidden="true"
+              />
+              <div className="relative flex items-start justify-between">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-900">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300">
                     {snapshot.library_settings.library_name}
                   </p>
-                  <p className="mt-1 font-serif-display text-xl font-bold">{currentMember.full_name}</p>
-                  <p className="font-mono text-xs text-stone-700">{currentMember.member_code}</p>
+                  <p className="mt-1 font-serif-display text-2xl font-bold tracking-tight text-white">
+                    {currentMember.full_name}
+                  </p>
+                  <p className="mt-0.5 font-mono text-xs text-emerald-100/90">
+                    {currentMember.member_code}
+                  </p>
                 </div>
                 <StatusBadge tone={currentMember.status === 'Active' ? 'emerald' : 'rose'}>
                   {currentMember.status}
                 </StatusBadge>
               </div>
-              <div className="mt-4 flex items-center justify-between gap-4 border-t border-stone-300 pt-4">
-                <div className="text-xs text-stone-700 space-y-1">
+              <div className="relative mt-4 flex items-center justify-between gap-4 border-t border-white/15 pt-4">
+                <div className="space-y-1 text-xs text-emerald-50/90">
                   <p>
-                    Role: <strong className="uppercase">{currentMember.role}</strong>
+                    Role: <strong className="uppercase text-white">{currentMember.role}</strong>
                   </p>
                   <p>
-                    Borrow Limit: <strong>{maxLoans} books</strong>
+                    Borrow Limit: <strong className="text-white">{maxLoans} books</strong>
                   </p>
-                  <p className="text-[11px] text-stone-500">
+                  <p className="text-[11px] text-emerald-100/75">
                     Scan QR at circulation desk for express checkout
                   </p>
                 </div>
@@ -1005,7 +1013,7 @@ export function PatronPortalPage({
                   <img
                     src={memberQrUrl}
                     alt={`Member QR code for ${currentMember.member_code}`}
-                    className="h-28 w-28 rounded-lg border border-stone-300 bg-white p-1"
+                    className="h-28 w-28 shrink-0 rounded-xl border border-amber-300/40 bg-white p-1.5 shadow-md"
                   />
                 )}
               </div>

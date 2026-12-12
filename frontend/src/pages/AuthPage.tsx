@@ -235,78 +235,80 @@ export function AuthPage({
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       {/* Page Header & Back Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <button
-            type="button"
-            onClick={onBackToCatalog}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Back to Catalog
-          </button>
-          <h1 className="mt-1 font-serif-display text-2xl font-bold text-stone-900 sm:text-3xl">
-            {portal === 'admin'
-              ? 'Admin & Librarian Login'
-              : portal === 'connection'
-                ? 'Backend Connection & Demo Sandbox'
-                : userMode === 'signup'
-                  ? 'Create Patron Account'
-                  : 'User Sign In & Registration'}
-          </h1>
-          <p className="mt-1 text-sm text-stone-600">
-            {portal === 'admin'
-              ? 'Dedicated staff portal for Administrators and Librarians protected by PostgreSQL Row-Level Security.'
-              : portal === 'connection'
-                ? 'Switch between live cloud Supabase PostgreSQL and offline browser Demo Sandbox.'
-                : 'Sign in or register as a library patron to borrow books, place holds, and manage your reading list.'}
-          </p>
-        </div>
+      <div className="rounded-3xl border border-stone-200/90 bg-white p-6 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <button
+              type="button"
+              onClick={onBackToCatalog}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Back to Catalog
+            </button>
+            <h1 className="mt-2 font-serif-display text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
+              {portal === 'admin'
+                ? 'Admin & Librarian Login'
+                : portal === 'connection'
+                  ? 'Backend Connection & Demo Sandbox'
+                  : userMode === 'signup'
+                    ? 'Create Patron Account'
+                    : 'User Sign In & Registration'}
+            </h1>
+            <p className="mt-1 text-sm text-stone-600">
+              {portal === 'admin'
+                ? 'Dedicated staff portal for Administrators and Librarians protected by PostgreSQL Row-Level Security.'
+                : portal === 'connection'
+                  ? 'Switch between live cloud Supabase PostgreSQL and offline browser Demo Sandbox.'
+                  : 'Sign in or register as a library patron to borrow books, place holds, and manage your reading list.'}
+            </p>
+          </div>
 
-        {/* Top Portal Switcher */}
-        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Authentication portals">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={portal === 'user'}
-            onClick={() => onChangePortal('user')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-              portal === 'user'
-                ? 'bg-emerald-900 text-white shadow-sm'
-                : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-            }`}
-          >
-            <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-            User Login / Register
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={portal === 'admin'}
-            onClick={() => onChangePortal('admin')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-              portal === 'admin'
-                ? 'bg-stone-900 text-white shadow-sm'
-                : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-            }`}
-          >
-            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-            Admin Login
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={portal === 'connection'}
-            onClick={() => onChangePortal('connection')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-              portal === 'connection'
-                ? 'bg-amber-800 text-white shadow-sm'
-                : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-            }`}
-          >
-            <Database className="h-3.5 w-3.5" aria-hidden="true" />
-            Connection / Sandbox
-          </button>
+          {/* Top Portal Switcher */}
+          <div className="flex flex-wrap gap-1.5 rounded-2xl border border-stone-200/80 bg-stone-100/90 p-1" role="tablist" aria-label="Authentication portals">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portal === 'user'}
+              onClick={() => onChangePortal('user')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                portal === 'user'
+                  ? 'bg-emerald-900 text-white shadow-xs'
+                  : 'text-stone-700 hover:bg-white/80 hover:text-stone-900'
+              }`}
+            >
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+              User Login / Register
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portal === 'admin'}
+              onClick={() => onChangePortal('admin')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                portal === 'admin'
+                  ? 'bg-stone-900 text-white shadow-xs'
+                  : 'text-stone-700 hover:bg-white/80 hover:text-stone-900'
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+              Admin Login
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portal === 'connection'}
+              onClick={() => onChangePortal('connection')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                portal === 'connection'
+                  ? 'bg-amber-800 text-white shadow-xs'
+                  : 'text-stone-700 hover:bg-white/80 hover:text-stone-900'
+              }`}
+            >
+              <Database className="h-3.5 w-3.5" aria-hidden="true" />
+              Connection / Sandbox
+            </button>
+          </div>
         </div>
       </div>
 

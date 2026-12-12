@@ -265,17 +265,17 @@ export function LibrarianAdminPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/90 bg-white p-6 shadow-xs">
         <div>
-          <h1 className="font-serif-display text-2xl font-bold text-stone-900">
+          <h1 className="font-serif-display text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
             Librarian Operations Desk
           </h1>
-          <p className="text-sm text-stone-600">
+          <p className="mt-1 text-sm text-stone-600">
             Atomic PostgreSQL RPC circulation, multi-copy inventory, patron directory, and fine ledger.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5 rounded-2xl border border-stone-200/80 bg-stone-100/90 p-1">
           {(
             [
               ['desk', 'Checkout & Requests', ArrowLeftRight],
@@ -291,8 +291,8 @@ export function LibrarianAdminPage({
               onClick={() => setSubTab(id)}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 subTab === id
-                  ? 'bg-emerald-900 text-white shadow-sm'
-                  : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                  ? 'bg-emerald-900 text-white shadow-xs'
+                  : 'text-stone-700 hover:bg-white/80 hover:text-stone-900'
               }`}
             >
               <Icon className="h-3.5 w-3.5" aria-hidden="true" />

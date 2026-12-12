@@ -412,7 +412,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#faf8f5] text-stone-900">
+    <div className="paper-canvas flex min-h-screen flex-col text-stone-900">
       <a
         href="#main-content"
         className="sr-only-focusable fixed left-3 top-3 z-50 rounded-lg bg-emerald-900 px-3 py-2 text-xs font-semibold text-white"
@@ -421,23 +421,23 @@ export function App() {
       </a>
 
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/90 shadow-[0_1px_12px_rgba(0,0,0,0.03)] backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => navigateTo('catalog')}
               aria-label="Go to Catalog home"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-900 text-white shadow-sm transition hover:bg-emerald-800"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-900 to-teal-800 text-white shadow-sm transition hover:brightness-110"
             >
               <Library className="h-5 w-5" aria-hidden="true" />
             </button>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => navigateTo('catalog')}
-                  className="font-serif-display text-lg font-bold text-stone-900 hover:text-emerald-900"
+                  className="whitespace-nowrap font-serif-display text-lg font-bold tracking-tight text-stone-900 hover:text-emerald-900 sm:text-xl"
                 >
                   {snapshot?.library_settings.library_name ?? 'Nalanda Library'}
                 </button>
@@ -455,14 +455,14 @@ export function App() {
                   {service.getMode() === 'supabase' ? 'Supabase Live' : 'Demo Sandbox'}
                 </button>
               </div>
-              <p className="hidden text-xs text-stone-500 md:block">
+              <p className="hidden truncate text-[11px] text-stone-500 xl:block">
                 {snapshot?.library_settings.library_tagline ??
                   'Open Community Library · GitHub Pages + Supabase PostgreSQL'}
               </p>
             </div>
           </div>
 
-          <nav aria-label="Primary navigation" className="hidden items-center gap-1 lg:flex">
+          <nav aria-label="Primary navigation" className="hidden items-center gap-1 rounded-2xl border border-stone-200/80 bg-stone-100/80 p-1 lg:flex">
             {(
               [
                 ['catalog', 'Catalog', BookMarked, true],
@@ -477,13 +477,13 @@ export function App() {
                   key={tabId}
                   type="button"
                   onClick={() => navigateTo(tabId)}
-                  className={`relative inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                     activeTab === tabId
-                      ? 'bg-emerald-900 text-white shadow-sm'
-                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-900'
+                      ? 'bg-emerald-900 text-white shadow-xs'
+                      : 'text-stone-700 hover:bg-white/80 hover:text-stone-900'
                   }`}
                 >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                   {label}
                   {tabId === 'patron' && unreadNotifCount > 0 && (
                     <span className="ml-0.5 rounded-full bg-amber-400 px-1.5 py-0.2 text-[10px] font-bold text-stone-950">
@@ -494,13 +494,13 @@ export function App() {
               ))}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setDarkTheme((v) => !v)}
               aria-label={darkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
               title={darkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="rounded-xl border border-stone-300 bg-white p-2 text-stone-700 hover:bg-stone-50"
+              className="shrink-0 rounded-xl border border-stone-200 bg-white p-2 text-stone-700 shadow-2xs hover:bg-stone-50"
             >
               {darkTheme ? (
                 <Sun className="h-4 w-4 text-amber-500" aria-hidden="true" />
@@ -520,10 +520,10 @@ export function App() {
                         : 'user'
                     )
                   }
-                  className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50"
+                  className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-800 shadow-2xs hover:bg-stone-50"
                 >
                   <UserCircle2 className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-                  <span className="max-w-44 truncate">
+                  <span className="max-w-40 truncate">
                     {currentMember.full_name} ({currentMember.role})
                   </span>
                 </button>
@@ -538,7 +538,7 @@ export function App() {
                   }}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="hidden items-center gap-1 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 sm:inline-flex"
+                  className="hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 shadow-2xs hover:bg-stone-50 sm:inline-flex"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   <span className="sr-only sm:not-sr-only">Sign Out</span>
@@ -549,10 +549,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => openAuthPage('user', 'signin')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-xs transition ${
+                  className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs transition ${
                     activeTab === 'auth' && authPortal === 'user'
                       ? 'border-emerald-900 bg-emerald-900 text-white'
-                      : 'border-stone-300 bg-white text-stone-800 hover:bg-stone-50'
+                      : 'border-stone-200 bg-white text-stone-800 hover:bg-stone-50'
                   }`}
                 >
                   <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
@@ -561,10 +561,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => openAuthPage('admin', 'signin')}
-                  className={`hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-xs transition sm:inline-flex ${
+                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs transition sm:inline-flex ${
                     activeTab === 'auth' && authPortal === 'admin'
                       ? 'border-stone-900 bg-stone-900 text-white'
-                      : 'border-stone-300 bg-stone-50 text-stone-800 hover:bg-stone-100'
+                      : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
                   }`}
                 >
                   <Shield className="h-3.5 w-3.5 text-emerald-900" aria-hidden="true" />
@@ -658,7 +658,7 @@ export function App() {
       </header>
 
       {/* Main Content */}
-      <main id="main-content" className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+      <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
         {loadError && (
           <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
             {loadError}
@@ -990,6 +990,36 @@ export function App() {
           await refreshAll();
         }}
       />
+
+      {/* Footer */}
+      <footer className="mt-12 border-t border-stone-200/80 bg-white/85 py-6 text-xs text-stone-600 no-print">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 sm:flex-row sm:px-6">
+          <div className="flex items-center gap-2">
+            <span className="font-serif-display text-sm font-bold text-stone-900">
+              {snapshot?.library_settings.library_name ?? 'Nalanda Library'}
+            </span>
+            <span className="text-stone-300">·</span>
+            <span>Open Community Library · PostgreSQL RLS &amp; Realtime</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 font-medium">
+            <button type="button" onClick={() => navigateTo('catalog')} className="hover:text-emerald-900">
+              Catalog
+            </button>
+            <button type="button" onClick={() => navigateTo('patron')} className="hover:text-emerald-900">
+              My Library
+            </button>
+            <button type="button" onClick={() => openAuthPage('user', 'signin')} className="hover:text-emerald-900">
+              User Login
+            </button>
+            <button type="button" onClick={() => openAuthPage('admin', 'signin')} className="hover:text-emerald-900">
+              Admin Login
+            </button>
+            <button type="button" onClick={() => openAuthPage('connection')} className="hover:text-emerald-900">
+              {service.getMode() === 'supabase' ? 'Supabase Live' : 'Demo Sandbox'}
+            </button>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

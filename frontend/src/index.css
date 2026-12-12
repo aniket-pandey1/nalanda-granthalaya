@@ -10,6 +10,12 @@
     font-family: 'Newsreader', Georgia, Cambria, 'Times New Roman', serif;
   }
 
+  button, a, select, input, textarea {
+    transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
   :focus-visible {
     outline: 2px solid #0f766e;
     outline-offset: 2px;
@@ -25,34 +31,61 @@
   white-space: nowrap;
 }
 
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-in {
+  animation: modalIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Warm subtle library dot background */
+.paper-canvas {
+  background-color: #f8f6f1;
+  background-image: radial-gradient(rgba(16, 62, 46, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
 /* Dark Theme Surface Overrides */
 html.dark {
   color-scheme: dark;
 }
 
 html.dark body,
+html.dark .paper-canvas,
+html.dark .bg-\[\#f8f6f1\],
 html.dark .bg-\[\#faf8f5\] {
-  background-color: #0c1210 !important;
+  background-color: #0b120f !important;
+  background-image: radial-gradient(rgba(52, 211, 153, 0.06) 1px, transparent 1px) !important;
   color: #e7e5e4;
 }
 
 html.dark header.bg-white\/95,
+html.dark header.bg-white\/90,
+html.dark footer,
 html.dark .bg-white,
 html.dark .bg-white\/95 {
-  background-color: #151e1b !important;
+  background-color: #131c18 !important;
 }
 
 html.dark .bg-stone-50,
 html.dark .bg-stone-50\/80,
 html.dark .bg-stone-50\/70,
 html.dark .bg-stone-100 {
-  background-color: #1c2723 !important;
+  background-color: #192520 !important;
 }
 
 html.dark .border-stone-200,
 html.dark .border-stone-300,
 html.dark .border-stone-100 {
-  border-color: #2c3c36 !important;
+  border-color: #293a33 !important;
 }
 
 html.dark .text-stone-900,
@@ -69,34 +102,47 @@ html.dark .text-stone-500 {
   color: #a8a29e !important;
 }
 
+html.dark .text-emerald-900,
+html.dark .text-emerald-800 {
+  color: #6ee7b7 !important;
+}
+
 html.dark input:not([type='checkbox']):not([type='radio']),
 html.dark select,
 html.dark textarea {
-  background-color: #0f1715 !important;
+  background-color: #0e1613 !important;
   color: #f5f5f4 !important;
-  border-color: #364942 !important;
+  border-color: #33483f !important;
 }
 
 html.dark .bg-emerald-50,
-html.dark .bg-emerald-50\/80 {
-  background-color: rgba(6, 78, 59, 0.35) !important;
+html.dark .bg-emerald-50\/80,
+html.dark .bg-emerald-50\/70 {
+  background-color: rgba(6, 78, 59, 0.38) !important;
   color: #d1fae5 !important;
 }
 
 html.dark .bg-amber-50,
-html.dark .bg-amber-50\/80 {
-  background-color: rgba(120, 53, 15, 0.35) !important;
+html.dark .bg-amber-50\/80,
+html.dark .bg-amber-50\/70 {
+  background-color: rgba(120, 53, 15, 0.38) !important;
   color: #fef3c7 !important;
 }
 
 html.dark .bg-rose-50 {
-  background-color: rgba(136, 19, 55, 0.35) !important;
+  background-color: rgba(136, 19, 55, 0.38) !important;
   color: #ffe4e6 !important;
+}
+
+html.dark .bg-sky-50 {
+  background-color: rgba(12, 74, 110, 0.38) !important;
+  color: #e0f2fe !important;
 }
 
 /* Print Styles for Barcode Labels, Library Card & Receipts */
 @media print {
   header,
+  footer,
   .no-print {
     display: none !important;
   }
