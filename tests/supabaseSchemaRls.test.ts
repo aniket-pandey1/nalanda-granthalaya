@@ -10,9 +10,11 @@ function fakeJwt(role: string): string {
 }
 
 describe('Security Hygiene & Supabase SQL Migration Verification', () => {
-  it('blocks service_role keys from ever being stored in browser config', () => {
+  it('blocks service_role and sb_secret_ keys from ever being stored in browser config', () => {
     expect(() => assertSafePublicAnonKey(fakeJwt('service_role'))).toThrow(/Security block/i);
+    expect(() => assertSafePublicAnonKey('sb_secret_test_key')).toThrow(/Security block/i);
     expect(() => assertSafePublicAnonKey(fakeJwt('anon'))).not.toThrow();
+    expect(() => assertSafePublicAnonKey('sb_publishable_test_key')).not.toThrow();
   });
 
   it('verifies PostgreSQL migrations enforce RLS, partial unique indexes, and FOR UPDATE locks', () => {

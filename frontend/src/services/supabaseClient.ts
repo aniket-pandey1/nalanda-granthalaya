@@ -22,10 +22,16 @@ function decodeJwtRole(token: string): string | null {
 }
 
 export function assertSafePublicAnonKey(key: string): void {
-  const role = decodeJwtRole(key.trim());
+  const trimmed = key.trim();
+  if (trimmed.startsWith('sb_secret_')) {
+    throw new Error(
+      'Security block: Never enter a Supabase secret key (sb_secret_*) in the browser. Only the publishable or anon key is permitted client-side.'
+    );
+  }
+  const role = decodeJwtRole(trimmed);
   if (role === 'service_role') {
     throw new Error(
-      'Security block: Never enter SUPABASE_SERVICE_ROLE_KEY in the browser. Only the public anon key is permitted client-side.'
+      'Security block: Never enter SUPABASE_SERVICE_ROLE_KEY in the browser. Only the public anon/publishable key is permitted client-side.'
     );
   }
 }

@@ -1,8 +1,11 @@
 -- Migration 001: Core Relational Schema, Extensions, Enums, Indexes & Search Triggers
 -- Full-Stack Library Management System (GitHub + Supabase Free-Tier PostgreSQL)
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE SCHEMA IF NOT EXISTS private;
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;
 
 -- Custom Enumerated Types
 DO $$ BEGIN
@@ -65,6 +68,7 @@ CREATE TABLE IF NOT EXISTS public.books (
 CREATE OR REPLACE FUNCTION public.books_update_search_tsv()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_catalog
 AS $$
 BEGIN
   NEW.isbn_13 := NULLIF(trim(COALESCE(NEW.isbn_13, '')), '');
@@ -228,9 +232,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uniq_active_member_book_hold
   WHERE status IN ('Queued', 'ReadyForPickup');
 
 CREATE INDEX IF NOT EXISTS idx_books_search_tsv ON public.books USING GIN (search_tsv);
-CREATE INDEX IF NOT EXISTS idx_books_title_trgm ON public.books USING GIN (title gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_books_title_trgm ON public.books USING GIN (title extensions.gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_books_genres ON public.books USING GIN (genres);
-CREATE INDEX IF NOT EXISTS idx_copies_barcode_trgm ON public.copies USING GIN (barcode gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_copies_barcode_trgm ON public.copies USING GIN (barcode extensions.gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_copies_book_id ON public.copies (book_id);
 CREATE INDEX IF NOT EXISTS idx_loans_member_status ON public.loans (member_id, status);
 CREATE INDEX IF NOT EXISTS idx_loans_due_date ON public.loans (due_date) WHERE status IN ('Active', 'Overdue');

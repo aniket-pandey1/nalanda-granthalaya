@@ -1,23 +1,23 @@
 -- Migration 003: Security Triggers, Audit Trails & Transactional PostgreSQL RPC Functions
 
 -- 1. Automatic Member Profile Creation on Auth Signup
-CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
+CREATE OR REPLACE FUNCTION private.handle_new_auth_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_code TEXT;
   v_name TEXT;
   v_gh TEXT;
 BEGIN
-  v_code := 'MEM-' || upper(substr(replace(NEW.id::text, '-', ''), 1, 6));
+  v_code := 'SADASYA-' || upper(substr(replace(NEW.id::text, '-', ''), 1, 6));
   v_name := COALESCE(
     NULLIF(trim(NEW.raw_user_meta_data ->> 'full_name'), ''),
     NULLIF(trim(NEW.raw_user_meta_data ->> 'name'), ''),
     NULLIF(trim(NEW.raw_user_meta_data ->> 'user_name'), ''),
-    split_part(COALESCE(NEW.email, 'patron@library.local'), '@', 1)
+    split_part(COALESCE(NEW.email, 'pathak@nalanda.local'), '@', 1)
   );
   v_gh := NULLIF(trim(NEW.raw_user_meta_data ->> 'user_name'), '');
 
@@ -41,28 +41,27 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW
-  EXECUTE FUNCTION public.handle_new_auth_user();
+  EXECUTE FUNCTION private.handle_new_auth_user();
 
 -- 2. Column-Level Privilege Guard on Members Updates
-CREATE OR REPLACE FUNCTION public.protect_member_privileged_columns()
+CREATE OR REPLACE FUNCTION private.protect_member_privileged_columns()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 BEGIN
   NEW.updated_at := now();
 
-  -- Allow service_role / postgres superuser migrations
   IF auth.uid() IS NULL THEN
     RETURN NEW;
   END IF;
 
-  IF NOT public.is_admin() AND NEW.role IS DISTINCT FROM OLD.role THEN
+  IF NOT private.is_admin() AND NEW.role IS DISTINCT FROM OLD.role THEN
     RAISE EXCEPTION 'Only administrators may change member roles.';
   END IF;
 
-  IF NOT public.is_staff() THEN
+  IF NOT private.is_staff() THEN
     IF NEW.status IS DISTINCT FROM OLD.status
        OR NEW.max_loans_override IS DISTINCT FROM OLD.max_loans_override
        OR NEW.member_code IS DISTINCT FROM OLD.member_code
@@ -79,14 +78,14 @@ DROP TRIGGER IF EXISTS trg_protect_member_columns ON public.members;
 CREATE TRIGGER trg_protect_member_columns
   BEFORE UPDATE ON public.members
   FOR EACH ROW
-  EXECUTE FUNCTION public.protect_member_privileged_columns();
+  EXECUTE FUNCTION private.protect_member_privileged_columns();
 
 -- 3. Tamper-Evident Append-Only Audit Trigger
-CREATE OR REPLACE FUNCTION public.record_audit_log()
+CREATE OR REPLACE FUNCTION private.record_audit_log()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_actor UUID;
@@ -119,31 +118,31 @@ $$;
 
 DROP TRIGGER IF EXISTS trg_audit_books ON public.books;
 CREATE TRIGGER trg_audit_books AFTER INSERT OR UPDATE OR DELETE ON public.books
-  FOR EACH ROW EXECUTE FUNCTION public.record_audit_log();
+  FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
 DROP TRIGGER IF EXISTS trg_audit_copies ON public.copies;
 CREATE TRIGGER trg_audit_copies AFTER INSERT OR UPDATE OR DELETE ON public.copies
-  FOR EACH ROW EXECUTE FUNCTION public.record_audit_log();
+  FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
 DROP TRIGGER IF EXISTS trg_audit_members ON public.members;
 CREATE TRIGGER trg_audit_members AFTER INSERT OR UPDATE OR DELETE ON public.members
-  FOR EACH ROW EXECUTE FUNCTION public.record_audit_log();
+  FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
 DROP TRIGGER IF EXISTS trg_audit_loans ON public.loans;
 CREATE TRIGGER trg_audit_loans AFTER INSERT OR UPDATE OR DELETE ON public.loans
-  FOR EACH ROW EXECUTE FUNCTION public.record_audit_log();
+  FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
 DROP TRIGGER IF EXISTS trg_audit_reservations ON public.reservations;
 CREATE TRIGGER trg_audit_reservations AFTER INSERT OR UPDATE OR DELETE ON public.reservations
-  FOR EACH ROW EXECUTE FUNCTION public.record_audit_log();
+  FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
 DROP TRIGGER IF EXISTS trg_audit_fines ON public.fines;
 CREATE TRIGGER trg_audit_fines AFTER INSERT OR UPDATE OR DELETE ON public.fines
-  FOR EACH ROW EXECUTE FUNCTION public.record_audit_log();
+  FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
 DROP TRIGGER IF EXISTS trg_audit_settings ON public.library_settings;
 CREATE TRIGGER trg_audit_settings AFTER UPDATE ON public.library_settings
-  FOR EACH ROW EXECUTE FUNCTION public.record_audit_log();
+  FOR EACH ROW EXECUTE FUNCTION private.record_audit_log();
 
 -- 4. Full-Text + Trigram Search RPC (anonymized copy counts & next available date safe for anon)
 CREATE OR REPLACE FUNCTION public.search_books(
@@ -175,7 +174,7 @@ RETURNS TABLE (
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_clean_query TEXT := trim(COALESCE(p_query, ''));
@@ -206,7 +205,7 @@ BEGIN
         WHEN v_clean_query = '' THEN 0::real
         ELSE (
           COALESCE(ts_rank(b.search_tsv, v_tsquery), 0) * 2.0 +
-          GREATEST(similarity(b.title, v_clean_query), 0)
+          GREATEST(extensions.similarity(b.title, v_clean_query), 0)
         )::real
       END AS rel_rank
     FROM public.books b
@@ -262,8 +261,8 @@ BEGIN
 END;
 $$;
 
--- 5. Internal Eligibility Checker (runs inside transaction after FOR UPDATE locks)
-CREATE OR REPLACE FUNCTION public._assert_member_eligible(
+-- 5. Internal Eligibility Checker (non-exposed private schema)
+CREATE OR REPLACE FUNCTION private.assert_member_eligible(
   p_member_id UUID,
   p_book_id UUID,
   p_exclude_loan_id UUID DEFAULT NULL
@@ -271,7 +270,7 @@ CREATE OR REPLACE FUNCTION public._assert_member_eligible(
 RETURNS public.library_settings
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_member public.members;
@@ -345,7 +344,7 @@ CREATE OR REPLACE FUNCTION public.checkout_copy(
 RETURNS public.loans
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_copy public.copies;
@@ -354,7 +353,7 @@ DECLARE
   v_loan public.loans;
   v_target_book_id UUID;
 BEGIN
-  IF NOT public.is_staff() THEN
+  IF auth.uid() IS NULL OR NOT private.is_staff() THEN
     RAISE EXCEPTION 'Only librarians or admins can perform direct desk checkouts.';
   END IF;
 
@@ -366,7 +365,6 @@ BEGIN
     v_target_book_id := COALESCE(p_book_id, v_copy.book_id);
   ELSIF p_book_id IS NOT NULL THEN
     v_target_book_id := p_book_id;
-    -- Prefer member's ReadyForPickup reserved copy first, else first Available copy
     SELECT c.* INTO v_copy
     FROM public.copies c
     JOIN public.reservations r ON r.assigned_copy_id = c.id
@@ -397,7 +395,7 @@ BEGIN
     RAISE EXCEPTION 'Copy % does not belong to book %.', v_copy.copy_code, v_target_book_id;
   END IF;
 
-  v_settings := public._assert_member_eligible(p_member_id, v_target_book_id);
+  v_settings := private.assert_member_eligible(p_member_id, v_target_book_id);
 
   IF v_copy.status = 'Reserved' THEN
     SELECT * INTO v_hold
@@ -439,12 +437,12 @@ BEGIN
 END;
 $$;
 
--- 7. Atomic Return Copy RPC (returns to Available OR auto-assigns FIFO ReadyForPickup hold)
+-- 7. Atomic Return Copy RPC
 CREATE OR REPLACE FUNCTION public.return_copy(p_copy_id UUID)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_copy public.copies;
@@ -453,7 +451,7 @@ DECLARE
   v_settings public.library_settings;
   v_book_title TEXT;
 BEGIN
-  IF NOT public.is_staff() THEN
+  IF auth.uid() IS NULL OR NOT private.is_staff() THEN
     RAISE EXCEPTION 'Only librarians or admins can process copy returns.';
   END IF;
 
@@ -501,8 +499,8 @@ BEGIN
     VALUES (
       v_next_hold.member_id,
       'hold_ready',
-      'Hold Ready for Pickup',
-      format('Copy %s of "%s" is reserved for you until %s.', v_copy.copy_code, v_book_title, to_char(v_next_hold.expires_at, 'YYYY-MM-DD HH24:MI TZ'))
+      'Aarakshit Pustak Taiyar Hai',
+      format('Prati %s ("%s") %s tak sangrah ke liye surakshit hai.', v_copy.copy_code, v_book_title, to_char(v_next_hold.expires_at, 'YYYY-MM-DD HH24:MI TZ'))
     );
   ELSE
     UPDATE public.copies SET status = 'Available' WHERE id = v_copy.id;
@@ -520,7 +518,7 @@ CREATE OR REPLACE FUNCTION public.renew_loan(p_loan_id UUID)
 RETURNS public.loans
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_loan public.loans;
@@ -529,13 +527,17 @@ DECLARE
   v_unpaid NUMERIC(10, 2);
   v_base_date DATE;
 BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Authentication required.';
+  END IF;
+
   SELECT * INTO v_settings FROM public.library_settings WHERE id = 1;
   SELECT * INTO v_loan FROM public.loans WHERE id = p_loan_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Loan % not found.', p_loan_id;
   END IF;
 
-  IF NOT public.is_staff() AND v_loan.member_id <> auth.uid() THEN
+  IF NOT private.is_staff() AND v_loan.member_id <> auth.uid() THEN
     RAISE EXCEPTION 'Permission denied: you may only renew your own loans.';
   END IF;
 
@@ -583,7 +585,7 @@ BEGIN
 END;
 $$;
 
--- 9. Patron Borrow Request Workflow RPCs (FR-11)
+-- 9. Patron Borrow Request Workflow RPCs
 CREATE OR REPLACE FUNCTION public.submit_borrow_request(
   p_book_id UUID,
   p_notes TEXT DEFAULT ''
@@ -591,7 +593,7 @@ CREATE OR REPLACE FUNCTION public.submit_borrow_request(
 RETURNS public.loans
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_member_id UUID := auth.uid();
@@ -601,7 +603,7 @@ BEGIN
     RAISE EXCEPTION 'Authentication required to submit a borrow request.';
   END IF;
 
-  PERFORM public._assert_member_eligible(v_member_id, p_book_id);
+  PERFORM private.assert_member_eligible(v_member_id, p_book_id);
 
   IF NOT EXISTS (
     SELECT 1 FROM public.copies
@@ -632,7 +634,7 @@ CREATE OR REPLACE FUNCTION public.approve_borrow_request(
 RETURNS public.loans
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_pending public.loans;
@@ -640,7 +642,7 @@ DECLARE
   v_settings public.library_settings;
   v_book_title TEXT;
 BEGIN
-  IF NOT public.is_staff() THEN
+  IF auth.uid() IS NULL OR NOT private.is_staff() THEN
     RAISE EXCEPTION 'Only librarians or admins can approve borrow requests.';
   END IF;
 
@@ -659,7 +661,7 @@ BEGIN
     RAISE EXCEPTION 'No available copy remains to fulfill this borrow request.';
   END IF;
 
-  v_settings := public._assert_member_eligible(v_pending.member_id, v_pending.book_id, v_pending.id);
+  v_settings := private.assert_member_eligible(v_pending.member_id, v_pending.book_id, v_pending.id);
 
   UPDATE public.copies SET status = 'CheckedOut' WHERE id = v_copy.id;
 
@@ -678,8 +680,8 @@ BEGIN
   VALUES (
     v_pending.member_id,
     'request_update',
-    'Borrow Request Approved',
-    format('Your borrow request for "%s" (copy %s) was approved. Due date: %s.', v_book_title, v_copy.copy_code, v_pending.due_date)
+    'Pustak Aavedan Sweekrit',
+    format('"%s" (%s) ka aapka aavedan sweekrit ho gaya hai. Wapasi tithi: %s.', v_book_title, v_copy.copy_code, v_pending.due_date)
   );
 
   RETURN v_pending;
@@ -693,13 +695,13 @@ CREATE OR REPLACE FUNCTION public.reject_borrow_request(
 RETURNS public.loans
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_loan public.loans;
   v_book_title TEXT;
 BEGIN
-  IF NOT public.is_staff() THEN
+  IF auth.uid() IS NULL OR NOT private.is_staff() THEN
     RAISE EXCEPTION 'Only librarians or admins can reject borrow requests.';
   END IF;
 
@@ -717,8 +719,8 @@ BEGIN
   VALUES (
     v_loan.member_id,
     'request_update',
-    'Borrow Request Declined',
-    format('Your request for "%s" was declined. %s', v_book_title, COALESCE(p_reason, ''))
+    'Pustak Aavedan Asweekrit',
+    format('"%s" ka aavedan asweekrit hua. %s', v_book_title, COALESCE(p_reason, ''))
   );
 
   RETURN v_loan;
@@ -733,7 +735,7 @@ CREATE OR REPLACE FUNCTION public.place_hold(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_target_member UUID := COALESCE(p_member_id, auth.uid());
@@ -743,11 +745,11 @@ DECLARE
   v_res public.reservations;
   v_pos INTEGER;
 BEGIN
-  IF v_target_member IS NULL THEN
+  IF auth.uid() IS NULL OR v_target_member IS NULL THEN
     RAISE EXCEPTION 'Authentication required to join waitlist.';
   END IF;
 
-  IF v_target_member <> auth.uid() AND NOT public.is_staff() THEN
+  IF v_target_member <> auth.uid() AND NOT private.is_staff() THEN
     RAISE EXCEPTION 'Permission denied.';
   END IF;
 
@@ -791,20 +793,24 @@ CREATE OR REPLACE FUNCTION public.cancel_hold(p_reservation_id UUID)
 RETURNS public.reservations
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_res public.reservations;
   v_next public.reservations;
   v_settings public.library_settings;
 BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Authentication required.';
+  END IF;
+
   SELECT * INTO v_settings FROM public.library_settings WHERE id = 1;
   SELECT * INTO v_res FROM public.reservations WHERE id = p_reservation_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Reservation % not found.', p_reservation_id;
   END IF;
 
-  IF v_res.member_id <> auth.uid() AND NOT public.is_staff() THEN
+  IF v_res.member_id <> auth.uid() AND NOT private.is_staff() THEN
     RAISE EXCEPTION 'Permission denied.';
   END IF;
 
@@ -841,7 +847,7 @@ BEGIN
 END;
 $$;
 
--- 11. Fine Payment & Waiver RPCs (FR-18)
+-- 11. Fine Payment & Waiver RPCs
 CREATE OR REPLACE FUNCTION public.record_fine_payment(
   p_fine_id UUID,
   p_payment_amount NUMERIC,
@@ -850,7 +856,7 @@ CREATE OR REPLACE FUNCTION public.record_fine_payment(
 RETURNS public.fines
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_fine public.fines;
@@ -859,7 +865,7 @@ DECLARE
   v_fully_paid BOOLEAN;
   v_entry TEXT;
 BEGIN
-  IF NOT public.is_staff() THEN
+  IF auth.uid() IS NULL OR NOT private.is_staff() THEN
     RAISE EXCEPTION 'Only librarians or admins can record fine payments.';
   END IF;
   IF trim(COALESCE(p_notes, '')) = '' THEN
@@ -884,7 +890,7 @@ BEGIN
 
   v_next_paid := LEAST(v_fine.amount, round(v_fine.paid_amount + p_payment_amount, 2));
   v_fully_paid := v_next_paid >= (v_fine.amount - 0.001);
-  v_entry := format('[%s] Payment %s %s: %s', CURRENT_DATE, v_fine.currency, round(p_payment_amount, 2), trim(p_notes));
+  v_entry := format('[%s] Bhugtan %s %s: %s', CURRENT_DATE, v_fine.currency, round(p_payment_amount, 2), trim(p_notes));
 
   UPDATE public.fines
   SET
@@ -907,13 +913,13 @@ CREATE OR REPLACE FUNCTION public.waive_fine(
 RETURNS public.fines
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_fine public.fines;
   v_entry TEXT;
 BEGIN
-  IF NOT public.is_staff() THEN
+  IF auth.uid() IS NULL OR NOT private.is_staff() THEN
     RAISE EXCEPTION 'Only librarians or admins can waive fines.';
   END IF;
   IF trim(COALESCE(p_notes, '')) = '' THEN
@@ -925,7 +931,7 @@ BEGIN
     RAISE EXCEPTION 'Unpaid fine % not found.', p_fine_id;
   END IF;
 
-  v_entry := format('[%s] Waived: %s', CURRENT_DATE, trim(p_notes));
+  v_entry := format('[%s] Maaf: %s', CURRENT_DATE, trim(p_notes));
   UPDATE public.fines
   SET
     status = 'Waived',
@@ -939,14 +945,14 @@ BEGIN
 END;
 $$;
 
--- 12. Daily Overdue Scan, Fine Accrual & Hold Expiry Cron RPC (FR-16, FR-17, FR-19)
+-- 12. Daily Overdue Scan, Fine Accrual & Hold Expiry Cron RPC
 CREATE OR REPLACE FUNCTION public.process_overdue_loans(
   p_scan_date DATE DEFAULT CURRENT_DATE
 )
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_settings public.library_settings;
@@ -962,14 +968,12 @@ DECLARE
   v_expired_holds INTEGER := 0;
   v_notifications JSONB := '[]'::jsonb;
 BEGIN
-  -- Restrict to service_role (GitHub Actions secret) or admin UI manual trigger
-  IF auth.uid() IS NOT NULL AND NOT public.is_admin() THEN
+  IF auth.uid() IS NOT NULL AND NOT private.is_admin() THEN
     RAISE EXCEPTION 'Only service role or admins can invoke process_overdue_loans.';
   END IF;
 
   SELECT * INTO v_settings FROM public.library_settings WHERE id = 1;
 
-  -- Expire stale ReadyForPickup holds and promote next FIFO patron
   FOR v_res IN
     SELECT r.*, b.title AS book_title
     FROM public.reservations r
@@ -1000,8 +1004,8 @@ BEGIN
         VALUES (
           v_next_hold.member_id,
           'hold_ready',
-          'Hold Ready for Pickup',
-          format('"%s" is now ready for pickup for %s hours.', v_res.book_title, v_settings.hold_expiry_hours)
+          'Aarakshit Pustak Taiyar Hai',
+          format('"%s" %s ghante ke liye sangrah ke liye taiyar hai.', v_res.book_title, v_settings.hold_expiry_hours)
         );
       ELSE
         UPDATE public.copies SET status = 'Available' WHERE id = v_res.assigned_copy_id AND status = 'Reserved';
@@ -1009,7 +1013,6 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- Scan active & overdue loans
   FOR v_loan IN
     SELECT
       l.*,
@@ -1048,7 +1051,7 @@ BEGIN
           v_amount,
           v_settings.currency,
           'Unpaid',
-          format('Auto-assessed overdue fine (%s day(s) past due %s)', v_days_overdue, v_loan.due_date)
+          format('Vilambit shulk (%s din vilamb, wapasi tithi %s)', v_days_overdue, v_loan.due_date)
         )
         ON CONFLICT (loan_id) DO UPDATE
         SET
@@ -1063,8 +1066,8 @@ BEGIN
       VALUES (
         v_loan.member_id,
         'overdue',
-        'Overdue Library Item',
-        format('"%s" (%s) is %s day(s) overdue. Current fine: %s %s.', v_loan.book_title, v_loan.copy_code, v_days_overdue, v_settings.currency, v_amount)
+        'Vilambit Pustak Suchna',
+        format('"%s" (%s) %s din vilambit hai. Kul shulk: %s %s.', v_loan.book_title, v_loan.copy_code, v_days_overdue, v_settings.currency, v_amount)
       );
 
       IF v_loan.notify_email THEN
@@ -1083,8 +1086,8 @@ BEGIN
       VALUES (
         v_loan.member_id,
         'upcoming_due',
-        'Upcoming Due Date Reminder',
-        format('"%s" (%s) is due on %s.', v_loan.book_title, v_loan.copy_code, v_loan.due_date)
+        'Wapasi Tithi Smaran',
+        format('"%s" (%s) ki wapasi tithi %s hai.', v_loan.book_title, v_loan.copy_code, v_loan.due_date)
       );
 
       IF v_loan.notify_email THEN
@@ -1109,18 +1112,18 @@ BEGIN
 END;
 $$;
 
--- 13. SQL-Aggregated Operational KPIs RPC (FR-22)
+-- 13. SQL-Aggregated Operational KPIs RPC
 CREATE OR REPLACE FUNCTION public.get_library_kpis()
 RETURNS JSONB
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, pg_temp
 AS $$
 DECLARE
   v_result JSONB;
 BEGIN
-  IF NOT public.is_staff() THEN
+  IF auth.uid() IS NULL OR NOT private.is_staff() THEN
     RAISE EXCEPTION 'Only librarians or admins can view operational KPIs.';
   END IF;
 
@@ -1198,13 +1201,14 @@ BEGIN
   RETURN v_result;
 END;
 $$;
--- Additional helper RPC for BookDetailPage anonymized availability metrics
+
+-- 14. Book Detail Anonymized Metrics RPC
 CREATE OR REPLACE FUNCTION public.get_book_detail_metrics(p_book_id UUID)
 RETURNS JSONB
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT jsonb_build_object(
     'total_copies', COUNT(DISTINCT c.id),
@@ -1222,3 +1226,46 @@ AS $$
   LEFT JOIN public.reservations r ON r.book_id = b.id
   WHERE b.id = p_book_id;
 $$;
+
+-- Explicit RPC Execute Permissions (least-privilege principle)
+REVOKE ALL ON FUNCTION public.search_books(TEXT, TEXT, TEXT, TEXT, TEXT, INTEGER, INTEGER, BOOLEAN, TEXT, INTEGER, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.search_books(TEXT, TEXT, TEXT, TEXT, TEXT, INTEGER, INTEGER, BOOLEAN, TEXT, INTEGER, INTEGER) TO anon, authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.get_book_detail_metrics(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_book_detail_metrics(UUID) TO anon, authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.checkout_copy(UUID, UUID, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.checkout_copy(UUID, UUID, UUID) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.return_copy(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.return_copy(UUID) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.renew_loan(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.renew_loan(UUID) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.submit_borrow_request(UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.submit_borrow_request(UUID, TEXT) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.approve_borrow_request(UUID, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.approve_borrow_request(UUID, UUID) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.reject_borrow_request(UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.reject_borrow_request(UUID, TEXT) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.place_hold(UUID, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.place_hold(UUID, UUID) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.cancel_hold(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.cancel_hold(UUID) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.record_fine_payment(UUID, NUMERIC, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.record_fine_payment(UUID, NUMERIC, TEXT) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.waive_fine(UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.waive_fine(UUID, TEXT) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.process_overdue_loans(DATE) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.process_overdue_loans(DATE) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.get_library_kpis() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_library_kpis() TO authenticated, service_role;
