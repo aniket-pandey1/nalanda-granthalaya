@@ -200,18 +200,27 @@ export class DemoLibraryService implements LibraryService {
         const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as LibraryDatabase;
+          const needsHydration =
+            parsed.book_reviews === undefined ||
+            parsed.book_suggestions === undefined ||
+            parsed.suggestion_upvotes === undefined ||
+            parsed.library_settings?.upi_id === undefined;
+          const seed = needsHydration ? createInitialDemoDatabase() : null;
+          const seedDigitalById = new Map(
+            (seed?.books ?? []).map((b) => [b.id, b.digital_url])
+          );
           return {
             ...parsed,
-            book_reviews: parsed.book_reviews ?? [],
-            book_suggestions: parsed.book_suggestions ?? [],
-            suggestion_upvotes: parsed.suggestion_upvotes ?? [],
+            book_reviews: parsed.book_reviews ?? seed?.book_reviews ?? [],
+            book_suggestions: parsed.book_suggestions ?? seed?.book_suggestions ?? [],
+            suggestion_upvotes: parsed.suggestion_upvotes ?? seed?.suggestion_upvotes ?? [],
             books: (parsed.books ?? []).map((b) => ({
               ...b,
-              digital_url: b.digital_url ?? '',
+              digital_url: b.digital_url ?? seedDigitalById.get(b.id) ?? '',
             })),
             library_settings: {
               ...parsed.library_settings,
-              upi_id: parsed.library_settings?.upi_id ?? '',
+              upi_id: parsed.library_settings?.upi_id ?? seed?.library_settings.upi_id ?? '',
             },
           };
         }

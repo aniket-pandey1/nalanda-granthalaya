@@ -149,4 +149,44 @@ describe('Library Cataloging, Community & Print Enhancements', () => {
     );
     expect(apa).toContain('Joshua Bloch (2018). Effective Java');
   });
+
+  it('hydrates newly added seed features for legacy Demo Sandbox localStorage caches', async () => {
+    setupMemoryStorage();
+    const svc0 = new DemoLibraryService();
+    const initialSnap = await svc0.loadSnapshot();
+    const legacy = {
+      books: initialSnap.books,
+      copies: initialSnap.copies,
+      members: initialSnap.members,
+      loans: [],
+      reservations: [],
+      fines: [],
+      reading_lists: [],
+      notifications: [],
+      library_settings: {
+        id: 1,
+        library_name: 'Nalanda Library',
+        library_tagline: 'Legacy',
+        loan_period_days: 14,
+        max_active_loans: 5,
+        max_renewals: 2,
+        grace_period_days: 1,
+        daily_fine_rate: 5,
+        max_fine_cap: 250,
+        max_unpaid_fine_threshold: 100,
+        hold_expiry_hours: 48,
+        reminder_days_before_due: 2,
+        currency: 'INR',
+      },
+      audit_logs: [],
+    };
+    window.localStorage.setItem('nalanda_demo_db_v1', JSON.stringify(legacy));
+    const svc = new DemoLibraryService();
+    svc.switchDemoRole(DEMO_USER_IDS.admin);
+    const snap = await svc.loadSnapshot();
+
+    expect(snap.library_settings.upi_id).toBe('nalanda.library@upi');
+    expect(snap.book_reviews.length).toBeGreaterThan(0);
+    expect(snap.book_suggestions.length).toBeGreaterThan(0);
+  });
 });
