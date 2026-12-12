@@ -50,5 +50,13 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     expect(m3).toContain('CREATE OR REPLACE FUNCTION public.renew_loan');
     expect(m3).toContain('CREATE OR REPLACE FUNCTION public.process_overdue_loans');
     expect(m3).toContain('FOR UPDATE');
+
+    // Auth user deletion cascade migration without breaking borrower financial ledger restrictions
+    const m7 = fs.readFileSync(
+      path.join(migrationsDir, '202612120007_allow_auth_user_delete_cascade.sql'),
+      'utf8',
+    );
+    expect(m7).toContain('REFERENCES auth.users(id) ON DELETE CASCADE');
+    expect(m7).toContain('ON DELETE SET NULL');
   });
 });
