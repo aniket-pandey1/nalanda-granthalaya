@@ -1,0 +1,153 @@
+import Papa from 'papaparse';
+import {
+  BookFormatSchema,
+  BookSchema,
+  type Book,
+  type Copy,
+} from '../schemas/index.ts';
+import { generateUuid } from '../domain/dateUtils.ts';
+
+export interface ParsedImportRow {
+  rowNumber: number;
+  title: string;
+  valid: boolean;
+  book?: Book;
+  errors: string[];
+}
+
+function splitList(val: unknown): string[] {
+  if (Array.isArray(val)) {
+    return val.map((v) => String(v).trim()).filter(Boolean);
+  }
+  if (typeof val === 'string') {
+    return val
+      .split(/[;|]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function normalizeCandidateRow(raw: Record<string, unknown>, rowNumber: number): ParsedImportRow {
+  const now = new Date().toISOString();
+  const formatVal = BookFormatSchema.safeParse(raw.format || 'Paperback');
+  const candidate = {
+    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateUuid(),
+    isbn_13: raw.isbn_13 ? String(raw.isbn_13).replace(/[^0-9]/g, '') : '',
+    isbn_10: raw.isbn_10 ? String(raw.isbn_10).replace(/[^0-9X]/gi, '') : '',
+    title: String(raw.title ?? '').trim(),
+    authors: splitList(raw.authors),
+    publisher: String(raw.publisher ?? '').trim(),
+    pub_year: Number(raw.pub_year ?? raw.year ?? new Date().getFullYear()),
+    edition: String(raw.edition ?? '').trim(),
+    genres: splitList(raw.genres),
+    tags: splitList(raw.tags),
+    language: String(raw.language ?? 'English').trim() || 'English',
+    format: formatVal.success ? formatVal.data : 'Paperback',
+    synopsis: String(raw.synopsis ?? '').trim(),
+    cover_url: String(raw.cover_url ?? '').trim(),
+    call_number: String(raw.call_number ?? '').trim(),
+    replacement_cost:
+      raw.replacement_cost !== undefined &&
+      raw.replacement_cost !== null &&
+      String(raw.replacement_cost).trim() !== ''
+        ? Number(raw.replacement_cost)
+        : null,
+    is_archived:
+      raw.is_archived === true ||
+      String(raw.is_archived).toLowerCase() === 'true',
+    created_at:
+      typeof raw.created_at === 'string' && raw.created_at.length >= 10
+        ? raw.created_at
+        : now,
+  };
+
+  const parsed = BookSchema.safeParse(candidate);
+  if (!parsed.success) {
+    return {
+      rowNumber,
+      title: candidate.title || `(Row ${rowNumber})`,
+      valid: false,
+      errors: parsed.error.issues.map(
+        (i) => `${i.path.join('.') || 'row'}: ${i.message}`
+      ),
+    };
+  }
+
+  return {
+    rowNumber,
+    title: parsed.data.title,
+    valid: true,
+    book: parsed.data,
+    errors: [],
+  };
+}
+
+export async function parseBulkCatalogFile(file: File): Promise<ParsedImportRow[]> {
+  const text = await file.text();
+  if (file.name.toLowerCase().endsWith('.json')) {
+    const data = JSON.parse(text) as unknown;
+    const rows = Array.isArray(data) ? data : [data];
+    return rows.map((row, idx) =>
+      normalizeCandidateRow((row ?? {}) as Record<string, unknown>, idx + 1)
+    );
+  }
+
+  const parsed = Papa.parse<Record<string, unknown>>(text, {
+    header: true,
+    skipEmptyLines: true,
+  });
+
+  if (parsed.errors.length > 0 && parsed.data.length === 0) {
+    throw new Error(`CSV parse error: ${parsed.errors[0]?.message ?? 'Invalid CSV'}`);
+  }
+
+  return parsed.data.map((row, idx) => normalizeCandidateRow(row, idx + 1));
+}
+
+export function exportCatalogToCsv(books: Book[], copies: Copy[]): string {
+  const copyCounts = new Map<string, { total: number; available: number }>();
+  for (const c of copies) {
+    const cur = copyCounts.get(c.book_id) ?? { total: 0, available: 0 };
+    cur.total += 1;
+    if (c.status === 'Available') cur.available += 1;
+    copyCounts.set(c.book_id, cur);
+  }
+
+  const rows = books.map((b) => {
+    const counts = copyCounts.get(b.id) ?? { total: 0, available: 0 };
+    return {
+      id: b.id,
+      isbn_13: b.isbn_13,
+      isbn_10: b.isbn_10,
+      title: b.title,
+      authors: b.authors.join('; '),
+      publisher: b.publisher,
+      pub_year: b.pub_year,
+      edition: b.edition,
+      genres: b.genres.join('; '),
+      tags: b.tags.join('; '),
+      language: b.language,
+      format: b.format,
+      call_number: b.call_number,
+      replacement_cost: b.replacement_cost ?? '',
+      total_copies: counts.total,
+      available_copies: counts.available,
+      is_archived: b.is_archived,
+    };
+  });
+
+  return Papa.unparse(rows);
+}
+
+export function triggerFileDownload(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

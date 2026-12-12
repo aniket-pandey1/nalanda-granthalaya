@@ -1,0 +1,392 @@
+import {
+  Bookmark,
+  BookmarkCheck,
+  BookOpen,
+  Filter,
+  RotateCcw,
+  Search,
+  Sparkles,
+} from 'lucide-react';
+import {
+  DEFAULT_CATALOG_FILTERS,
+  type CatalogFilterState,
+  type EnrichedBook,
+} from '../domain/catalogQuery.ts';
+import type { BookFormat, Member } from '../schemas/index.ts';
+import { StatusBadge } from '../components/StatusBadge.tsx';
+import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
+
+interface CatalogPageProps {
+  items: EnrichedBook[];
+  totalCatalogCount: number;
+  searchDurationMs: number;
+  filters: CatalogFilterState;
+  facetOptions: {
+    genres: string[];
+    languages: string[];
+    formats: BookFormat[];
+    yearBounds: { min: number; max: number };
+  };
+  currentMember: Member | null;
+  bookmarkedBookIds: Set<string>;
+  onFiltersChange: (next: CatalogFilterState) => void;
+  onSelectBook: (item: EnrichedBook) => void;
+  onToggleBookmark: (bookId: string) => void;
+}
+
+export function CatalogPage({
+  items,
+  totalCatalogCount,
+  searchDurationMs,
+  filters,
+  facetOptions,
+  currentMember,
+  bookmarkedBookIds,
+  onFiltersChange,
+  onSelectBook,
+  onToggleBookmark,
+}: CatalogPageProps) {
+  const isStaff =
+    currentMember?.role === 'librarian' || currentMember?.role === 'admin';
+
+  const hasActiveFilters =
+    filters.query !== '' ||
+    filters.genre !== 'all' ||
+    filters.availability !== 'all' ||
+    filters.language !== 'all' ||
+    filters.format !== 'all' ||
+    filters.yearMin !== null ||
+    filters.yearMax !== null ||
+    filters.includeArchived;
+
+  return (
+    <div className="space-y-6">
+      {/* Search Hero */}
+      <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-2xl">
+            <h1 className="font-serif-display text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
+              Discover the Collection
+            </h1>
+            <p className="mt-1 text-sm text-stone-600">
+              Full-text & fuzzy search across {totalCatalogCount} cataloged titles with live copy availability.
+            </p>
+          </div>
+          <div
+            aria-live="polite"
+            className="inline-flex items-center gap-2 self-start rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-medium text-stone-700"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+            {items.length} result{items.length === 1 ? '' : 's'} · {searchDurationMs} ms
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Search books by title, author, ISBN, genre, tag, or synopsis"
+              value={filters.query}
+              onChange={(e) =>
+                onFiltersChange({ ...filters, query: e.target.value })
+              }
+              placeholder="Search titles, authors, ISBN-13, call numbers, tags..."
+              className="w-full rounded-xl border border-stone-300 bg-[#faf8f5] py-2.5 pl-10 pr-4 text-sm text-stone-900 placeholder:text-stone-500 focus:border-emerald-800 focus:bg-white"
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="sort-select" className="sr-only">
+              Sort results
+            </label>
+            <select
+              id="sort-select"
+              value={filters.sortBy}
+              onChange={(e) =>
+                onFiltersChange({
+                  ...filters,
+                  sortBy: e.target.value as CatalogFilterState['sortBy'],
+                })
+              }
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm font-medium text-stone-800"
+            >
+              <option value="relevance">Sort: Relevance</option>
+              <option value="title">Sort: Title (A–Z)</option>
+              <option value="newest">Sort: Newest Additions</option>
+              <option value="popular">Sort: Most Borrowed</option>
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => onFiltersChange(DEFAULT_CATALOG_FILTERS)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Faceted Filters */}
+        <div className="mt-4 grid grid-cols-2 gap-3 border-t border-stone-200 pt-4 sm:grid-cols-3 lg:grid-cols-6">
+          <div>
+            <label htmlFor="facet-genre" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+              Genre
+            </label>
+            <select
+              id="facet-genre"
+              value={filters.genre}
+              onChange={(e) => onFiltersChange({ ...filters, genre: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+            >
+              <option value="all">All Genres</option>
+              {facetOptions.genres.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="facet-availability" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+              Availability
+            </label>
+            <select
+              id="facet-availability"
+              value={filters.availability}
+              onChange={(e) =>
+                onFiltersChange({
+                  ...filters,
+                  availability: e.target.value as CatalogFilterState['availability'],
+                })
+              }
+              className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+            >
+              <option value="all">All Titles</option>
+              <option value="available">Available Now</option>
+              <option value="waitlist">Checked Out / Waitlist</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="facet-format" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+              Format
+            </label>
+            <select
+              id="facet-format"
+              value={filters.format}
+              onChange={(e) =>
+                onFiltersChange({
+                  ...filters,
+                  format: e.target.value as CatalogFilterState['format'],
+                })
+              }
+              className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+            >
+              <option value="all">All Formats</option>
+              {facetOptions.formats.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="facet-language" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+              Language
+            </label>
+            <select
+              id="facet-language"
+              value={filters.language}
+              onChange={(e) => onFiltersChange({ ...filters, language: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+            >
+              <option value="all">All Languages</option>
+              {facetOptions.languages.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="facet-year-min" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+              From Year
+            </label>
+            <input
+              id="facet-year-min"
+              type="number"
+              placeholder={String(facetOptions.yearBounds.min)}
+              value={filters.yearMin ?? ''}
+              onChange={(e) =>
+                onFiltersChange({
+                  ...filters,
+                  yearMin: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+              className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="facet-year-max" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+              To Year
+            </label>
+            <input
+              id="facet-year-max"
+              type="number"
+              placeholder={String(facetOptions.yearBounds.max)}
+              value={filters.yearMax ?? ''}
+              onChange={(e) =>
+                onFiltersChange({
+                  ...filters,
+                  yearMax: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+              className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+            />
+          </div>
+        </div>
+
+        {isStaff && (
+          <label className="mt-3 inline-flex items-center gap-2 text-xs font-medium text-stone-700">
+            <input
+              type="checkbox"
+              checked={filters.includeArchived}
+              onChange={(e) =>
+                onFiltersChange({ ...filters, includeArchived: e.target.checked })
+              }
+              className="h-3.5 w-3.5 rounded border-stone-300"
+            />
+            Include archived catalog records
+          </label>
+        )}
+      </section>
+
+      {/* Catalog Grid */}
+      {items.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-12 text-center">
+          <Filter className="mx-auto h-8 w-8 text-stone-400" aria-hidden="true" />
+          <h2 className="mt-3 text-base font-semibold text-stone-900">
+            No matching titles found
+          </h2>
+          <p className="mt-1 text-sm text-stone-600">
+            Try clearing a genre or availability filter or searching a different keyword.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {items.map((item) => {
+            const { book } = item;
+            const bookmarked = bookmarkedBookIds.has(book.id);
+            const coverSrc =
+              book.cover_url ||
+              makeFallbackCoverDataUrl(
+                book.title,
+                book.authors[0] ?? 'Author',
+                book.genres[0] ?? 'General',
+                book.call_number
+              );
+
+            return (
+              <article
+                key={book.id}
+                className="group flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-700/50 hover:shadow-md"
+              >
+                <div className="relative flex gap-4 p-4">
+                  <button
+                    type="button"
+                    onClick={() => onSelectBook(item)}
+                    className="shrink-0 overflow-hidden rounded-lg border border-stone-200 focus-visible:ring-2"
+                    aria-label={`View details for ${book.title}`}
+                  >
+                    <img
+                      src={coverSrc}
+                      alt={`Cover of ${book.title}`}
+                      loading="lazy"
+                      className="h-36 w-24 object-cover transition duration-300 group-hover:scale-[1.02]"
+                    />
+                  </button>
+
+                  <div className="flex min-w-0 flex-1 flex-col justify-between">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-mono text-[11px] font-medium text-stone-500">
+                          {book.call_number}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onToggleBookmark(book.id)}
+                          aria-label={
+                            bookmarked
+                              ? `Remove ${book.title} from reading list`
+                              : `Save ${book.title} to reading list`
+                          }
+                          className="rounded-md p-1 text-stone-500 hover:bg-stone-100 hover:text-emerald-800"
+                        >
+                          {bookmarked ? (
+                            <BookmarkCheck className="h-4 w-4 text-emerald-800" />
+                          ) : (
+                            <Bookmark className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectBook(item)}
+                        className="mt-1 text-left"
+                      >
+                        <h2 className="line-clamp-2 font-serif-display text-lg font-bold leading-snug text-stone-900 group-hover:text-emerald-900">
+                          {book.title}
+                        </h2>
+                      </button>
+                      <p className="mt-1 line-clamp-1 text-xs font-medium text-stone-600">
+                        {book.authors.join(', ')}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      <StatusBadge tone="slate">{book.format}</StatusBadge>
+                      <span className="text-[11px] text-stone-500">{book.pub_year}</span>
+                      {book.is_archived && <StatusBadge tone="rose">Archived</StatusBadge>}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-auto flex items-center justify-between border-t border-stone-100 bg-stone-50/70 px-4 py-2.5">
+                  {item.availableCopies > 0 ? (
+                    <StatusBadge tone="emerald">
+                      {item.availableCopies}/{item.totalCopies} Available
+                    </StatusBadge>
+                  ) : (
+                    <StatusBadge tone="amber">
+                      Waitlist ({item.waitlistCount})
+                    </StatusBadge>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSelectBook(item)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    Details
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

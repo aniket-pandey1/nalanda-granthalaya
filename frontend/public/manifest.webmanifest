@@ -1,0 +1,17 @@
+{
+  "name": "Alexandria Cloud Library LMS",
+  "short_name": "Alexandria LMS",
+  "description": "Full-stack Library Management System powered by GitHub Pages, Actions, and Supabase PostgreSQL.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#faf8f5",
+  "theme_color": "#14532d",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

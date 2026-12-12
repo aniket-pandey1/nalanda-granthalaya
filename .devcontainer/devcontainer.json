@@ -1,0 +1,40 @@
+{
+  "name": "GitHub + Supabase Library Management System",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/git:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/homebrew:1": {}
+  },
+  "forwardPorts": [5173, 54321, 54322, 54323],
+  "portsAttributes": {
+    "5173": {
+      "label": "Library SPA (Vite)",
+      "onAutoForward": "openBrowser"
+    },
+    "54321": {
+      "label": "Supabase API Gateway",
+      "onAutoForward": "silent"
+    },
+    "54323": {
+      "label": "Supabase Studio",
+      "onAutoForward": "silent"
+    }
+  },
+  "postCreateCommand": "npm install && npx supabase --version || npm install -g supabase",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "bradlc.vscode-tailwindcss",
+        "vitest.explorer",
+        "supabase.vscode-supabase-extension",
+        "ms-ossdata.vscode-pgsql"
+      ],
+      "settings": {
+        "typescript.tsdk": "node_modules/typescript/lib"
+      }
+    }
+  }
+}

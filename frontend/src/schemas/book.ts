@@ -1,0 +1,45 @@
+import { z } from 'zod';
+
+export const BookFormatSchema = z.enum([
+  'Hardcover',
+  'Paperback',
+  'Ebook',
+  'Audiobook',
+  'Reference',
+]);
+
+export const BookSchema = z.object({
+  id: z.string().uuid(),
+  isbn_13: z
+    .string()
+    .trim()
+    .regex(/^(\d{13})?$/, 'ISBN-13 must be 13 digits or empty')
+    .nullable()
+    .transform((v) => v ?? ''),
+  isbn_10: z
+    .string()
+    .trim()
+    .regex(/^([\dX]{10})?$/i, 'ISBN-10 must be 10 characters or empty')
+    .nullable()
+    .transform((v) => v ?? ''),
+  title: z.string().trim().min(1, 'Title is required').max(300),
+  authors: z.array(z.string().trim().min(1)).min(1, 'At least one author is required'),
+  publisher: z.string().trim().default(''),
+  pub_year: z.number().int().min(1000).max(2100),
+  edition: z.string().trim().default(''),
+  genres: z.array(z.string().trim().min(1)).min(1, 'At least one genre is required'),
+  tags: z.array(z.string().trim().min(1)).default([]),
+  language: z.string().trim().min(1).default('English'),
+  format: BookFormatSchema.default('Paperback'),
+  synopsis: z.string().default(''),
+  cover_url: z.string().default(''),
+  call_number: z.string().trim().min(1, 'Call number is required'),
+  replacement_cost: z.number().nonnegative().nullable().optional().default(null),
+  is_archived: z.boolean().default(false),
+  created_at: z.string().min(10),
+  updated_at: z.string().min(10).optional(),
+});
+
+export type BookFormat = z.infer<typeof BookFormatSchema>;
+export type Book = z.infer<typeof BookSchema>;
+export const BooksCollectionSchema = z.array(BookSchema);

@@ -1,0 +1,61 @@
+name: Daily Overdue Scan, Fines & Free-Tier Keep-Alive
+
+on:
+  schedule:
+    - cron: "5 0 * * *"
+  workflow_dispatch:
+    inputs:
+      scan_date:
+        description: "Optional ISO date override (YYYY-MM-DD)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: overdue-cron
+  cancel-in-progress: false
+
+jobs:
+  process-overdues:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Invoke Supabase process_overdue_loans() RPC
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          LIBRARY_FROM_EMAIL: ${{ vars.LIBRARY_FROM_EMAIL }}
+          SCAN_DATE: ${{ github.event.inputs.scan_date }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not configured; exiting cleanly."
+            exit 0
+          fi
+
+          PAYLOAD="{}"
+          if [ -n "$SCAN_DATE" ]; then
+            PAYLOAD="{\"p_scan_date\":\"${SCAN_DATE}\"}"
+          fi
+
+          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST \
+            "${SUPABASE_URL}/rest/v1/rpc/process_overdue_loans" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "${PAYLOAD}")
+
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          echo "HTTP $HTTP_CODE"
+          echo "$BODY"
+
+          if [ "$HTTP_CODE" -ge 400 ]; then
+            echo "RPC failed with HTTP $HTTP_CODE"
+            exit 1
+          fi
+
+          echo "### Daily Overdue Scan Result" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`\`\`json" >> "$GITHUB_STEP_SUMMARY"
+          echo "$BODY" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+frontend/dist/
+coverage/
+.env
+.env.local
+.env.*.local
+supabase/.temp/
+*.local
+.DS_Store
+Thumbs.db
