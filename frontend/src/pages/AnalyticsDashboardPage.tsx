@@ -353,7 +353,9 @@ export function AnalyticsDashboardPage({
                   <div key={g.genre}>
                     <div className="flex justify-between text-xs font-medium text-stone-800">
                       <span>{g.genre}</span>
-                      <span className="font-mono">{g.count} loans</span>
+                      <span className="font-mono">
+                        {g.count} {g.count === 1 ? 'loan' : 'loans'}
+                      </span>
                     </div>
                     <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-stone-100">
                       <div
@@ -401,7 +403,9 @@ export function AnalyticsDashboardPage({
                 {kpis.top_books.map((tb) => (
                   <li key={tb.book_id} className="flex items-center justify-between py-2">
                     <span className="font-medium text-stone-900">{tb.title}</span>
-                    <StatusBadge tone="emerald">{tb.loans} loans</StatusBadge>
+                    <StatusBadge tone="emerald">
+                      {tb.loans} {tb.loans === 1 ? 'loan' : 'loans'}
+                    </StatusBadge>
                   </li>
                 ))}
               </ul>

@@ -99,6 +99,10 @@ export function App() {
     refreshAll();
   }, [refreshAll]);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeTab]);
+
   const localEngine = useMemo(() => {
     if (!snapshot) return null;
     return new CatalogSearchEngine({
@@ -192,7 +196,7 @@ export function App() {
                   {snapshot?.library_settings.library_name ?? 'Alexandria Cloud Library'}
                 </span>
                 <span
-                  className={`hidden items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${
+                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${
                     service.getMode() === 'supabase'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                       : 'border-amber-200 bg-amber-50 text-amber-900'
