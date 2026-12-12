@@ -252,7 +252,7 @@ export function App() {
               className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50"
             >
               <UserCircle2 className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-              <span className="max-w-40 truncate">
+              <span className="max-w-56 truncate">
                 {currentMember ? `${currentMember.full_name} (${currentMember.role})` : 'Pravesh / Bhoomika'}
               </span>
             </button>

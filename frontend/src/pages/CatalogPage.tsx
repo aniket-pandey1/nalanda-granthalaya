@@ -346,7 +346,7 @@ export function CatalogPage({
                         onClick={() => onSelectBook(item)}
                         className="mt-1 text-left"
                       >
-                        <h2 className="line-clamp-2 font-serif-display text-lg font-bold leading-snug text-stone-900 group-hover:text-emerald-900">
+                        <h2 className="line-clamp-2 pb-0.5 font-serif-display text-base font-bold leading-normal text-stone-900 group-hover:text-emerald-900">
                           {book.title}
                         </h2>
                       </button>
