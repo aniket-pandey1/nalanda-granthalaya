@@ -20,12 +20,10 @@ jobs:
   process-overdues:
     runs-on: ubuntu-latest
     steps:
-      - name: Invoke Supabase process_overdue_loans() RPC
+      - name: Invoke notify-patrons Edge Function (or process_overdue_loans fallback)
         env:
           SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          LIBRARY_FROM_EMAIL: ${{ vars.LIBRARY_FROM_EMAIL }}
           SCAN_DATE: ${{ github.event.inputs.scan_date }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
@@ -33,29 +31,44 @@ jobs:
             exit 0
           fi
 
-          PAYLOAD="{}"
+          FN_PAYLOAD="{}"
+          RPC_PAYLOAD="{}"
           if [ -n "$SCAN_DATE" ]; then
-            PAYLOAD="{\"p_scan_date\":\"${SCAN_DATE}\"}"
+            FN_PAYLOAD="{\"scan_date\":\"${SCAN_DATE}\"}"
+            RPC_PAYLOAD="{\"p_scan_date\":\"${SCAN_DATE}\"}"
           fi
 
           RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST \
-            "${SUPABASE_URL}/rest/v1/rpc/process_overdue_loans" \
+            "${SUPABASE_URL}/functions/v1/notify-patrons" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
-            -d "${PAYLOAD}")
+            -d "${FN_PAYLOAD}")
 
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "404" ]; then
+            echo "Edge function returned HTTP ${HTTP_CODE}; falling back to direct RPC."
+            RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST \
+              "${SUPABASE_URL}/rest/v1/rpc/process_overdue_loans" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Content-Type: application/json" \
+              -d "${RPC_PAYLOAD}")
+            HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+            BODY=$(echo "$RESPONSE" | sed '$d')
+          fi
+
           echo "HTTP $HTTP_CODE"
           echo "$BODY"
 
           if [ "$HTTP_CODE" -ge 400 ]; then
-            echo "RPC failed with HTTP $HTTP_CODE"
+            echo "Overdue cron invocation failed with HTTP $HTTP_CODE"
             exit 1
           fi
 
-          echo "### Daily Overdue Scan Result" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Daily Overdue Scan & Notification Result" >> "$GITHUB_STEP_SUMMARY"
           echo "\`\`\`json" >> "$GITHUB_STEP_SUMMARY"
           echo "$BODY" >> "$GITHUB_STEP_SUMMARY"
           echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"

@@ -3,7 +3,10 @@ import {
   ArrowLeftRight,
   BookPlus,
   Check,
+  ClipboardCheck,
   Coins,
+  Download,
+  Gift,
   Layers,
   Lightbulb,
   Play,
@@ -19,10 +22,12 @@ import {
 import type { LibrarySnapshot } from '../services/libraryService.ts';
 import type {
   Book,
+  BookDonation,
   BookSuggestion,
   Copy,
   CopyCondition,
   CopyStatus,
+  DonationStatus,
   Fine,
   Member,
   MemberRole,
@@ -35,6 +40,8 @@ import {
   generateCode128DataUrl,
   generateQrDataUrl,
 } from '../services/barcodePrint.ts';
+import { triggerFileDownload } from '../services/bulkTransfer.ts';
+import { useI18n } from '../i18n/translations.ts';
 
 const BarcodeScannerModal = lazy(() =>
   import('../components/BarcodeScannerModal.tsx').then((m) => ({
@@ -66,6 +73,20 @@ interface LibrarianAdminPageProps {
     staffNotes: string
   ) => Promise<void>;
   onCatalogSuggestion?: (suggestion: BookSuggestion) => void;
+  onUpdateDonationStatus?: (
+    donationId: string,
+    status: DonationStatus,
+    staffNotes: string
+  ) => Promise<void>;
+  onCatalogDonation?: (donation: BookDonation) => void;
+  onSaveStocktakeAudit?: (input: {
+    wingFilter: string;
+    totalExpected: number;
+    scannedBarcodes: string[];
+    missingBarcodes: string[];
+    misplacedBarcodes: string[];
+    notes: string;
+  }) => Promise<void>;
   onOpenAdminLogin?: () => void;
 }
 
@@ -86,10 +107,18 @@ export function LibrarianAdminPage({
   onRunOverdueScan,
   onUpdateSuggestion,
   onCatalogSuggestion,
+  onUpdateDonationStatus,
+  onCatalogDonation,
+  onSaveStocktakeAudit,
   onOpenAdminLogin,
 }: LibrarianAdminPageProps) {
-  const [subTab, setSubTab] = useState<'desk' | 'inventory' | 'suggestions' | 'members' | 'fines'>('desk');
-  const [scannerTarget, setScannerTarget] = useState<'checkout-copy' | 'checkout-member' | 'return' | null>(null);
+  const { t } = useI18n();
+  const [subTab, setSubTab] = useState<
+    'desk' | 'inventory' | 'suggestions' | 'donations' | 'stocktake' | 'members' | 'fines'
+  >('desk');
+  const [scannerTarget, setScannerTarget] = useState<
+    'checkout-copy' | 'checkout-member' | 'return' | 'stocktake' | null
+  >(null);
 
   const [checkoutCopyId, setCheckoutCopyId] = useState('');
   const [checkoutMemberId, setCheckoutMemberId] = useState('');
@@ -98,6 +127,13 @@ export function LibrarianAdminPage({
   const [inventorySearch, setInventorySearch] = useState('');
   const [showArchivedInventory, setShowArchivedInventory] = useState(true);
   const [labelBookTarget, setLabelBookTarget] = useState<Book | null>(null);
+
+  // Stocktake Audit & Donation Triage State (#3, #8)
+  const [donationNotes, setDonationNotes] = useState<Record<string, string>>({});
+  const [stocktakeWing, setStocktakeWing] = useState<string>('All Floors');
+  const [stocktakeInput, setStocktakeInput] = useState('');
+  const [scannedBarcodes, setScannedBarcodes] = useState<string[]>([]);
+  const [stocktakeAuditNotes, setStocktakeAuditNotes] = useState('');
   const [receiptFineTarget, setReceiptFineTarget] = useState<Fine | null>(null);
   const [upiPreviewFine, setUpiPreviewFine] = useState<{ fine: Fine; qrUrl: string } | null>(null);
   const [suggestionNotes, setSuggestionNotes] = useState<Record<string, string>>({});
@@ -186,7 +222,29 @@ export function LibrarianAdminPage({
     }
   };
 
+  const recordStocktakeBarcode = (rawCode: string) => {
+    const clean = rawCode.trim();
+    if (!clean) return;
+    const matched = snapshot.copies.find(
+      (c) =>
+        c.barcode.toLowerCase() === clean.toLowerCase() ||
+        c.copy_code.toLowerCase() === clean.toLowerCase()
+    );
+    const canonical = matched?.barcode ?? clean;
+    setScannedBarcodes((prev) => (prev.includes(canonical) ? prev : [...prev, canonical]));
+    setBanner({
+      tone: matched ? 'ok' : 'err',
+      text: matched
+        ? `Scanned ${matched.barcode} (${matched.copy_code} · ${matched.shelf_location}).`
+        : `Scanned unknown barcode "${clean}" — flagged in discrepancy report.`,
+    });
+  };
+
   const handleBarcodeScan = (code: string) => {
+    if (scannerTarget === 'stocktake') {
+      recordStocktakeBarcode(code);
+      return;
+    }
     const normalized = code.trim().toLowerCase();
     if (scannerTarget === 'checkout-member') {
       const matchedMember = snapshot.members.find(
@@ -281,6 +339,8 @@ export function LibrarianAdminPage({
               ['desk', 'Checkout & Requests', ArrowLeftRight],
               ['inventory', 'Catalog & Copies', Layers],
               ['suggestions', 'Book Requests', Lightbulb],
+              ['donations', 'Donations', Gift],
+              ['stocktake', 'Stocktake Audit', ClipboardCheck],
               ['members', 'Members', Users],
               ['fines', 'Fines Ledger', Coins],
             ] as const
@@ -997,6 +1057,327 @@ export function LibrarianAdminPage({
           )}
         </div>
       )}
+
+      {subTab === 'donations' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-stone-900">
+                Patron Book Donations ({(snapshot.book_donations ?? []).length})
+              </h2>
+              <p className="text-xs text-stone-600">
+                Inspect pledged books, update intake notes, or click &ldquo;Accept &amp; Catalog&rdquo; to prefill the catalog form.
+              </p>
+            </div>
+          </div>
+
+          {(snapshot.book_donations ?? []).length === 0 ? (
+            <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center text-sm text-stone-600">
+              No patron donations pending triage.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {(snapshot.book_donations ?? []).map((don) => {
+                const noteVal = donationNotes[don.id] ?? don.staff_notes ?? '';
+                return (
+                  <div
+                    key={don.id}
+                    className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-bold text-stone-900">{don.title}</h3>
+                          <StatusBadge
+                            tone={
+                              don.status === 'AddedToCatalog'
+                                ? 'emerald'
+                                : don.status === 'Accepted'
+                                  ? 'sky'
+                                  : don.status === 'Declined'
+                                    ? 'rose'
+                                    : 'amber'
+                            }
+                          >
+                            {don.status}
+                          </StatusBadge>
+                        </div>
+                        <p className="mt-0.5 text-xs text-stone-600">
+                          {don.authors || 'Unknown Author'} · Condition: {don.copy_condition} · Donor: {don.donor_name}
+                          {don.isbn ? ` · ISBN ${don.isbn}` : ''}
+                          {don.dropoff_date ? ` · Drop-off ${don.dropoff_date}` : ''}
+                        </p>
+                        {don.condition_notes && (
+                          <p className="mt-1 text-xs text-stone-700">&ldquo;{don.condition_notes}&rdquo;</p>
+                        )}
+                      </div>
+
+                      {onCatalogDonation && don.status !== 'AddedToCatalog' && (
+                        <button
+                          type="button"
+                          onClick={() => onCatalogDonation(don)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                        >
+                          <BookPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          Accept &amp; Catalog
+                        </button>
+                      )}
+                    </div>
+
+                    {onUpdateDonationStatus && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3">
+                        <input
+                          type="text"
+                          value={noteVal}
+                          onChange={(e) =>
+                            setDonationNotes((prev) => ({ ...prev, [don.id]: e.target.value }))
+                          }
+                          placeholder="Librarian inspection / condition note..."
+                          className="min-w-48 flex-1 rounded-lg border border-stone-300 px-3 py-1.5 text-xs"
+                        />
+                        {(['Accepted', 'Declined'] as const).map((nextSt) => (
+                          <button
+                            key={nextSt}
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleAction(
+                                () => onUpdateDonationStatus(don.id, nextSt, noteVal),
+                                `Donation "${don.title}" marked ${nextSt}.`
+                              )
+                            }
+                            className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                              nextSt === 'Declined'
+                                ? 'border-rose-200 text-rose-800 hover:bg-rose-50'
+                                : 'border-stone-300 bg-white text-stone-800 hover:bg-stone-50'
+                            }`}
+                          >
+                            Mark {nextSt}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === 'stocktake' &&
+        (() => {
+          const wingOptions = [
+            'All Floors',
+            ...Array.from(
+              new Set(
+                snapshot.copies.map((c) => c.shelf_location.split('·').slice(0, 2).join('·').trim())
+              )
+            ).filter(Boolean),
+          ];
+          const expectedCopies = snapshot.copies.filter(
+            (c) =>
+              c.status !== 'CheckedOut' &&
+              (stocktakeWing === 'All Floors' || c.shelf_location.startsWith(stocktakeWing))
+          );
+          const expectedMap = new Map(expectedCopies.map((c) => [c.barcode, c]));
+          const allCopiesMap = new Map(snapshot.copies.map((c) => [c.barcode, c]));
+          const scannedSet = new Set(scannedBarcodes);
+          const verifiedBarcodes = scannedBarcodes.filter((b) => expectedMap.has(b));
+          const misplacedBarcodes = scannedBarcodes.filter((b) => {
+            const copy = allCopiesMap.get(b);
+            return !expectedMap.has(b) && (copy ? !copy.shelf_location.startsWith(stocktakeWing) : true);
+          });
+          const missingCopies = expectedCopies.filter((c) => !scannedSet.has(c.barcode));
+          const missingBarcodes = missingCopies.map((c) => c.barcode);
+
+          const exportDiscrepancyCsv = () => {
+            const lines = ['Type,Barcode,CopyCode,Title,ExpectedShelf'];
+            for (const c of missingCopies) {
+              const tTitle = bookMap.get(c.book_id)?.title ?? '';
+              lines.push(`Missing,${c.barcode},${c.copy_code},"${tTitle.replace(/"/g, '""')}","${c.shelf_location}"`);
+            }
+            for (const b of misplacedBarcodes) {
+              const c = allCopiesMap.get(b);
+              const tTitle = c ? (bookMap.get(c.book_id)?.title ?? '') : 'Unknown';
+              lines.push(`Misplaced/Unknown,${b},${c?.copy_code ?? ''},"${tTitle.replace(/"/g, '""')}","${c?.shelf_location ?? 'Not in catalog'}"`);
+            }
+            triggerFileDownload(
+              `stocktake-${stocktakeWing.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv`,
+              lines.join('\n'),
+              'text/csv'
+            );
+          };
+
+          return (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-stone-900">{t('stocktakeHeading')}</h2>
+                    <p className="text-xs text-stone-600">
+                      Rapid shelf-sweep barcode scanning by floor/wing to spot missing, unreturned, or mis-shelved copies.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filter wing for stocktake"
+                      value={stocktakeWing}
+                      onChange={(e) => setStocktakeWing(e.target.value)}
+                      className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium"
+                    >
+                      {wingOptions.map((w) => (
+                        <option key={w} value={w}>
+                          {w}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setScannerTarget('stocktake')}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      <QrCode className="h-3.5 w-3.5" aria-hidden="true" /> Scan Shelf Barcode
+                    </button>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    recordStocktakeBarcode(stocktakeInput);
+                    setStocktakeInput('');
+                  }}
+                  className="mt-4 flex flex-wrap gap-2"
+                >
+                  <input
+                    value={stocktakeInput}
+                    onChange={(e) => setStocktakeInput(e.target.value)}
+                    placeholder="Scan or type copy barcode / COPY-1001 and press Enter..."
+                    className="min-w-64 flex-1 rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                  >
+                    Record Scan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScannedBarcodes([])}
+                    className="rounded-lg border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                  >
+                    Reset Sweep
+                  </button>
+                </form>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs">
+                    <p className="text-stone-500">Expected On Shelf</p>
+                    <p className="mt-1 text-xl font-bold text-stone-900">{expectedCopies.length}</p>
+                  </div>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs">
+                    <p className="text-emerald-800">Verified Scanned</p>
+                    <p className="mt-1 text-xl font-bold text-emerald-900">{verifiedBarcodes.length}</p>
+                  </div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
+                    <p className="text-amber-800">Missing / Unscanned</p>
+                    <p className="mt-1 text-xl font-bold text-amber-900">{missingBarcodes.length}</p>
+                  </div>
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs">
+                    <p className="text-rose-800">Misplaced / Unknown</p>
+                    <p className="mt-1 text-xl font-bold text-rose-900">{misplacedBarcodes.length}</p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-4">
+                  <input
+                    value={stocktakeAuditNotes}
+                    onChange={(e) => setStocktakeAuditNotes(e.target.value)}
+                    placeholder="Optional audit remarks (e.g. Q4 Wing Check)"
+                    className="min-w-48 flex-1 rounded-lg border border-stone-300 px-3 py-1.5 text-xs"
+                  />
+                  {onSaveStocktakeAudit && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        handleAction(
+                          () =>
+                            onSaveStocktakeAudit({
+                              wingFilter: stocktakeWing,
+                              totalExpected: expectedCopies.length,
+                              scannedBarcodes,
+                              missingBarcodes,
+                              misplacedBarcodes,
+                              notes: stocktakeAuditNotes,
+                            }),
+                          `Stocktake audit saved (${verifiedBarcodes.length}/${expectedCopies.length} verified).`
+                        )
+                      }
+                      className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                    >
+                      Save Audit Report
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={exportDiscrepancyCsv}
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" /> Export Discrepancy CSV
+                  </button>
+                </div>
+
+                {missingCopies.length > 0 && (
+                  <div className="mt-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Unscanned / Missing Copies Preview
+                    </p>
+                    <div className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-stone-200 divide-y divide-stone-100 text-xs">
+                      {missingCopies.map((mc) => (
+                        <div key={mc.id} className="flex items-center justify-between px-3 py-2">
+                          <span className="font-mono font-semibold text-stone-800">
+                            {mc.barcode} ({mc.copy_code})
+                          </span>
+                          <span className="text-stone-600">
+                            {bookMap.get(mc.book_id)?.title} · {mc.shelf_location}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {(snapshot.stocktake_audits ?? []).length > 0 && (
+                <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                  <h3 className="text-sm font-semibold text-stone-900">Recent Audit Reports</h3>
+                  <div className="mt-3 divide-y divide-stone-100 text-xs">
+                    {(snapshot.stocktake_audits ?? []).map((a) => (
+                      <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                        <div>
+                          <p className="font-semibold text-stone-900">
+                            {a.wing_filter} · Conducted by {a.conductor_name}
+                          </p>
+                          <p className="text-stone-500">
+                            {a.created_at.slice(0, 16).replace('T', ' ')}
+                            {a.notes ? ` · ${a.notes}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 font-mono">
+                          <StatusBadge tone="emerald">{a.scanned_count} scanned</StatusBadge>
+                          <StatusBadge tone="amber">{a.missing_count} missing</StatusBadge>
+                          <StatusBadge tone="rose">{a.misplaced_count} misplaced</StatusBadge>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
       {subTab === 'members' && (
         <div className="space-y-4">

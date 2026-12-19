@@ -7,6 +7,7 @@ import type {
   Loan,
   Reservation,
 } from '../schemas/index.ts';
+import { rankCatalogSemantically } from './semanticSearch.ts';
 
 export interface EnrichedBook {
   book: Book;
@@ -21,6 +22,8 @@ export interface EnrichedBook {
   totalBorrowCount: number;
   averageRating: number | null;
   reviewCount: number;
+  semanticScore?: number;
+  matchedConcepts?: string[];
 }
 
 export interface CatalogFilterState {
@@ -33,6 +36,9 @@ export interface CatalogFilterState {
   yearMax: number | null;
   includeArchived: boolean;
   sortBy: 'relevance' | 'title' | 'newest' | 'popular';
+  semanticMode?: boolean;
+  page?: number;
+  pageSize?: number;
 }
 
 export const DEFAULT_CATALOG_FILTERS: CatalogFilterState = {
@@ -184,13 +190,25 @@ export class CatalogSearchEngine {
 
   search(filters: CatalogFilterState): {
     items: EnrichedBook[];
+    totalMatches: number;
     durationMs: number;
   } {
     const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const trimmedQuery = filters.query.trim();
 
     let results: Array<{ item: EnrichedBook; score: number }>;
-    if (trimmedQuery.length > 0) {
+    if (trimmedQuery.length > 0 && filters.semanticMode) {
+      const semanticHits = rankCatalogSemantically(trimmedQuery, this.enriched, 100, 0.04);
+      results = semanticHits.map((hit) => ({
+        item: {
+          ...hit.summary,
+          semanticScore: hit.score,
+          matchedConcepts: hit.matchedConcepts,
+        },
+        // Invert similarity so existing ascending score sort keeps best semantic match first
+        score: 1 - hit.score,
+      }));
+    } else if (trimmedQuery.length > 0) {
       results = this.fuse.search(trimmedQuery).map((r) => ({
         item: r.item,
         score: r.score ?? 1,
@@ -246,9 +264,19 @@ export class CatalogSearchEngine {
       }
     });
 
+    const totalMatches = filtered.length;
+    const allItems = filtered.map((r) => r.item);
+    let pagedItems = allItems;
+    if (filters.pageSize && filters.pageSize > 0) {
+      const page = Math.max(1, filters.page ?? 1);
+      const offset = (page - 1) * filters.pageSize;
+      pagedItems = allItems.slice(offset, offset + filters.pageSize);
+    }
+
     const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
     return {
-      items: filtered.map((r) => r.item),
+      items: pagedItems,
+      totalMatches,
       durationMs: Math.max(0.1, Math.round((end - start) * 10) / 10),
     };
   }

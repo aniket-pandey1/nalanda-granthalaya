@@ -5,20 +5,24 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Compass,
   Copy as CopyIcon,
   Edit3,
   ExternalLink,
   Layers,
+  MapPin,
   Share2,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
 import type { EnrichedBook } from '../domain/catalogQuery.ts';
-import type { BookReview, Member, ReadingShelf } from '../schemas/index.ts';
+import type { BookReview, Member, PatronBookNote, ReadingShelf } from '../schemas/index.ts';
 import { StatusBadge, copyStatusTone } from './StatusBadge.tsx';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import { formatCitation } from '../services/barcodePrint.ts';
+import { DigitalReaderModal } from './DigitalReaderModal.tsx';
+import { ShelfMapModal } from './ShelfMapModal.tsx';
 
 interface BookDetailModalProps {
   item: EnrichedBook | null;
@@ -26,12 +30,20 @@ interface BookDetailModalProps {
   reviews: BookReview[];
   currentMember: Member | null;
   currentShelf: ReadingShelf | null;
+  patronNote?: PatronBookNote | null;
   hasActiveLoan: boolean;
   hasPendingRequest: boolean;
   hasActiveHold: boolean;
   onClose: () => void;
   onSelectRelated: (item: EnrichedBook) => void;
   onSetReadingShelf: (bookId: string, shelf: ReadingShelf | null) => Promise<void>;
+  onSavePatronNote?: (input: {
+    bookId: string;
+    currentPage: number;
+    totalPages: number;
+    quotesNotes: string;
+    bookmarks?: number[];
+  }) => Promise<void>;
   onSaveReview: (bookId: string, rating: number, reviewText: string) => Promise<void>;
   onDeleteReview: (reviewId: string) => Promise<void>;
   onSubmitBorrowRequest: (bookId: string, notes: string) => Promise<void>;
@@ -59,12 +71,14 @@ export function BookDetailModal({
   reviews,
   currentMember,
   currentShelf,
+  patronNote = null,
   hasActiveLoan,
   hasPendingRequest,
   hasActiveHold,
   onClose,
   onSelectRelated,
   onSetReadingShelf,
+  onSavePatronNote,
   onSaveReview,
   onDeleteReview,
   onSubmitBorrowRequest,
@@ -76,6 +90,8 @@ export function BookDetailModal({
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [mapLocation, setMapLocation] = useState<string | null>(null);
 
   const ownReview =
     currentMember && item
@@ -266,6 +282,28 @@ export function BookDetailModal({
                 )}
               </div>
 
+              <button
+                type="button"
+                onClick={() => setReaderOpen(true)}
+                className="flex w-full max-w-[200px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                {patronNote && patronNote.current_page > 0
+                  ? `Reader & Notes (p.${patronNote.current_page})`
+                  : 'Digital Reader & Notes'}
+              </button>
+
+              {copies.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMapLocation(copies[0]!.shelf_location)}
+                  className="flex w-full max-w-[200px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                >
+                  <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                  Locate on Shelf Map
+                </button>
+              )}
+
               {digitalHref && (
                 <a
                   href={digitalHref}
@@ -274,7 +312,7 @@ export function BookDetailModal({
                   className="flex max-w-[200px] items-center justify-center gap-1.5 rounded-xl bg-sky-800 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-700"
                 >
                   <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                  Read Digital Edition
+                  External Digital Link
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </a>
               )}
@@ -467,7 +505,16 @@ export function BookDetailModal({
                           {copy.copy_code}
                         </td>
                         <td className="px-3 py-2 font-mono text-stone-700">{copy.barcode}</td>
-                        <td className="px-3 py-2 text-stone-700">{copy.shelf_location}</td>
+                        <td className="px-3 py-2">
+                          <button
+                            type="button"
+                            onClick={() => setMapLocation(copy.shelf_location)}
+                            className="inline-flex items-center gap-1 text-left font-medium text-emerald-800 hover:underline"
+                          >
+                            <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            {copy.shelf_location}
+                          </button>
+                        </td>
                         <td className="px-3 py-2 text-stone-700">{copy.condition}</td>
                         <td className="px-3 py-2">
                           <StatusBadge tone={copyStatusTone(copy.status)}>
@@ -629,6 +676,32 @@ export function BookDetailModal({
           )}
         </div>
       </div>
+
+      {readerOpen && (
+        <DigitalReaderModal
+          book={book}
+          member={currentMember}
+          existingNote={patronNote}
+          onSaveNote={async (input) => {
+            if (!onSavePatronNote) return;
+            await onSavePatronNote(input);
+          }}
+          onOpenAuth={() => {
+            setReaderOpen(false);
+            onOpenAuth();
+          }}
+          onClose={() => setReaderOpen(false)}
+        />
+      )}
+
+      {mapLocation !== null && (
+        <ShelfMapModal
+          bookTitle={book.title}
+          copies={copies}
+          initialLocation={mapLocation}
+          onClose={() => setMapLocation(null)}
+        />
+      )}
     </div>
   );
 }

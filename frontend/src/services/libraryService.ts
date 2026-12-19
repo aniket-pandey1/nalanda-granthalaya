@@ -1,20 +1,33 @@
 import type {
   AuditLogEntry,
   Book,
+  BookDonation,
   BookReview,
   BookSuggestion,
+  ClubDiscussion,
   Copy,
   CopyCondition,
+  DonationStatus,
+  EventRsvp,
+  EventRsvpCount,
   Fine,
   LibraryDatabase,
+  LibraryEvent,
+  LibraryEventType,
   LibrarySettings,
   Loan,
   Member,
   MemberRole,
+  PatronBookNote,
   PatronNotification,
   ReadingListItem,
   ReadingShelf,
   Reservation,
+  SpaceBooking,
+  SpaceSlotAvailability,
+  StocktakeAudit,
+  StudySlot,
+  StudySpace,
   SuggestionStatus,
   SuggestionUpvote,
 } from '../schemas/index.ts';
@@ -28,6 +41,7 @@ import {
   computeLibraryKPIs,
   generateUuid,
   placeHold,
+  rankCatalogSemantically,
   recordFinePayment,
   rejectBorrowRequest,
   renewLoan,
@@ -39,6 +53,7 @@ import {
   type EnrichedBook,
   type LibraryKPIs,
 } from '../domain/index.ts';
+import { todayISODate } from '../domain/dateUtils.ts';
 import { DEMO_USER_IDS, createInitialDemoDatabase } from './demoSeed.ts';
 import { getSupabaseClient } from './supabaseClient.ts';
 
@@ -68,10 +83,21 @@ export interface LibrarySnapshot {
   book_reviews: BookReview[];
   book_suggestions: BookSuggestion[];
   suggestion_upvotes: SuggestionUpvote[];
+  study_spaces: StudySpace[];
+  space_bookings: SpaceBooking[];
+  space_slot_availability: SpaceSlotAvailability[];
+  library_events: LibraryEvent[];
+  event_rsvps: EventRsvp[];
+  event_rsvp_counts: EventRsvpCount[];
+  club_discussions: ClubDiscussion[];
+  book_donations: BookDonation[];
+  patron_book_notes: PatronBookNote[];
+  stocktake_audits: StocktakeAudit[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
   enrichedCatalog: EnrichedBook[];
+  totalCatalogMatches?: number;
 }
 
 function buildCopyPayloads(
@@ -99,6 +125,68 @@ function buildCopyPayloads(
       status: 'Available' as const,
       acquired_at: today,
       notes: '',
+    };
+  });
+}
+
+interface SearchBookRpcRow {
+  book: Book;
+  total_copies: number;
+  available_copies: number;
+  checked_out_copies: number;
+  reserved_copies: number;
+  maintenance_or_lost_copies: number;
+  next_available_date: string | null;
+  waitlist_count: number;
+  total_borrow_count: number;
+  total_matches?: number;
+}
+
+function buildCatalogLookupMaps(
+  copies: Copy[],
+  reviews: Array<{ book_id: string; rating: number }>
+) {
+  const copiesByBook = new Map<string, Copy[]>();
+  for (const c of copies) {
+    const list = copiesByBook.get(c.book_id) ?? [];
+    list.push(c);
+    copiesByBook.set(c.book_id, list);
+  }
+  const reviewStats = new Map<string, { sum: number; count: number }>();
+  for (const r of reviews) {
+    const cur = reviewStats.get(r.book_id) ?? { sum: 0, count: 0 };
+    cur.sum += r.rating;
+    cur.count += 1;
+    reviewStats.set(r.book_id, cur);
+  }
+  return { copiesByBook, reviewStats };
+}
+
+function mapSearchRowsToEnriched(
+  rows: SearchBookRpcRow[],
+  copiesByBook: Map<string, Copy[]>,
+  reviewStats: Map<string, { sum: number; count: number }>
+): EnrichedBook[] {
+  return rows.map((row) => {
+    const stats = reviewStats.get(row.book.id);
+    return {
+      book: {
+        ...row.book,
+        digital_url: row.book.digital_url ?? '',
+        concept_tags: row.book.concept_tags ?? [],
+      },
+      copies: copiesByBook.get(row.book.id) ?? [],
+      totalCopies: Number(row.total_copies),
+      availableCopies: Number(row.available_copies),
+      checkedOutCopies: Number(row.checked_out_copies),
+      reservedCopies: Number(row.reserved_copies),
+      maintenanceOrLostCopies: Number(row.maintenance_or_lost_copies),
+      nextAvailableDate: row.next_available_date,
+      waitlistCount: Number(row.waitlist_count),
+      totalBorrowCount: Number(row.total_borrow_count),
+      averageRating:
+        stats && stats.count > 0 ? Math.round((stats.sum / stats.count) * 10) / 10 : null,
+      reviewCount: stats?.count ?? 0,
     };
   });
 }
@@ -175,6 +263,75 @@ export interface LibraryService {
     updates: Partial<Pick<Member, 'full_name' | 'phone' | 'github_username' | 'role' | 'status' | 'max_loans_override' | 'notify_email'>>
   ): Promise<Member>;
   updateSettings(settings: Partial<LibrarySettings>): Promise<LibrarySettings>;
+
+  // Paginated Catalog & Semantic Search (#5, #9)
+  searchCatalogPage(filters: CatalogFilterState): Promise<{
+    items: EnrichedBook[];
+    totalMatches: number;
+    durationMs: number;
+    serverBacked: boolean;
+  }>;
+
+  // Reading Rooms & Study Pods (#1)
+  loadSpaceAvailability(bookingDate: string): Promise<SpaceSlotAvailability[]>;
+  bookStudySpace(input: {
+    spaceId: string;
+    bookingDate: string;
+    slot: StudySlot;
+    purpose: string;
+  }): Promise<SpaceBooking>;
+  cancelStudyBooking(bookingId: string): Promise<void>;
+  checkInStudySpace(spaceCode: string, bookingId?: string): Promise<SpaceBooking>;
+
+  // Book Clubs & Library Events (#2)
+  createLibraryEvent(input: {
+    title: string;
+    club_name: string;
+    event_type: LibraryEventType;
+    description: string;
+    location: string;
+    starts_at: string;
+    duration_minutes: number;
+    capacity: number;
+    featured_book_id: string | null;
+  }): Promise<LibraryEvent>;
+  rsvpLibraryEvent(eventId: string, cancel?: boolean): Promise<EventRsvp>;
+  postClubDiscussion(eventId: string, message: string): Promise<ClubDiscussion>;
+
+  // Patron Donations (#3)
+  submitBookDonation(input: {
+    isbn: string;
+    title: string;
+    authors: string;
+    copy_condition: 'New' | 'Good' | 'Fair';
+    condition_notes: string;
+    dropoff_date: string | null;
+  }): Promise<BookDonation>;
+  updateBookDonationStatus(
+    donationId: string,
+    status: DonationStatus,
+    staffNotes: string,
+    catalogedBookId?: string | null
+  ): Promise<BookDonation>;
+
+  // Digital Reader Progress & Private Quotes/Notes (#4)
+  savePatronBookNote(input: {
+    bookId: string;
+    currentPage: number;
+    totalPages: number;
+    quotesNotes: string;
+    bookmarks?: number[];
+  }): Promise<PatronBookNote>;
+
+  // Mobile Stocktake Audits (#8)
+  saveStocktakeAudit(input: {
+    wingFilter: string;
+    totalExpected: number;
+    scannedBarcodes: string[];
+    missingBarcodes: string[];
+    misplacedBarcodes: string[];
+    notes: string;
+  }): Promise<StocktakeAudit>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -204,6 +361,11 @@ export class DemoLibraryService implements LibraryService {
             parsed.book_reviews === undefined ||
             parsed.book_suggestions === undefined ||
             parsed.suggestion_upvotes === undefined ||
+            parsed.study_spaces === undefined ||
+            parsed.library_events === undefined ||
+            parsed.book_donations === undefined ||
+            parsed.patron_book_notes === undefined ||
+            parsed.stocktake_audits === undefined ||
             parsed.library_settings?.upi_id === undefined;
           const seed = needsHydration ? createInitialDemoDatabase() : null;
           const seedDigitalById = new Map(
@@ -214,6 +376,14 @@ export class DemoLibraryService implements LibraryService {
             book_reviews: parsed.book_reviews ?? seed?.book_reviews ?? [],
             book_suggestions: parsed.book_suggestions ?? seed?.book_suggestions ?? [],
             suggestion_upvotes: parsed.suggestion_upvotes ?? seed?.suggestion_upvotes ?? [],
+            study_spaces: parsed.study_spaces ?? seed?.study_spaces ?? [],
+            space_bookings: parsed.space_bookings ?? seed?.space_bookings ?? [],
+            library_events: parsed.library_events ?? seed?.library_events ?? [],
+            event_rsvps: parsed.event_rsvps ?? seed?.event_rsvps ?? [],
+            club_discussions: parsed.club_discussions ?? seed?.club_discussions ?? [],
+            book_donations: parsed.book_donations ?? seed?.book_donations ?? [],
+            patron_book_notes: parsed.patron_book_notes ?? seed?.patron_book_notes ?? [],
+            stocktake_audits: parsed.stocktake_audits ?? seed?.stocktake_audits ?? [],
             books: (parsed.books ?? []).map((b) => ({
               ...b,
               digital_url: b.digital_url ?? seedDigitalById.get(b.id) ?? '',
@@ -351,11 +521,30 @@ export class DemoLibraryService implements LibraryService {
     this.writeDb(seed);
   }
 
-  async loadSnapshot(): Promise<LibrarySnapshot> {
+  async loadSnapshot(filters?: CatalogFilterState): Promise<LibrarySnapshot> {
     const actor = this.currentMemberSync();
     const isStaff = actor?.role === 'librarian' || actor?.role === 'admin';
     const isAdmin = actor?.role === 'admin';
     const engine = new CatalogSearchEngine(this.db);
+    const today = todayISODate();
+    const spaces = this.db.study_spaces ?? [];
+    const bookings = this.db.space_bookings ?? [];
+    const events = this.db.library_events ?? [];
+    const rsvps = this.db.event_rsvps ?? [];
+    const donations = this.db.book_donations ?? [];
+    const notes = this.db.patron_book_notes ?? [];
+
+    const spaceSlotAvailability: SpaceSlotAvailability[] = bookings
+      .filter((b) => b.booking_date === today && (b.status === 'Confirmed' || b.status === 'CheckedIn'))
+      .map((b) => ({ space_id: b.space_id, slot: b.slot, status: b.status }));
+
+    const eventRsvpCounts: EventRsvpCount[] = events.map((ev) => ({
+      event_id: ev.id,
+      going_count: rsvps.filter((r) => r.event_id === ev.id && r.status === 'Going').length,
+      waitlist_count: rsvps.filter((r) => r.event_id === ev.id && r.status === 'Waitlist').length,
+    }));
+
+    const searchResult = filters ? engine.search(filters) : null;
 
     return {
       books: this.db.books,
@@ -383,13 +572,36 @@ export class DemoLibraryService implements LibraryService {
       book_reviews: this.db.book_reviews ?? [],
       book_suggestions: actor ? (this.db.book_suggestions ?? []) : [],
       suggestion_upvotes: actor ? (this.db.suggestion_upvotes ?? []) : [],
+      study_spaces: spaces,
+      space_bookings: isStaff
+        ? bookings
+        : actor
+          ? bookings.filter((b) => b.member_id === actor.id)
+          : [],
+      space_slot_availability: spaceSlotAvailability,
+      library_events: events,
+      event_rsvps: isStaff
+        ? rsvps
+        : actor
+          ? rsvps.filter((r) => r.member_id === actor.id)
+          : [],
+      event_rsvp_counts: eventRsvpCounts,
+      club_discussions: this.db.club_discussions ?? [],
+      book_donations: isStaff
+        ? donations
+        : actor
+          ? donations.filter((d) => d.donor_id === actor.id)
+          : [],
+      patron_book_notes: actor ? notes.filter((n) => n.member_id === actor.id) : [],
+      stocktake_audits: isStaff ? (this.db.stocktake_audits ?? []) : [],
       notifications: isStaff
         ? this.db.notifications
         : actor
           ? this.db.notifications.filter((n) => n.member_id === actor.id)
           : [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
-      enrichedCatalog: engine.getAll(),
+      enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
+      totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
     };
   }
 
@@ -982,6 +1194,366 @@ export class DemoLibraryService implements LibraryService {
     });
     return updated;
   }
+
+  async searchCatalogPage(filters: CatalogFilterState): Promise<{
+    items: EnrichedBook[];
+    totalMatches: number;
+    durationMs: number;
+    serverBacked: boolean;
+  }> {
+    const engine = new CatalogSearchEngine(this.db);
+    const res = engine.search(filters);
+    return {
+      items: res.items,
+      totalMatches: res.totalMatches,
+      durationMs: res.durationMs,
+      serverBacked: false,
+    };
+  }
+
+  async loadSpaceAvailability(bookingDate: string): Promise<SpaceSlotAvailability[]> {
+    return (this.db.space_bookings ?? [])
+      .filter((b) => b.booking_date === bookingDate && (b.status === 'Confirmed' || b.status === 'CheckedIn'))
+      .map((b) => ({ space_id: b.space_id, slot: b.slot, status: b.status }));
+  }
+
+  async bookStudySpace(input: {
+    spaceId: string;
+    bookingDate: string;
+    slot: StudySlot;
+    purpose: string;
+  }): Promise<SpaceBooking> {
+    const actor = this.currentMemberSync();
+    if (!actor || actor.status !== 'Active') {
+      throw new Error('Sign in with an Active membership to book a study space.');
+    }
+    const existing = this.db.space_bookings ?? [];
+    const clash = existing.find(
+      (b) =>
+        b.space_id === input.spaceId &&
+        b.booking_date === input.bookingDate &&
+        b.slot === input.slot &&
+        (b.status === 'Confirmed' || b.status === 'CheckedIn')
+    );
+    if (clash) {
+      throw new Error('That space and time slot is already booked.');
+    }
+    const ownForDay = existing.filter(
+      (b) =>
+        b.member_id === actor.id &&
+        b.booking_date === input.bookingDate &&
+        (b.status === 'Confirmed' || b.status === 'CheckedIn')
+    );
+    if (ownForDay.length >= 2) {
+      throw new Error('Patrons may hold at most 2 active study space bookings per day.');
+    }
+
+    const now = new Date().toISOString();
+    const booking: SpaceBooking = {
+      id: generateUuid(),
+      space_id: input.spaceId,
+      member_id: actor.id,
+      member_name: actor.full_name,
+      booking_date: input.bookingDate,
+      slot: input.slot,
+      status: 'Confirmed',
+      purpose: input.purpose.trim(),
+      checked_in_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      space_bookings: [booking, ...existing],
+      audit_logs: appendAudit(this.db, actor.id, 'INSERT', 'space_bookings', booking.id, { new: booking }, now),
+    });
+    return booking;
+  }
+
+  async cancelStudyBooking(bookingId: string): Promise<void> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const isStaff = actor.role === 'librarian' || actor.role === 'admin';
+    const existing = this.db.space_bookings ?? [];
+    const target = existing.find((b) => b.id === bookingId);
+    if (!target || (!isStaff && target.member_id !== actor.id)) {
+      throw new Error('Booking not found or access denied.');
+    }
+    const now = new Date().toISOString();
+    this.writeDb({
+      ...this.db,
+      space_bookings: existing.map((b) =>
+        b.id === bookingId ? { ...b, status: 'Cancelled', updated_at: now } : b
+      ),
+    });
+  }
+
+  async checkInStudySpace(spaceCode: string, bookingId?: string): Promise<SpaceBooking> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const isStaff = actor.role === 'librarian' || actor.role === 'admin';
+    const today = todayISODate();
+    const space = (this.db.study_spaces ?? []).find(
+      (s) => s.space_code.toUpperCase() === spaceCode.trim().toUpperCase()
+    );
+    const existing = this.db.space_bookings ?? [];
+    const target = existing.find(
+      (b) =>
+        b.status === 'Confirmed' &&
+        (isStaff || b.member_id === actor.id) &&
+        ((bookingId && b.id === bookingId) ||
+          (space && b.space_id === space.id && b.booking_date === today))
+    );
+    if (!target) {
+      throw new Error(`No Confirmed booking found for today at ${spaceCode}.`);
+    }
+    const now = new Date().toISOString();
+    const updated: SpaceBooking = {
+      ...target,
+      status: 'CheckedIn',
+      checked_in_at: now,
+      updated_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      space_bookings: existing.map((b) => (b.id === updated.id ? updated : b)),
+    });
+    return updated;
+  }
+
+  async createLibraryEvent(input: {
+    title: string;
+    club_name: string;
+    event_type: LibraryEventType;
+    description: string;
+    location: string;
+    starts_at: string;
+    duration_minutes: number;
+    capacity: number;
+    featured_book_id: string | null;
+  }): Promise<LibraryEvent> {
+    const actor = this.requireStaff();
+    const now = new Date().toISOString();
+    const ev: LibraryEvent = {
+      id: generateUuid(),
+      title: input.title.trim(),
+      club_name: input.club_name.trim() || 'Nalanda Readers Circle',
+      event_type: input.event_type,
+      description: input.description.trim(),
+      location: input.location.trim() || 'Main Reading Hall',
+      starts_at: input.starts_at,
+      duration_minutes: input.duration_minutes,
+      capacity: input.capacity,
+      featured_book_id: input.featured_book_id,
+      created_by: actor.id,
+      is_cancelled: false,
+      created_at: now,
+      updated_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      library_events: [...(this.db.library_events ?? []), ev],
+      audit_logs: appendAudit(this.db, actor.id, 'INSERT', 'library_events', ev.id, { new: ev }, now),
+    });
+    return ev;
+  }
+
+  async rsvpLibraryEvent(eventId: string, cancel = false): Promise<EventRsvp> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in to RSVP for events.');
+    const ev = (this.db.library_events ?? []).find((e) => e.id === eventId);
+    if (!ev) throw new Error('Event not found.');
+    const existing = this.db.event_rsvps ?? [];
+    const now = new Date().toISOString();
+
+    if (cancel) {
+      const current = existing.find((r) => r.event_id === eventId && r.member_id === actor.id);
+      if (!current) throw new Error('RSVP not found.');
+      const updatedRsvp: EventRsvp = { ...current, status: 'Cancelled', updated_at: now };
+      let nextRsvps = existing.map((r) => (r.id === current.id ? updatedRsvp : r));
+      const goingCount = nextRsvps.filter((r) => r.event_id === eventId && r.status === 'Going').length;
+      if (goingCount < ev.capacity) {
+        const promote = nextRsvps.find((r) => r.event_id === eventId && r.status === 'Waitlist');
+        if (promote) {
+          nextRsvps = nextRsvps.map((r) =>
+            r.id === promote.id ? { ...r, status: 'Going', updated_at: now } : r
+          );
+        }
+      }
+      this.writeDb({ ...this.db, event_rsvps: nextRsvps });
+      return updatedRsvp;
+    }
+
+    const activeGoingOthers = existing.filter(
+      (r) => r.event_id === eventId && r.status === 'Going' && r.member_id !== actor.id
+    ).length;
+    const status = activeGoingOthers < ev.capacity ? 'Going' : 'Waitlist';
+    const current = existing.find((r) => r.event_id === eventId && r.member_id === actor.id);
+    const saved: EventRsvp = current
+      ? { ...current, status, updated_at: now }
+      : {
+          id: generateUuid(),
+          event_id: eventId,
+          member_id: actor.id,
+          member_name: actor.full_name,
+          status,
+          created_at: now,
+          updated_at: now,
+        };
+    this.writeDb({
+      ...this.db,
+      event_rsvps: current
+        ? existing.map((r) => (r.id === saved.id ? saved : r))
+        : [...existing, saved],
+    });
+    return saved;
+  }
+
+  async postClubDiscussion(eventId: string, message: string): Promise<ClubDiscussion> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in to join club discussions.');
+    const trimmed = message.trim();
+    if (!trimmed) throw new Error('Message cannot be empty.');
+    const entry: ClubDiscussion = {
+      id: generateUuid(),
+      event_id: eventId,
+      member_id: actor.id,
+      author_name: actor.full_name,
+      message: trimmed,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      club_discussions: [...(this.db.club_discussions ?? []), entry],
+    });
+    return entry;
+  }
+
+  async submitBookDonation(input: {
+    isbn: string;
+    title: string;
+    authors: string;
+    copy_condition: 'New' | 'Good' | 'Fair';
+    condition_notes: string;
+    dropoff_date: string | null;
+  }): Promise<BookDonation> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in to submit a book donation.');
+    const now = new Date().toISOString();
+    const donation: BookDonation = {
+      id: generateUuid(),
+      donor_id: actor.id,
+      donor_name: actor.full_name,
+      isbn: input.isbn.trim(),
+      title: input.title.trim(),
+      authors: input.authors.trim(),
+      copy_condition: input.copy_condition,
+      condition_notes: input.condition_notes.trim(),
+      dropoff_date: input.dropoff_date,
+      status: 'Submitted',
+      staff_notes: '',
+      cataloged_book_id: null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      book_donations: [donation, ...(this.db.book_donations ?? [])],
+      audit_logs: appendAudit(this.db, actor.id, 'INSERT', 'book_donations', donation.id, { new: donation }, now),
+    });
+    return donation;
+  }
+
+  async updateBookDonationStatus(
+    donationId: string,
+    status: DonationStatus,
+    staffNotes: string,
+    catalogedBookId: string | null = null
+  ): Promise<BookDonation> {
+    const actor = this.requireStaff();
+    const existing = this.db.book_donations ?? [];
+    const target = existing.find((d) => d.id === donationId);
+    if (!target) throw new Error('Donation record not found.');
+    const now = new Date().toISOString();
+    const updated: BookDonation = {
+      ...target,
+      status,
+      staff_notes: staffNotes.trim(),
+      cataloged_book_id: catalogedBookId ?? target.cataloged_book_id,
+      updated_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      book_donations: existing.map((d) => (d.id === donationId ? updated : d)),
+      audit_logs: appendAudit(this.db, actor.id, 'UPDATE', 'book_donations', donationId, { old: target, new: updated }, now),
+    });
+    return updated;
+  }
+
+  async savePatronBookNote(input: {
+    bookId: string;
+    currentPage: number;
+    totalPages: number;
+    quotesNotes: string;
+    bookmarks?: number[];
+  }): Promise<PatronBookNote> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in to save reading progress and personal notes.');
+    const existing = this.db.patron_book_notes ?? [];
+    const current = existing.find((n) => n.member_id === actor.id && n.book_id === input.bookId);
+    const now = new Date().toISOString();
+    const saved: PatronBookNote = {
+      id: current?.id ?? generateUuid(),
+      member_id: actor.id,
+      book_id: input.bookId,
+      current_page: Math.max(0, Math.round(input.currentPage)),
+      total_pages: Math.max(0, Math.round(input.totalPages)),
+      quotes_notes: input.quotesNotes,
+      bookmarks: input.bookmarks ?? current?.bookmarks ?? [],
+      last_read_at: now,
+      updated_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      patron_book_notes: current
+        ? existing.map((n) => (n.id === saved.id ? saved : n))
+        : [saved, ...existing],
+    });
+    return saved;
+  }
+
+  async saveStocktakeAudit(input: {
+    wingFilter: string;
+    totalExpected: number;
+    scannedBarcodes: string[];
+    missingBarcodes: string[];
+    misplacedBarcodes: string[];
+    notes: string;
+  }): Promise<StocktakeAudit> {
+    const actor = this.requireStaff();
+    const now = new Date().toISOString();
+    const audit: StocktakeAudit = {
+      id: generateUuid(),
+      conducted_by: actor.id,
+      conductor_name: actor.full_name,
+      wing_filter: input.wingFilter,
+      total_expected: input.totalExpected,
+      scanned_count: input.scannedBarcodes.length,
+      missing_count: input.missingBarcodes.length,
+      misplaced_count: input.misplacedBarcodes.length,
+      scanned_barcodes: input.scannedBarcodes,
+      missing_barcodes: input.missingBarcodes,
+      misplaced_barcodes: input.misplacedBarcodes,
+      notes: input.notes.trim(),
+      created_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      stocktake_audits: [audit, ...(this.db.stocktake_audits ?? [])],
+      audit_logs: appendAudit(this.db, actor.id, 'INSERT', 'stocktake_audits', audit.id, { new: audit }, now),
+    });
+    return audit;
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -1123,13 +1695,23 @@ export class SupabaseLibraryService implements LibraryService {
       reviewsRes,
       suggestionsRes,
       upvotesRes,
+      spacesRes,
+      spaceBookingsRes,
+      spaceAvailRes,
+      eventsRes,
+      eventRsvpsRes,
+      eventCountsRes,
+      discussionsRes,
+      donationsRes,
+      notesRes,
+      stocktakeRes,
       notifRes,
       auditRes,
     ] = await Promise.all([
       sb
         .from('books')
         .select(
-          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,created_at,updated_at'
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,created_at,updated_at'
         )
         .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
@@ -1146,8 +1728,8 @@ export class SupabaseLibraryService implements LibraryService {
         p_year_max: filters?.yearMax ?? null,
         p_include_archived: filters?.includeArchived ?? false,
         p_sort_by: filters?.sortBy ?? 'relevance',
-        p_limit: 200,
-        p_offset: 0,
+        p_limit: filters?.pageSize ?? 200,
+        p_offset: filters?.pageSize ? ((filters.page ?? 1) - 1) * filters.pageSize : 0,
       }),
       member ? sb.from('members').select('*').order('member_code', { ascending: true }) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('loans').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
@@ -1157,6 +1739,20 @@ export class SupabaseLibraryService implements LibraryService {
       sb.from('book_reviews').select('*').order('created_at', { ascending: false }),
       member ? sb.from('book_suggestions').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('suggestion_upvotes').select('*') : Promise.resolve({ data: [], error: null }),
+      sb.from('study_spaces').select('*').order('space_code', { ascending: true }),
+      member ? sb.from('space_bookings').select('*').order('booking_date', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      (sb as unknown as {
+        rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown[]; error: { message: string } | null }>;
+      }).rpc('get_space_slot_availability', { p_date: todayISODate() }),
+      sb.from('library_events').select('*').order('starts_at', { ascending: true }),
+      member ? sb.from('event_rsvps').select('*') : Promise.resolve({ data: [], error: null }),
+      (sb as unknown as {
+        rpc: (fn: string) => Promise<{ data: unknown[]; error: { message: string } | null }>;
+      }).rpc('get_event_rsvp_counts'),
+      sb.from('club_discussions').select('*').order('created_at', { ascending: true }),
+      member ? sb.from('book_donations').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('patron_book_notes').select('*').order('updated_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('stocktake_audits').select('*').order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
       isAdmin ? sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
     ]);
@@ -1168,56 +1764,18 @@ export class SupabaseLibraryService implements LibraryService {
     const books = ((booksRes.data ?? []) as Book[]).map((b) => ({
       ...b,
       digital_url: b.digital_url ?? '',
+      concept_tags: b.concept_tags ?? [],
     }));
     const copies = (copiesRes.data ?? []) as Copy[];
     const reviews = (reviewsRes.data ?? []) as BookReview[];
-    const reviewStats = new Map<string, { sum: number; count: number }>();
-    for (const r of reviews) {
-      const cur = reviewStats.get(r.book_id) ?? { sum: 0, count: 0 };
-      cur.sum += r.rating;
-      cur.count += 1;
-      reviewStats.set(r.book_id, cur);
-    }
+    const { copiesByBook, reviewStats } = buildCatalogLookupMaps(copies, reviews);
+    const searchRows = (searchRes.data ?? []) as SearchBookRpcRow[];
+    const enrichedCatalog = mapSearchRowsToEnriched(searchRows, copiesByBook, reviewStats);
 
-    const copiesByBook = new Map<string, Copy[]>();
-    for (const c of copies) {
-      const list = copiesByBook.get(c.book_id) ?? [];
-      list.push(c);
-      copiesByBook.set(c.book_id, list);
-    }
-
-    const searchRows = (searchRes.data ?? []) as Array<{
-      book: Book;
-      total_copies: number;
-      available_copies: number;
-      checked_out_copies: number;
-      reserved_copies: number;
-      maintenance_or_lost_copies: number;
-      next_available_date: string | null;
-      waitlist_count: number;
-      total_borrow_count: number;
-    }>;
-
-    const enrichedCatalog: EnrichedBook[] = searchRows.map((row) => {
-      const stats = reviewStats.get(row.book.id);
-      return {
-        book: { ...row.book, digital_url: row.book.digital_url ?? '' },
-        copies: copiesByBook.get(row.book.id) ?? [],
-        totalCopies: Number(row.total_copies),
-        availableCopies: Number(row.available_copies),
-        checkedOutCopies: Number(row.checked_out_copies),
-        reservedCopies: Number(row.reserved_copies),
-        maintenanceOrLostCopies: Number(row.maintenance_or_lost_copies),
-        nextAvailableDate: row.next_available_date,
-        waitlistCount: Number(row.waitlist_count),
-        totalBorrowCount: Number(row.total_borrow_count),
-        averageRating:
-          stats && stats.count > 0
-            ? Math.round((stats.sum / stats.count) * 10) / 10
-            : null,
-        reviewCount: stats?.count ?? 0,
-      };
-    });
+    const totalCatalogMatches =
+      searchRows.length > 0 && typeof searchRows[0]?.total_matches === 'number'
+        ? Number(searchRows[0].total_matches)
+        : enrichedCatalog.length;
 
     return {
       books,
@@ -1231,9 +1789,24 @@ export class SupabaseLibraryService implements LibraryService {
       book_reviews: reviews,
       book_suggestions: (suggestionsRes.data ?? []) as BookSuggestion[],
       suggestion_upvotes: (upvotesRes.data ?? []) as SuggestionUpvote[],
+      study_spaces: spacesRes.error ? [] : ((spacesRes.data ?? []) as StudySpace[]),
+      space_bookings: spaceBookingsRes.error ? [] : ((spaceBookingsRes.data ?? []) as SpaceBooking[]),
+      space_slot_availability: spaceAvailRes.error
+        ? []
+        : ((spaceAvailRes.data ?? []) as SpaceSlotAvailability[]),
+      library_events: eventsRes.error ? [] : ((eventsRes.data ?? []) as LibraryEvent[]),
+      event_rsvps: eventRsvpsRes.error ? [] : ((eventRsvpsRes.data ?? []) as EventRsvp[]),
+      event_rsvp_counts: eventCountsRes.error
+        ? []
+        : ((eventCountsRes.data ?? []) as EventRsvpCount[]),
+      club_discussions: discussionsRes.error ? [] : ((discussionsRes.data ?? []) as ClubDiscussion[]),
+      book_donations: donationsRes.error ? [] : ((donationsRes.data ?? []) as BookDonation[]),
+      patron_book_notes: notesRes.error ? [] : ((notesRes.data ?? []) as PatronBookNote[]),
+      stocktake_audits: stocktakeRes.error ? [] : ((stocktakeRes.data ?? []) as StocktakeAudit[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
+      totalCatalogMatches,
     };
   }
 
@@ -1683,6 +2256,321 @@ export class SupabaseLibraryService implements LibraryService {
     })
       .update(settings)
       .eq('id', 1)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async searchCatalogPage(filters: CatalogFilterState): Promise<{
+    items: EnrichedBook[];
+    totalMatches: number;
+    durationMs: number;
+    serverBacked: boolean;
+  }> {
+    const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const sb = this.client();
+    const page = Math.max(1, filters.page ?? 1);
+    const pageSize = Math.max(1, Math.min(50, filters.pageSize ?? 6));
+    const offset = (page - 1) * pageSize;
+
+    // Fetch baseline copy/review counts cleanly
+    const [copiesRes, reviewsRes] = await Promise.all([
+      sb.from('copies').select('*'),
+      sb.from('book_reviews').select('book_id,rating'),
+    ]);
+    const { copiesByBook, reviewStats } = buildCatalogLookupMaps(
+      (copiesRes.data ?? []) as Copy[],
+      (reviewsRes.data ?? []) as Array<{ book_id: string; rating: number }>
+    );
+
+    if (filters.semanticMode && filters.query.trim()) {
+      const [{ data: semRows, error: semErr }, { data: allRows, error: allErr }] = await Promise.all([
+        (sb as unknown as {
+          rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: Array<{ book_id: string; semantic_score: number }> | null; error: { message: string } | null }>;
+        }).rpc('match_books_semantic', { p_query: filters.query.trim(), p_limit: 50 }),
+        (sb as unknown as {
+          rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown[]; error: { message: string } | null }>;
+        }).rpc('search_books', {
+          p_query: '',
+          p_genre: filters.genre,
+          p_availability: filters.availability,
+          p_language: filters.language,
+          p_format: filters.format,
+          p_year_min: filters.yearMin,
+          p_year_max: filters.yearMax,
+          p_include_archived: filters.includeArchived,
+          p_sort_by: filters.sortBy,
+          p_limit: 100,
+          p_offset: 0,
+        }),
+      ]);
+
+      if (!allErr && Array.isArray(allRows)) {
+        const enrichedAll = mapSearchRowsToEnriched(
+          allRows as SearchBookRpcRow[],
+          copiesByBook,
+          reviewStats
+        );
+
+        // Combine client concept rank + pgvector score when RPC exists
+        const semMap = new Map(
+          (!semErr && Array.isArray(semRows) ? semRows : []).map((s) => [s.book_id, Number(s.semantic_score)])
+        );
+        const hits = rankCatalogSemantically(filters.query.trim(), enrichedAll, 50, 0.02);
+        const merged = hits
+          .map((h) => ({
+            ...h.summary,
+            semanticScore: Math.max(h.score, semMap.get(h.summary.book.id) ?? 0),
+            matchedConcepts: h.matchedConcepts,
+          }))
+          .sort((a, b) => (b.semanticScore ?? 0) - (a.semanticScore ?? 0));
+
+        const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        return {
+          items: merged.slice(offset, offset + pageSize),
+          totalMatches: merged.length,
+          durationMs: Math.max(0.1, Math.round((end - start) * 10) / 10),
+          serverBacked: !semErr,
+        };
+      }
+    }
+
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown[]; error: { message: string } | null }>;
+    }).rpc('search_books', {
+      p_query: filters.query,
+      p_genre: filters.genre,
+      p_availability: filters.availability,
+      p_language: filters.language,
+      p_format: filters.format,
+      p_year_min: filters.yearMin,
+      p_year_max: filters.yearMax,
+      p_include_archived: filters.includeArchived,
+      p_sort_by: filters.sortBy,
+      p_limit: pageSize,
+      p_offset: offset,
+    });
+    if (error) throw new Error(error.message);
+
+    const rows = (data ?? []) as SearchBookRpcRow[];
+    const items = mapSearchRowsToEnriched(rows, copiesByBook, reviewStats);
+
+    const totalMatches = rows.length > 0 ? Number(rows[0]!.total_matches ?? items.length) : 0;
+    const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return {
+      items,
+      totalMatches,
+      durationMs: Math.max(0.1, Math.round((end - start) * 10) / 10),
+      serverBacked: true,
+    };
+  }
+
+  async loadSpaceAvailability(bookingDate: string): Promise<SpaceSlotAvailability[]> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: SpaceSlotAvailability[] | null; error: { message: string } | null }>;
+    }).rpc('get_space_slot_availability', { p_date: bookingDate });
+    if (error) return [];
+    return data ?? [];
+  }
+
+  async bookStudySpace(input: {
+    spaceId: string;
+    bookingDate: string;
+    slot: StudySlot;
+    purpose: string;
+  }): Promise<SpaceBooking> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: SpaceBooking; error: { message: string } | null }>;
+    }).rpc('book_study_space', {
+      p_space_id: input.spaceId,
+      p_booking_date: input.bookingDate,
+      p_slot: input.slot,
+      p_purpose: input.purpose.trim(),
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async cancelStudyBooking(bookingId: string): Promise<void> {
+    const sb = this.client();
+    const { error } = await (sb.from('space_bookings') as unknown as {
+      update: (v: unknown) => { eq: (c: string, val: string) => Promise<{ error: { message: string } | null }> };
+    })
+      .update({ status: 'Cancelled' })
+      .eq('id', bookingId);
+    if (error) throw new Error(error.message);
+  }
+
+  async checkInStudySpace(spaceCode: string, bookingId?: string): Promise<SpaceBooking> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: SpaceBooking; error: { message: string } | null }>;
+    }).rpc('checkin_study_space', {
+      p_space_code: spaceCode.trim(),
+      p_booking_id: bookingId ?? null,
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async createLibraryEvent(input: {
+    title: string;
+    club_name: string;
+    event_type: LibraryEventType;
+    description: string;
+    location: string;
+    starts_at: string;
+    duration_minutes: number;
+    capacity: number;
+    featured_book_id: string | null;
+  }): Promise<LibraryEvent> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in required.');
+    const { data, error } = await (sb.from('library_events') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: LibraryEvent; error: { message: string } | null }> } };
+    })
+      .insert({ ...input, created_by: member.id, is_cancelled: false })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async rsvpLibraryEvent(eventId: string, cancel = false): Promise<EventRsvp> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: EventRsvp; error: { message: string } | null }>;
+    }).rpc('rsvp_library_event', {
+      p_event_id: eventId,
+      p_cancel: cancel,
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async postClubDiscussion(eventId: string, message: string): Promise<ClubDiscussion> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in to post in discussions.');
+    const { data, error } = await (sb.from('club_discussions') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: ClubDiscussion; error: { message: string } | null }> } };
+    })
+      .insert({ event_id: eventId, member_id: member.id, message: message.trim() })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async submitBookDonation(input: {
+    isbn: string;
+    title: string;
+    authors: string;
+    copy_condition: 'New' | 'Good' | 'Fair';
+    condition_notes: string;
+    dropoff_date: string | null;
+  }): Promise<BookDonation> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in to donate a book.');
+    const { data, error } = await (sb.from('book_donations') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: BookDonation; error: { message: string } | null }> } };
+    })
+      .insert({
+        donor_id: member.id,
+        isbn: input.isbn.trim(),
+        title: input.title.trim(),
+        authors: input.authors.trim(),
+        copy_condition: input.copy_condition,
+        condition_notes: input.condition_notes.trim(),
+        dropoff_date: input.dropoff_date,
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async updateBookDonationStatus(
+    donationId: string,
+    status: DonationStatus,
+    staffNotes: string,
+    catalogedBookId: string | null = null
+  ): Promise<BookDonation> {
+    const sb = this.client();
+    const payload: Record<string, unknown> = { status, staff_notes: staffNotes.trim() };
+    if (catalogedBookId !== null) payload.cataloged_book_id = catalogedBookId;
+    const { data, error } = await (sb.from('book_donations') as unknown as {
+      update: (v: unknown) => { eq: (c: string, val: string) => { select: () => { single: () => Promise<{ data: BookDonation; error: { message: string } | null }> } } };
+    })
+      .update(payload)
+      .eq('id', donationId)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async savePatronBookNote(input: {
+    bookId: string;
+    currentPage: number;
+    totalPages: number;
+    quotesNotes: string;
+    bookmarks?: number[];
+  }): Promise<PatronBookNote> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in to save personal reader notes.');
+    const payload: Record<string, unknown> = {
+      member_id: member.id,
+      book_id: input.bookId,
+      current_page: Math.max(0, Math.round(input.currentPage)),
+      total_pages: Math.max(0, Math.round(input.totalPages)),
+      quotes_notes: input.quotesNotes,
+      last_read_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    if (input.bookmarks) payload.bookmarks = input.bookmarks;
+    const { data, error } = await (sb.from('patron_book_notes') as unknown as {
+      upsert: (v: unknown, opts?: unknown) => { select: () => { single: () => Promise<{ data: PatronBookNote; error: { message: string } | null }> } };
+    })
+      .upsert(payload, { onConflict: 'member_id,book_id' })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async saveStocktakeAudit(input: {
+    wingFilter: string;
+    totalExpected: number;
+    scannedBarcodes: string[];
+    missingBarcodes: string[];
+    misplacedBarcodes: string[];
+    notes: string;
+  }): Promise<StocktakeAudit> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Staff sign in required.');
+    const { data, error } = await (sb.from('stocktake_audits') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: StocktakeAudit; error: { message: string } | null }> } };
+    })
+      .insert({
+        conducted_by: member.id,
+        wing_filter: input.wingFilter,
+        total_expected: input.totalExpected,
+        scanned_count: input.scannedBarcodes.length,
+        missing_count: input.missingBarcodes.length,
+        misplaced_count: input.misplacedBarcodes.length,
+        scanned_barcodes: input.scannedBarcodes,
+        missing_barcodes: input.missingBarcodes,
+        misplaced_barcodes: input.misplacedBarcodes,
+        notes: input.notes.trim(),
+      })
       .select()
       .single();
     if (error) throw new Error(error.message);

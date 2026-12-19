@@ -1,28 +1,35 @@
 import { useEffect, useState } from 'react';
 import {
+  Award,
   Bell,
   Bookmark,
   BookOpen,
   Clock,
   CreditCard,
   Download,
+  FileSpreadsheet,
+  Flame,
   Lightbulb,
   Printer,
   RefreshCw,
   Search,
   Target,
   ThumbsUp,
+  Upload,
   User,
   X,
 } from 'lucide-react';
 import type { LibrarySnapshot } from '../services/libraryService.ts';
-import type { Member, ReadingShelf } from '../schemas/index.ts';
+import type { Book, Member, ReadingShelf } from '../schemas/index.ts';
 import { checkRenewEligibility, getMemberUnpaidFineTotal } from '../domain/eligibility.ts';
+import { computeReadingAchievements } from '../domain/readingBadges.ts';
 import { diffDays, toISODate } from '../domain/dateUtils.ts';
 import { StatusBadge, loanStatusTone } from '../components/StatusBadge.tsx';
+import { DigitalReaderModal } from '../components/DigitalReaderModal.tsx';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { buildUpiPaymentUri, generateQrDataUrl } from '../services/barcodePrint.ts';
 import { lookupBookByIsbn } from '../services/isbnLookup.ts';
+import { parseGoodreadsExportCsv, type GoodreadsImportPreview } from '../services/goodreadsImport.ts';
 
 interface PatronPortalPageProps {
   snapshot: LibrarySnapshot;
@@ -31,6 +38,14 @@ interface PatronPortalPageProps {
   onRenewLoan: (loanId: string) => Promise<void>;
   onCancelHold: (reservationId: string) => Promise<void>;
   onSetReadingShelf: (bookId: string, shelf: ReadingShelf | null) => Promise<void>;
+  onSaveBookReview: (bookId: string, rating: number, reviewText: string) => Promise<void>;
+  onSavePatronNote: (input: {
+    bookId: string;
+    currentPage: number;
+    totalPages: number;
+    quotesNotes: string;
+    bookmarks?: number[];
+  }) => Promise<void>;
   onMarkNotificationRead: (id: string) => Promise<void>;
   onUpdateProfile: (updates: {
     full_name: string;
@@ -60,6 +75,8 @@ export function PatronPortalPage({
   onRenewLoan,
   onCancelHold,
   onSetReadingShelf,
+  onSaveBookReview,
+  onSavePatronNote,
   onMarkNotificationRead,
   onUpdateProfile,
   onSubmitSuggestion,
@@ -70,6 +87,8 @@ export function PatronPortalPage({
   const [notifyEmail, setNotifyEmail] = useState(true);
   const [readingGoal, setReadingGoal] = useState(12);
   const [shelfFilter, setShelfFilter] = useState<'all' | ReadingShelf>('all');
+  const [goodreadsPreview, setGoodreadsPreview] = useState<GoodreadsImportPreview | null>(null);
+  const [readerBook, setReaderBook] = useState<Book | null>(null);
 
   const [showCardModal, setShowCardModal] = useState(false);
   const [memberQrUrl, setMemberQrUrl] = useState('');
@@ -702,6 +721,221 @@ export function PatronPortalPage({
         </section>
       </div>
 
+      {/* Personal Reading Badges, Streaks & Margin Notes (#4, #7) */}
+      {(() => {
+        const achievements = computeReadingAchievements({
+          memberId: currentMember.id,
+          readingGoalYearly: currentMember.reading_goal_yearly ?? 12,
+          loans: snapshot.loans,
+          readingList: snapshot.reading_lists,
+          reviews: snapshot.book_reviews ?? [],
+          books: snapshot.books,
+          notes: snapshot.patron_book_notes ?? [],
+          donations: snapshot.book_donations ?? [],
+          rsvps: snapshot.event_rsvps ?? [],
+          spaceBookings: snapshot.space_bookings ?? [],
+        });
+        const myNotes = (snapshot.patron_book_notes ?? []).filter(
+          (n) => n.member_id === currentMember.id
+        );
+
+        const handleGoodreadsUpload = async (file: File) => {
+          const text = await file.text();
+          const preview = parseGoodreadsExportCsv(text, snapshot.books);
+          setGoodreadsPreview(preview);
+          setMessage({
+            tone: 'ok',
+            text: `Parsed Goodreads export (${preview.totalRows} titles: ${preview.matched.length} matched in catalog, ${preview.unmatched.length} missing).`,
+          });
+        };
+
+        return (
+          <div className="space-y-6">
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+                    <Award className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    Reading Streaks &amp; Achievement Badges ({achievements.earnedCount}/{achievements.totalBadges})
+                  </h2>
+                  <p className="mt-0.5 text-xs text-stone-600">
+                    Deterministic milestones earned from completed loans, shelves, reviews, margin notes, and commons participation.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
+                  <Flame className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  {achievements.onTimeStreak}-Book On-Time Return Streak · {achievements.distinctGenresRead} Genres
+                </span>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {achievements.badges.map((badge) => (
+                  <div
+                    key={badge.id}
+                    className={`rounded-xl border p-3.5 text-xs transition ${
+                      badge.earned
+                        ? 'border-emerald-300 bg-emerald-50/70'
+                        : 'border-stone-200 bg-stone-50/70 opacity-75'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-bold text-stone-900">{badge.title}</p>
+                      <StatusBadge tone={badge.earned ? badge.accent : 'slate'}>
+                        {badge.earned ? 'Earned' : badge.progressLabel}
+                      </StatusBadge>
+                    </div>
+                    <p className="mt-1 text-stone-600">{badge.description}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              {/* Goodreads CSV Importer (#6) */}
+              <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                  Goodreads CSV Shelf Importer
+                </h2>
+                <p className="mt-1 text-xs text-stone-600">
+                  Upload your <code className="font-mono">goodreads_library_export.csv</code> to match ISBNs &amp; titles against the catalog, import shelves/ratings, or suggest missing titles.
+                </p>
+
+                <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-emerald-600 hover:bg-emerald-50/40">
+                  <Upload className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                  Choose Goodreads CSV File
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleGoodreadsUpload(f);
+                    }}
+                  />
+                </label>
+
+                {goodreadsPreview && (
+                  <div className="mt-4 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-stone-900">
+                        {goodreadsPreview.matched.length} matched · {goodreadsPreview.unmatched.length} not in catalog
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {goodreadsPreview.matched.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={busyId === 'gr-sync'}
+                            onClick={() =>
+                              void runAction(
+                                'gr-sync',
+                                async () => {
+                                  for (const row of goodreadsPreview.matched) {
+                                    await onSetReadingShelf(row.book.id, row.shelf);
+                                    if (row.rating) {
+                                      await onSaveBookReview(
+                                        row.book.id,
+                                        row.rating,
+                                        row.reviewText
+                                      );
+                                    }
+                                  }
+                                },
+                                `Synced ${goodreadsPreview.matched.length} matched Goodreads titles & ratings!`
+                              )
+                            }
+                            className="rounded-lg bg-emerald-800 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Sync Matched Shelves &amp; Ratings
+                          </button>
+                        )}
+                        {goodreadsPreview.unmatched.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={busyId === 'gr-suggest'}
+                            onClick={() =>
+                              void runAction(
+                                'gr-suggest',
+                                async () => {
+                                  for (const row of goodreadsPreview.unmatched.slice(0, 10)) {
+                                    await onSubmitSuggestion({
+                                      isbn: row.isbn,
+                                      title: row.title,
+                                      authors: row.author,
+                                      notes: `Imported from Goodreads shelf (${row.shelf})`,
+                                    });
+                                  }
+                                },
+                                `Submitted ${Math.min(10, goodreadsPreview.unmatched.length)} unmatched books as acquisition suggestions!`
+                              )
+                            }
+                            className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
+                          >
+                            Suggest Unmatched Titles
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Personal Reader Progress & Saved Quotes (#4) */}
+              <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+                  <BookOpen className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                  Personal Quotes &amp; Reading Progress ({myNotes.length})
+                </h2>
+                <p className="mt-1 text-xs text-stone-600">
+                  Stored privately under your account. Open any book card to continue reading or annotate.
+                </p>
+                {myNotes.length === 0 ? (
+                  <p className="mt-3 text-sm text-stone-500">
+                    Open &ldquo;Digital Reader &amp; Notes&rdquo; from any book in the catalog to bookmark pages and store personal quotes.
+                  </p>
+                ) : (
+                  <ul className="mt-3 space-y-2.5">
+                    {myNotes.map((note) => {
+                      const b = bookMap.get(note.book_id);
+                      if (!b) return null;
+                      const pct =
+                        note.total_pages > 0
+                          ? Math.min(100, Math.round((note.current_page / note.total_pages) * 100))
+                          : 0;
+                      return (
+                        <li
+                          key={note.id}
+                          className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold text-stone-900">{b.title}</p>
+                            <p className="text-stone-500">
+                              Page {note.current_page} / {note.total_pages || '—'} ({pct}%)
+                            </p>
+                            {note.quotes_notes && (
+                              <p className="mt-1 line-clamp-2 italic text-stone-700">
+                                {note.quotes_notes}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setReaderBook(b)}
+                            className="rounded-lg bg-slate-900 px-2.5 py-1.5 font-semibold text-white hover:bg-slate-800"
+                          >
+                            Resume
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Suggest a Book / Acquisition Requests */}
       <section id="suggest-book-section" className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
@@ -1031,6 +1265,20 @@ export function PatronPortalPage({
             </div>
           </div>
         </div>
+      )}
+      {readerBook && (
+        <DigitalReaderModal
+          book={readerBook}
+          member={currentMember}
+          existingNote={
+            (snapshot.patron_book_notes ?? []).find(
+              (n) => n.member_id === currentMember.id && n.book_id === readerBook.id
+            ) ?? null
+          }
+          onSaveNote={onSavePatronNote}
+          onOpenAuth={onOpenAuth}
+          onClose={() => setReaderBook(null)}
+        />
       )}
     </div>
   );

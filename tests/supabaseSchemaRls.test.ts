@@ -68,5 +68,29 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     expect(m8).toContain('ALTER TABLE public.book_suggestions ENABLE ROW LEVEL SECURITY;');
     expect(m8).toContain('ALTER TABLE public.suggestion_upvotes ENABLE ROW LEVEL SECURITY;');
     expect(m8).toContain('book-files');
+
+    // Migration 009: Study spaces, book clubs, donations, private notes, stocktake audits & pgvector
+    const m9 = fs.readFileSync(
+      path.join(migrationsDir, '202612120009_community_spaces_reader_stocktake_pgvector.sql'),
+      'utf8',
+    );
+    expect(m9).toContain('CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;');
+    expect(m9).toContain('CREATE UNIQUE INDEX IF NOT EXISTS uniq_active_space_slot');
+    expect(m9).toContain('CREATE OR REPLACE FUNCTION public.match_books_semantic');
+    expect(m9).toContain('CREATE OR REPLACE FUNCTION public.book_study_space');
+    expect(m9).toContain('REVOKE ALL ON FUNCTION public.book_study_space');
+    expect(m9).toContain('CREATE OR REPLACE FUNCTION public.rsvp_library_event');
+    for (const tbl of [
+      'study_spaces',
+      'space_bookings',
+      'library_events',
+      'event_rsvps',
+      'club_discussions',
+      'book_donations',
+      'patron_book_notes',
+      'stocktake_audits',
+    ]) {
+      expect(m9).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY;`);
+    }
   });
 });

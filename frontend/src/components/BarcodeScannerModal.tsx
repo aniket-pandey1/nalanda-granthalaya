@@ -4,12 +4,16 @@ import { Camera, QrCode, X } from 'lucide-react';
 
 interface BarcodeScannerModalProps {
   isOpen: boolean;
+  title?: string;
+  hint?: string;
   onClose: () => void;
   onScan: (code: string) => void;
 }
 
 export function BarcodeScannerModal({
   isOpen,
+  title,
+  hint,
   onClose,
   onScan,
 }: BarcodeScannerModalProps) {
@@ -83,7 +87,7 @@ export function BarcodeScannerModal({
           <div className="flex items-center gap-2">
             <QrCode className="h-5 w-5 text-emerald-800" aria-hidden="true" />
             <h2 id="scanner-modal-title" className="text-lg font-semibold text-stone-900">
-              Barcode / QR Copy Scanner
+              {title ?? 'Barcode / QR Copy Scanner'}
             </h2>
           </div>
           <button
@@ -105,7 +109,7 @@ export function BarcodeScannerModal({
               <div className="p-4 text-center">
                 <Camera className="mx-auto h-8 w-8 text-stone-500" aria-hidden="true" />
                 <p className="mt-2 text-sm text-stone-700">
-                  Use your webcam or mobile camera to scan a book ISBN or copy barcode.
+                  {hint ?? 'Use your webcam or mobile camera to scan a book ISBN or copy barcode.'}
                 </p>
                 <button
                   type="button"

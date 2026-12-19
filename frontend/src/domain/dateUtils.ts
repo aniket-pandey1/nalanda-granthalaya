@@ -12,6 +12,10 @@ export function toISODate(input: Date | string): string {
   return input.toISOString().slice(0, 10);
 }
 
+export function todayISODate(): string {
+  return toISODate(new Date());
+}
+
 export function addDays(isoDateOrDatetime: string, days: number): string {
   const isoDate = toISODate(isoDateOrDatetime);
   const [year, month, day] = isoDate.split('-').map(Number);

@@ -5,6 +5,8 @@ import {
   BookmarkCheck,
   BookOpen,
   BookPlus,
+  ChevronLeft,
+  ChevronRight,
   Filter,
   Lightbulb,
   RotateCcw,
@@ -18,14 +20,18 @@ import {
   type CatalogFilterState,
   type EnrichedBook,
 } from '../domain/catalogQuery.ts';
+import { SEMANTIC_EXAMPLE_QUERIES } from '../domain/semanticSearch.ts';
 import type { BookFormat, Member } from '../schemas/index.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
+import { useI18n } from '../i18n/translations.ts';
 
 interface CatalogPageProps {
   items: EnrichedBook[];
+  totalMatches?: number;
   totalCatalogCount: number;
   searchDurationMs: number;
+  serverBacked?: boolean;
   filters: CatalogFilterState;
   facetOptions: {
     genres: string[];
@@ -44,8 +50,10 @@ interface CatalogPageProps {
 
 export function CatalogPage({
   items,
+  totalMatches,
   totalCatalogCount,
   searchDurationMs,
+  serverBacked = false,
   filters,
   facetOptions,
   currentMember,
@@ -56,7 +64,23 @@ export function CatalogPage({
   onAddBook,
   onSuggestBook,
 }: CatalogPageProps) {
+  const { t, lang } = useI18n();
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+
+  const pageSize = filters.pageSize ?? 6;
+  const page = filters.page ?? 1;
+  const effectiveTotal = totalMatches ?? totalCatalogCount;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize));
+  const rangeStart = effectiveTotal === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(effectiveTotal, rangeStart + items.length - 1);
+
+  const updateFilters = (patch: Partial<CatalogFilterState>) => {
+    onFiltersChange({
+      ...filters,
+      ...patch,
+      page: patch.page ?? 1,
+    });
+  };
 
   const isStaff =
     currentMember?.role === 'librarian' || currentMember?.role === 'admin';
@@ -93,11 +117,13 @@ export function CatalogPage({
               <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-medium text-emerald-50 backdrop-blur-xs">
                 <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
                 <span aria-live="polite">
-                  {items.length} of {totalCatalogCount} titles · {searchDurationMs} ms
+                  {t('paginationShowing')} {rangeStart}–{rangeEnd} {t('paginationOf')} {effectiveTotal}{' '}
+                  {t('paginationTitles')} · {searchDurationMs} ms
+                  {serverBacked ? ' (Server)' : ''}
                 </span>
               </div>
               <h1 className="mt-3 font-serif-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                Discover the Collection
+                {lang === 'hi' ? 'पुस्तकालय संग्रह खोजें' : 'Discover the Collection'}
               </h1>
               <p className="mt-1.5 text-sm leading-relaxed text-emerald-100/90">
                 Full-text &amp; fuzzy discovery across curated Indian classics, modern engineering titles, live copies, and open digital editions.
@@ -141,15 +167,28 @@ export function CatalogPage({
                 type="search"
                 aria-label="Search books by title, author, ISBN, genre, tag, or synopsis"
                 value={filters.query}
-                onChange={(e) =>
-                  onFiltersChange({ ...filters, query: e.target.value })
-                }
-                placeholder="Search titles, authors, ISBN-13, call numbers, tags..."
+                onChange={(e) => updateFilters({ query: e.target.value })}
+                placeholder={t('searchPlaceholder')}
                 className="w-full rounded-xl border border-stone-300/90 bg-[#f8f6f1] py-2.5 pl-10 pr-4 text-sm text-stone-900 placeholder:text-stone-500 focus:border-emerald-800 focus:bg-white"
               />
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={Boolean(filters.semanticMode)}
+                onClick={() => updateFilters({ semanticMode: !filters.semanticMode })}
+                title={t('semanticHint')}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition ${
+                  filters.semanticMode
+                    ? 'border-purple-700 bg-purple-700 text-white shadow-xs'
+                    : 'border-purple-200 bg-purple-50/70 text-purple-900 hover:bg-purple-100'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('semanticModeLabel')}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setFiltersExpanded((v) => !v)}
@@ -176,10 +215,7 @@ export function CatalogPage({
                 id="sort-select"
                 value={filters.sortBy}
                 onChange={(e) =>
-                  onFiltersChange({
-                    ...filters,
-                    sortBy: e.target.value as CatalogFilterState['sortBy'],
-                  })
+                  updateFilters({ sortBy: e.target.value as CatalogFilterState['sortBy'] })
                 }
                 className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-xs font-semibold text-stone-800"
               >
@@ -193,17 +229,33 @@ export function CatalogPage({
                 <button
                   type="button"
                   onClick={() => {
-                    onFiltersChange(DEFAULT_CATALOG_FILTERS);
+                    onFiltersChange({ ...DEFAULT_CATALOG_FILTERS, page: 1, pageSize });
                     setFiltersExpanded(false);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Reset
+                  {t('resetFilters')}
                 </button>
               )}
             </div>
           </div>
+
+          {filters.semanticMode && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50/70 px-3 py-2 text-xs text-purple-900">
+              <span className="font-semibold">Try natural language:</span>
+              {SEMANTIC_EXAMPLE_QUERIES.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  onClick={() => updateFilters({ query: example, semanticMode: true })}
+                  className="rounded-full border border-purple-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-purple-800 hover:bg-purple-100"
+                >
+                  &ldquo;{example}&rdquo;
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Quick Browse Chips */}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -566,6 +618,71 @@ export function CatalogPage({
             );
           })}
         </div>
+      )}
+
+      {/* Server-Side / Paginated Controls (#9) */}
+      {effectiveTotal > 0 && (
+        <nav
+          aria-label="Catalog pagination"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200/90 bg-white px-5 py-3.5 shadow-2xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-600">
+            <span>
+              {t('paginationShowing')} <strong>{rangeStart}</strong>–<strong>{rangeEnd}</strong>{' '}
+              {t('paginationOf')} <strong>{effectiveTotal}</strong> {t('paginationTitles')}
+            </span>
+            <select
+              aria-label="Titles per page"
+              value={pageSize}
+              onChange={(e) =>
+                updateFilters({ pageSize: Number(e.target.value), page: 1 })
+              }
+              className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-medium text-stone-800"
+            >
+              <option value={6}>6 / page</option>
+              <option value={12}>12 / page</option>
+              <option value={24}>24 / page</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => updateFilters({ page: Math.max(1, page - 1) })}
+              className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              {t('paginationPrev')}
+            </button>
+
+            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pg) => (
+              <button
+                key={pg}
+                type="button"
+                aria-current={pg === page ? 'page' : undefined}
+                onClick={() => updateFilters({ page: pg })}
+                className={`h-8 min-w-8 rounded-lg px-2.5 text-xs font-semibold transition ${
+                  pg === page
+                    ? 'bg-emerald-900 text-white'
+                    : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
+                }`}
+              >
+                {pg}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => updateFilters({ page: Math.min(totalPages, page + 1) })}
+              className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {t('paginationNext')}
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </nav>
       )}
     </div>
   );

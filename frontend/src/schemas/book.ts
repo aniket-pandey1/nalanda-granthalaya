@@ -29,6 +29,7 @@ export const BookSchema = z.object({
   edition: z.string().trim().default(''),
   genres: z.array(z.string().trim().min(1)).min(1, 'At least one genre is required'),
   tags: z.array(z.string().trim().min(1)).default([]),
+  concept_tags: z.array(z.string().trim().min(1)).optional(),
   language: z.string().trim().min(1).default('English'),
   format: BookFormatSchema.default('Paperback'),
   synopsis: z.string().default(''),
