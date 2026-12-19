@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, GitBranch, MessageSquareText, Sparkles, X } from 'lucide-react';
 import type { EnrichedBook } from '../domain/catalogQuery.ts';
 import {
@@ -34,6 +34,17 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
       : 'Which books help with UPSC or GATE CS distributed systems?'
   );
   const [submittedQuery, setSubmittedQuery] = useState<string>('');
+
+  useEffect(() => {
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [onClose]);
 
   const neighborhood = useMemo(
     () =>

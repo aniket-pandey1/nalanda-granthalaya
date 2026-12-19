@@ -595,22 +595,22 @@ function AppContent() {
 
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/90 shadow-[0_1px_12px_rgba(0,0,0,0.03)] backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
-          <div className="flex shrink-0 items-center gap-2.5">
+        <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => navigateTo('catalog')}
               aria-label="Go to Catalog home"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-900 to-teal-800 text-white shadow-sm transition hover:brightness-110"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-900 to-teal-800 text-white shadow-sm transition hover:brightness-110 xl:h-10 xl:w-10"
             >
               <Library className="h-5 w-5" aria-hidden="true" />
             </button>
             <div className="shrink-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => navigateTo('catalog')}
-                  className="whitespace-nowrap font-serif-display text-lg font-bold tracking-tight text-stone-900 hover:text-emerald-900 sm:text-xl"
+                  className="whitespace-nowrap font-serif-display text-base font-bold tracking-tight text-stone-900 hover:text-emerald-900 xl:text-lg 2xl:text-xl"
                 >
                   {snapshot?.library_settings.library_name ?? 'Nalanda Library'}
                 </button>
@@ -635,7 +635,7 @@ function AppContent() {
             </div>
           </div>
 
-          <nav aria-label="Primary navigation" className="hidden items-center gap-1 rounded-2xl border border-stone-200/80 bg-stone-100/80 p-1 lg:flex">
+          <nav aria-label="Primary navigation" className="hidden min-w-0 items-center gap-0.5 overflow-x-auto rounded-2xl border border-stone-200/80 bg-stone-100/80 p-1 lg:flex">
             {(
               [
                 ['catalog', t('navCatalog'), BookMarked, true],
@@ -653,13 +653,13 @@ function AppContent() {
                   key={tabId}
                   type="button"
                   onClick={() => navigateTo(tabId)}
-                  className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                  className={`relative inline-flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[11.5px] font-semibold transition 2xl:gap-1.5 2xl:px-2.5 2xl:text-xs ${
                     activeTab === tabId
                       ? 'bg-emerald-900 text-white shadow-xs'
                       : 'text-stone-700 hover:bg-white/80 hover:text-stone-900'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Icon className="hidden h-3.5 w-3.5 2xl:block" aria-hidden="true" />
                   {label}
                   {tabId === 'patron' && unreadNotifCount > 0 && (
                     <span className="ml-0.5 rounded-full bg-amber-400 px-1.5 py-0.2 text-[10px] font-bold text-stone-950">
@@ -670,17 +670,17 @@ function AppContent() {
               ))}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               aria-label={t('commandPaletteTitle')}
               title={`${t('commandPaletteTitle')} (Ctrl+K)`}
-              className="hidden shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-xs font-medium text-stone-600 shadow-2xs hover:bg-stone-100 sm:inline-flex"
+              className="hidden shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 p-2 text-xs font-medium text-stone-600 shadow-2xs hover:bg-stone-100 sm:inline-flex 2xl:px-2.5 2xl:py-1.5"
             >
               <Search className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
               <span className="hidden 2xl:inline">{t('commandPaletteBtn')}</span>
-              <kbd className="rounded border border-stone-300 bg-white px-1 py-0.5 font-mono text-[10px] text-stone-500">
+              <kbd className="hidden rounded border border-stone-300 bg-white px-1 py-0.5 font-mono text-[10px] text-stone-500 2xl:inline">
                 Ctrl+K
               </kbd>
             </button>
@@ -690,7 +690,7 @@ function AppContent() {
               onClick={toggleLang}
               aria-label={lang === 'en' ? t('switchToHindi') : t('switchToEnglish')}
               title={lang === 'en' ? t('switchToHindi') : t('switchToEnglish')}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 shadow-2xs hover:bg-stone-50"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-stone-200 bg-white px-2 py-1.5 text-xs font-semibold text-stone-700 shadow-2xs hover:bg-stone-50 2xl:px-2.5 2xl:py-2"
             >
               <Languages className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
               <span>{lang === 'en' ? 'EN / हिं' : 'हिं / EN'}</span>
@@ -701,7 +701,7 @@ function AppContent() {
               onClick={() => setDarkTheme((v) => !v)}
               aria-label={darkTheme ? t('lightMode') : t('darkMode')}
               title={darkTheme ? t('lightMode') : t('darkMode')}
-              className="shrink-0 rounded-xl border border-stone-200 bg-white p-2 text-stone-700 shadow-2xs hover:bg-stone-50"
+              className="shrink-0 rounded-xl border border-stone-200 bg-white p-1.5 text-stone-700 shadow-2xs hover:bg-stone-50 2xl:p-2"
             >
               {darkTheme ? (
                 <Sun className="h-4 w-4 text-amber-500" aria-hidden="true" />
@@ -721,10 +721,10 @@ function AppContent() {
                         : 'user'
                     )
                   }
-                  className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-800 shadow-2xs hover:bg-stone-50"
+                  className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-800 shadow-2xs hover:bg-stone-50 2xl:px-3 2xl:py-2"
                 >
                   <UserCircle2 className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-                  <span className="max-w-40 truncate">
+                  <span className="max-w-28 truncate 2xl:max-w-40">
                     {currentMember.full_name} ({currentMember.role})
                   </span>
                 </button>
@@ -739,10 +739,10 @@ function AppContent() {
                   }}
                   aria-label={t('signOut')}
                   title={t('signOut')}
-                  className="hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 shadow-2xs hover:bg-stone-50 sm:inline-flex"
+                  className="hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border border-stone-200 bg-white p-1.5 text-xs font-semibold text-stone-700 shadow-2xs hover:bg-stone-50 sm:inline-flex 2xl:px-2.5 2xl:py-2"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">{t('signOut')}</span>
+                  <span className="sr-only 2xl:not-sr-only">{t('signOut')}</span>
                 </button>
               </>
             ) : (
@@ -750,7 +750,7 @@ function AppContent() {
                 <button
                   type="button"
                   onClick={() => openAuthPage('user', 'signin')}
-                  className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs transition ${
+                  className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold shadow-2xs transition 2xl:gap-1.5 2xl:px-3 2xl:py-2 ${
                     activeTab === 'auth' && authPortal === 'user'
                       ? 'border-emerald-900 bg-emerald-900 text-white'
                       : 'border-stone-200 bg-white text-stone-800 hover:bg-stone-50'
@@ -763,7 +763,7 @@ function AppContent() {
                 <button
                   type="button"
                   onClick={() => openAuthPage('admin', 'signin')}
-                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs transition md:inline-flex ${
+                  className={`hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold shadow-2xs transition md:inline-flex 2xl:gap-1.5 2xl:px-3 2xl:py-2 ${
                     activeTab === 'auth' && authPortal === 'admin'
                       ? 'border-stone-900 bg-stone-900 text-white'
                       : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'

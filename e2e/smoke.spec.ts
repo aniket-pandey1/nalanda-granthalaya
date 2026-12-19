@@ -16,10 +16,16 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
       pageErrors.push(err.message);
     });
 
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
 
-    // Catalog hero and search toolbar
+    // Catalog hero, unclipped navbar at 1280px, and search toolbar
     await expect(page.getByRole('heading', { name: /Discover the Collection/i })).toBeVisible();
+    await expect(page.getByRole('banner').getByRole('button', { name: /Admin Login/i })).toBeInViewport();
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(hasHorizontalOverflow).toBe(false);
     await expect(page.getByRole('button', { name: /Semantic AI Search/i })).toBeVisible();
 
     // Toggle Semantic AI Search
