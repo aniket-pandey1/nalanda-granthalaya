@@ -157,8 +157,8 @@ export function CatalogPage({
 
         {/* Search Toolbar & Quick Chips */}
         <div className="space-y-3.5 px-5 py-5 sm:px-7">
-          <div className="flex flex-col gap-2.5 sm:flex-row">
-            <div className="relative flex-1">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+            <div className="relative min-w-64 flex-1">
               <Search
                 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
                 aria-hidden="true"
