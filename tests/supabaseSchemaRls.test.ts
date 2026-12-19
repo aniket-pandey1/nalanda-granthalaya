@@ -92,5 +92,30 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     ]) {
       expect(m9).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY;`);
     }
+
+    // Migration 010: RLS advisor split, Storage listing restriction, multi-branch, claims, UTR, recurring pods & 384-dim pgvector
+    const m10 = fs.readFileSync(
+      path.join(migrationsDir, '202612120010_rls_fix_branches_claims_utr_recurring_neural.sql'),
+      'utf8',
+    );
+    expect(m10).toContain('DROP POLICY IF EXISTS loans_staff_write ON public.loans;');
+    expect(m10).toContain('CREATE POLICY loans_staff_insert ON public.loans');
+    expect(m10).toContain('CREATE POLICY reservations_staff_insert ON public.reservations');
+    expect(m10).toContain('CREATE POLICY fines_staff_insert ON public.fines');
+    expect(m10).toContain('copy-condition-photos');
+    expect(m10).toContain('ALTER TABLE public.copy_condition_logs ENABLE ROW LEVEL SECURITY;');
+    expect(m10).toContain('embedding_384');
+    expect(m10).toContain('CREATE OR REPLACE FUNCTION public.match_books_neural');
+    expect(m10).toContain('CREATE OR REPLACE FUNCTION public.record_copy_damage_claim');
+    expect(m10).toContain('CREATE OR REPLACE FUNCTION public.submit_fine_upi_reference');
+    expect(m10).toContain('CREATE OR REPLACE FUNCTION public.book_study_space_series');
+    expect(m10).toContain('CREATE OR REPLACE FUNCTION public.block_study_space_maintenance');
+
+    const embedFn = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/functions/embed-book/index.ts'),
+      'utf8',
+    );
+    expect(embedFn).toContain("Supabase.ai.Session('gte-small')");
+    expect(embedFn).toContain('embedding_384');
   });
 });

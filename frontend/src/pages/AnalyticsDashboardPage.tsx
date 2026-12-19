@@ -194,7 +194,7 @@ export function AnalyticsDashboardPage({
             Analytics, Audit &amp; System Policies
           </h1>
           <p className="mt-1 text-sm text-stone-600">
-            SQL-aggregated KPIs, tamper-evident PostgreSQL audit trail, bulk import/export, and policy rules.
+            SQL-aggregated KPIs, tamper-evident PostgreSQL audit trail, bulk import/export, and 384-dim semantic AI search policies.
           </p>
         </div>
 

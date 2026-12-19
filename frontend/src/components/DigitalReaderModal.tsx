@@ -1,15 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   ExternalLink,
   FileText,
+  Headphones,
   Save,
   Sparkles,
   X,
 } from 'lucide-react';
 import type { Book, Member, PatronBookNote } from '../schemas/index.ts';
+import { useI18n } from '../i18n/translations.ts';
 
 interface DigitalReaderModalProps {
   book: Book;
@@ -26,6 +31,14 @@ interface DigitalReaderModalProps {
   onClose: () => void;
 }
 
+interface EpubRenditionLike {
+  display: (target?: string | number) => Promise<void>;
+  prev: () => Promise<void>;
+  next: () => Promise<void>;
+  destroy?: () => void;
+  on?: (event: string, cb: (loc: { start?: { displayed?: { page?: number; total?: number } } }) => void) => void;
+}
+
 export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   book,
   member,
@@ -34,6 +47,7 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   onOpenAuth,
   onClose,
 }) => {
+  const { t, l } = useI18n();
   const [currentPage, setCurrentPage] = useState<number>(existingNote?.current_page ?? 1);
   const [totalPages, setTotalPages] = useState<number>(existingNote?.total_pages || 240);
   const [quotesNotes, setQuotesNotes] = useState<string>(existingNote?.quotes_notes ?? '');
@@ -42,13 +56,104 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const canEmbedPdf = useMemo(() => {
-    const u = book.digital_url.trim().toLowerCase();
-    return Boolean(u) && (u.endsWith('.pdf') || u.includes('/storage/v1/object/public/book-files/'));
-  }, [book.digital_url]);
+  // EPUB state & refs
+  const epubContainerRef = useRef<HTMLDivElement | null>(null);
+  const renditionRef = useRef<EpubRenditionLike | null>(null);
+  const [epubError, setEpubError] = useState<string | null>(null);
+  const [epubReady, setEpubReady] = useState(false);
+
+  // Audiobook state & refs
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [audioSeconds, setAudioSeconds] = useState<number>(0);
+
+  const lowerUrl = book.digital_url.trim().toLowerCase();
+
+  const mediaMode = useMemo<'audio' | 'epub' | 'pdf' | 'companion'>(() => {
+    if (!lowerUrl) return 'companion';
+    if (
+      book.format === 'Audiobook' ||
+      /\.(mp3|m4a|m4b|ogg|wav)(\?|$)/i.test(lowerUrl)
+    ) {
+      return 'audio';
+    }
+    if (/\.epub(\?|$)/i.test(lowerUrl)) {
+      return 'epub';
+    }
+    if (
+      lowerUrl.endsWith('.pdf') ||
+      lowerUrl.includes('/storage/v1/object/public/book-files/')
+    ) {
+      return 'pdf';
+    }
+    return 'companion';
+  }, [book.format, lowerUrl]);
+
+  useEffect(() => {
+    if (mediaMode !== 'epub' || !epubContainerRef.current || !book.digital_url) return;
+    let cancelled = false;
+    setEpubError(null);
+    setEpubReady(false);
+
+    (async () => {
+      try {
+        const mod = await import('epubjs');
+        const ePubFn = (mod.default ?? mod) as unknown as (
+          url: string
+        ) => {
+          renderTo: (el: HTMLElement, opts: { width: string; height: number }) => EpubRenditionLike;
+          destroy?: () => void;
+        };
+        if (cancelled || !epubContainerRef.current) return;
+        const epubBook = ePubFn(book.digital_url);
+        const rendition = epubBook.renderTo(epubContainerRef.current, {
+          width: '100%',
+          height: 410,
+        });
+        renditionRef.current = rendition;
+        rendition.on?.('relocated', (loc) => {
+          const displayed = loc?.start?.displayed;
+          if (displayed?.page && !cancelled) {
+            setCurrentPage(displayed.page);
+          }
+          if (displayed?.total && displayed.total > 0 && !cancelled) {
+            setTotalPages(displayed.total);
+          }
+        });
+        await rendition.display();
+        if (!cancelled) setEpubReady(true);
+      } catch (err) {
+        if (!cancelled) {
+          setEpubError(
+            err instanceof Error
+              ? err.message
+              : 'EPUB stream blocked by CORS or unavailable. Use external link above.'
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      try {
+        renditionRef.current?.destroy?.();
+      } catch {
+        // Ignore teardown issues
+      }
+      renditionRef.current = null;
+    };
+  }, [book.digital_url, mediaMode]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed]);
 
   const progressPct =
     totalPages > 0 ? Math.min(100, Math.round((currentPage / totalPages) * 100)) : 0;
+
+  const unitPrefix = mediaMode === 'audio' ? 'min ' : 'p.';
 
   const toggleBookmarkPage = () => {
     setBookmarks((prev) =>
@@ -75,7 +180,12 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
         quotesNotes,
         bookmarks,
       });
-      setSavedToast('Progress & private notes saved to your library.');
+      setSavedToast(
+        l(
+          'Progress & private notes saved to your library.',
+          'प्रगति और निजी नोट्स आपकी लाइब्रेरी में सहेजे गए।'
+        )
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save reader notes.');
     } finally {
@@ -94,7 +204,20 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-slate-50 px-6 py-4">
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-700">
-              <BookOpen className="h-4 w-4" /> In-App Digital Reader & Margin Notes
+              {mediaMode === 'audio' ? (
+                <>
+                  <Headphones className="h-4 w-4" /> {t('audiobookPlayerBadge')}
+                </>
+              ) : mediaMode === 'epub' ? (
+                <>
+                  <BookOpen className="h-4 w-4" /> {t('epubViewerBadge')}
+                </>
+              ) : (
+                <>
+                  <BookOpen className="h-4 w-4" />{' '}
+                  {l('In-App Digital Reader & Margin Notes', 'डिजिटल रीडर व निजी नोट्स')}
+                </>
+              )}
             </p>
             <h2 className="truncate text-lg font-bold text-slate-900">{book.title}</h2>
             <p className="truncate text-xs text-slate-500">
@@ -109,7 +232,8 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
-                <ExternalLink className="h-3.5 w-3.5" /> Open Full Reader Tab
+                <ExternalLink className="h-3.5 w-3.5" />{' '}
+                {l('Open External', 'बाहरी टैब में खोलें')}
               </a>
             )}
             <button
@@ -124,9 +248,107 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
         </div>
 
         <div className="grid flex-1 overflow-y-auto lg:grid-cols-12">
-          {/* Left Reading Pane */}
+          {/* Left Reading / Audio Pane */}
           <div className="border-b border-slate-200 bg-amber-50/35 p-6 lg:col-span-7 lg:border-b-0 lg:border-r">
-            {canEmbedPdf ? (
+            {mediaMode === 'audio' ? (
+              <div className="flex h-full flex-col justify-between rounded-xl border border-emerald-200 bg-white p-6 shadow-sm">
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                      <Headphones className="h-3.5 w-3.5" /> {t('audiobookPlayerBadge')}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono text-xs text-slate-500">
+                      <Clock className="h-3.5 w-3.5" />
+                      {Math.floor(audioSeconds / 60)}m {Math.floor(audioSeconds % 60)}s
+                    </span>
+                  </div>
+
+                  <audio
+                    ref={audioRef}
+                    controls
+                    src={book.digital_url}
+                    onLoadedMetadata={(e) => {
+                      const dur = e.currentTarget.duration;
+                      if (Number.isFinite(dur) && dur > 0) {
+                        setTotalPages(Math.max(1, Math.ceil(dur / 60)));
+                      }
+                      if (currentPage > 0) {
+                        e.currentTarget.currentTime = currentPage * 60;
+                      }
+                    }}
+                    onTimeUpdate={(e) => {
+                      const cur = e.currentTarget.currentTime;
+                      setAudioSeconds(cur);
+                      setCurrentPage(Math.floor(cur / 60));
+                    }}
+                    className="w-full"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 p-3">
+                    <span className="text-xs font-semibold text-slate-700">
+                      {t('playbackSpeed')}:
+                    </span>
+                    <div className="flex gap-1.5">
+                      {[1, 1.25, 1.5, 2].map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => setPlaybackSpeed(spd)}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                            playbackSpeed === spd
+                              ? 'bg-emerald-800 text-white'
+                              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
+                    <p className="mb-1 font-semibold text-slate-900">{book.title}</p>
+                    <p>{book.synopsis || l('Listen and capture timestamped notes.', 'सुनें और समय-चिह्नित नोट्स सहेजें।')}</p>
+                  </div>
+                </div>
+              </div>
+            ) : mediaMode === 'epub' ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                    <BookOpen className="h-3.5 w-3.5" /> {t('epubViewerBadge')}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!epubReady}
+                      onClick={() => void renditionRef.current?.prev()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" /> {t('chapterPrev')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!epubReady}
+                      onClick={() => void renditionRef.current?.next()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {t('chapterNext')} <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {epubError ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+                    <p className="font-semibold">{epubError}</p>
+                  </div>
+                ) : (
+                  <div
+                    ref={epubContainerRef}
+                    className="h-[420px] w-full overflow-hidden rounded-xl border border-slate-200 bg-white"
+                  />
+                )}
+              </div>
+            ) : mediaMode === 'pdf' ? (
               <div className="space-y-3">
                 <iframe
                   title={`PDF Reader — ${book.title}`}
@@ -134,7 +356,10 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                   className="h-[460px] w-full rounded-xl border border-slate-200 bg-white"
                 />
                 <p className="text-xs text-slate-500">
-                  Direct cloud PDF preview served from Nalanda open-access vault (`book-files`).
+                  {l(
+                    'Direct cloud PDF preview served from open-access vault.',
+                    'ओपन-एक्सेस संग्रह से प्रत्यक्ष PDF पूर्वावलोकन।'
+                  )}
                 </p>
               </div>
             ) : (
@@ -143,21 +368,27 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
                       <FileText className="h-3.5 w-3.5" />
-                      Page {currentPage} of {totalPages}
+                      {l(`Page ${currentPage} of ${totalPages}`, `पृष्ठ ${currentPage} / ${totalPages}`)}
                     </span>
                     <span className="font-mono text-xs text-slate-400">{book.language}</span>
                   </div>
 
                   <h3 className="text-xl font-bold text-slate-900">{book.title}</h3>
                   <p className="text-sm font-medium text-slate-600">
-                    By {book.authors.join(', ')} ({book.pub_year})
+                    {book.authors.join(', ')} ({book.pub_year})
                   </p>
 
                   <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm leading-relaxed text-slate-700">
                     <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                      Edition Companion & Chapter Excerpt
+                      {l('Edition Companion & Chapter Excerpt', 'संस्करण सारांश व अंश')}
                     </p>
-                    <p>{book.synopsis || 'Open this edition using the reader link above or log your chapter notes alongside physical reading.'}</p>
+                    <p>
+                      {book.synopsis ||
+                        l(
+                          'Open this edition using the reader link above or log your chapter notes alongside physical reading.',
+                          'इस पुस्तक के पठन नोट्स और पृष्ठ प्रगति यहाँ दर्ज करें।'
+                        )}
+                    </p>
                     {book.concept_tags && book.concept_tags.length > 0 && (
                       <div className="mt-3 flex flex-wrap gap-1.5">
                         {book.concept_tags.map((tag) => (
@@ -180,14 +411,14 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                       onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
                       className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      Previous Page
+                      {l('Previous Page', 'पिछला पृष्ठ')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setCurrentPage((p) => Math.min(totalPages || 5000, p + 1))}
                       className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      Next Page
+                      {l('Next Page', 'अगला पृष्ठ')}
                     </button>
                   </div>
                   {book.digital_url && (
@@ -197,7 +428,8 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" /> Launch External Full Edition
+                      <ExternalLink className="h-3.5 w-3.5" />{' '}
+                      {l('Launch External Full Edition', 'पूर्ण संस्करण खोलें')}
                     </a>
                   )}
                 </div>
@@ -209,8 +441,13 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
           <form onSubmit={handleSave} className="flex flex-col justify-between gap-4 p-6 lg:col-span-5">
             <div className="space-y-4">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-900">
-                <span className="font-semibold">Private Reading Log:</span> Your page progress,
-                bookmarks, and quotes are protected by owner-only RLS and visible only to you.
+                <span className="font-semibold">
+                  {l('Private Reading Log:', 'निजी पठन लॉग:')}
+                </span>{' '}
+                {l(
+                  'Your progress, bookmarks, and quotes are protected by owner-only RLS and visible only to you.',
+                  'आपकी प्रगति, बुकमार्क और नोट्स केवल आपको दिखाई देते हैं (RLS सुरक्षित)।'
+                )}
               </div>
 
               {error && (
@@ -226,7 +463,7 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
 
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-700">
-                  <span>Reading Progress</span>
+                  <span>{l('Reading Progress', 'पठन प्रगति')}</span>
                   <span>{progressPct}%</span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
@@ -239,7 +476,9 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="text-xs font-semibold text-slate-700">
-                  Current Page
+                  {mediaMode === 'audio'
+                    ? l('Current Minute', 'वर्तमान मिनट')
+                    : l('Current Page', 'वर्तमान पृष्ठ')}
                   <input
                     type="number"
                     min={0}
@@ -250,7 +489,9 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                   />
                 </label>
                 <label className="text-xs font-semibold text-slate-700">
-                  Total Pages
+                  {mediaMode === 'audio'
+                    ? l('Total Minutes', 'कुल मिनट')
+                    : l('Total Pages', 'कुल पृष्ठ')}
                   <input
                     type="number"
                     min={1}
@@ -264,7 +505,9 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">Bookmarks</span>
+                  <span className="text-xs font-semibold text-slate-700">
+                    {l('Bookmarks', 'बुकमार्क')}
+                  </span>
                   <button
                     type="button"
                     onClick={toggleBookmarkPage}
@@ -272,8 +515,8 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                   >
                     <Bookmark className="h-3 w-3 text-amber-500" />
                     {bookmarks.includes(currentPage)
-                      ? `Remove p.${currentPage}`
-                      : `Bookmark p.${currentPage}`}
+                      ? `Remove ${unitPrefix}${currentPage}`
+                      : `Bookmark ${unitPrefix}${currentPage}`}
                   </button>
                 </div>
                 {bookmarks.length > 0 ? (
@@ -282,30 +525,41 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                       <button
                         key={pg}
                         type="button"
-                        onClick={() => setCurrentPage(pg)}
+                        onClick={() => {
+                          setCurrentPage(pg);
+                          if (mediaMode === 'audio' && audioRef.current) {
+                            audioRef.current.currentTime = pg * 60;
+                          }
+                        }}
                         className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
                           pg === currentPage
                             ? 'bg-amber-600 text-white'
                             : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
                         }`}
                       >
-                        p.{pg}
+                        {unitPrefix}
+                        {pg}
                       </button>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-400">No pages bookmarked yet.</p>
+                  <p className="text-xs text-slate-400">
+                    {l('No bookmarks saved yet.', 'अभी तक कोई बुकमार्क नहीं सहेजा गया।')}
+                  </p>
                 )}
               </div>
 
               <label className="block text-xs font-semibold text-slate-700">
-                Favorite Quotes & Personal Notes
+                {l('Favorite Quotes & Personal Notes', 'पसंदीदा उद्धरण व निजी नोट्स')}
                 <textarea
-                  rows={6}
+                  rows={5}
                   maxLength={10000}
                   value={quotesNotes}
                   onChange={(e) => setQuotesNotes(e.target.value)}
-                  placeholder="Capture memorable quotes, key arguments, or personal reflections…"
+                  placeholder={l(
+                    'Capture memorable quotes, key arguments, or personal reflections…',
+                    'महत्वपूर्ण उद्धरण, मुख्य विचार या निजी टिप्पणियाँ लिखें…'
+                  )}
                   className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-800"
                 />
               </label>
@@ -317,7 +571,7 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                 onClick={onClose}
                 className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Close
+                {l('Close', 'बंद करें')}
               </button>
               <button
                 type="submit"
@@ -327,9 +581,9 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                 <Save className="h-3.5 w-3.5" />
                 {member
                   ? saving
-                    ? 'Saving…'
-                    : 'Save Progress & Notes'
-                  : 'Sign In to Save Notes'}
+                    ? l('Saving…', 'सहेजा जा रहा है…')
+                    : l('Save Progress & Notes', 'प्रगति व नोट्स सहेजें')
+                  : l('Sign In to Save Notes', 'नोट्स सहेजने हेतु लॉगिन करें')}
               </button>
             </div>
           </form>

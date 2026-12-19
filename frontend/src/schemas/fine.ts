@@ -14,6 +14,8 @@ export const FineSchema = z.object({
   settled_at: z.string().nullable().default(null),
   settled_by: z.string().uuid().nullable().default(null),
   notes: z.string().default(''),
+  upi_reference: z.string().optional(),
+  upi_submitted_at: z.string().nullable().optional(),
 });
 
 export type FineStatus = z.infer<typeof FineStatusSchema>;

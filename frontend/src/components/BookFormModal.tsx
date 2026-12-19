@@ -95,6 +95,7 @@ export function BookFormModal({
   // Initial physical copy stock (only when creating a new title)
   const [initialCopyCount, setInitialCopyCount] = useState(1);
   const [initialShelfLocation, setInitialShelfLocation] = useState('Floor 1 · General · A1');
+  const [initialBranch, setInitialBranch] = useState('Main Granthalaya');
   const [initialCondition, setInitialCondition] = useState<CopyCondition>('New');
 
   const [lookupBusy, setLookupBusy] = useState(false);
@@ -163,6 +164,7 @@ export function BookFormModal({
       setIsArchived(false);
       setInitialCopyCount(1);
       setInitialShelfLocation('Floor 1 · General · A1');
+      setInitialBranch('Main Granthalaya');
       setInitialCondition('New');
     }
   }, [isOpen, initialBook, initialPrefill]);
@@ -329,6 +331,7 @@ export function BookFormModal({
           ? {
               count: initialCopyCount,
               shelfLocation: initialShelfLocation.trim() || 'Floor 1 · General · A1',
+              branch: initialBranch,
               condition: initialCondition,
             }
           : undefined;
@@ -763,7 +766,7 @@ export function BookFormModal({
                 <Layers className="h-4 w-4 text-emerald-800" aria-hidden="true" />
                 Initial Stock Copies (Make Borrowable Immediately)
               </div>
-              <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label htmlFor="initial-copy-count" className="block text-[11px] font-medium text-stone-700">
                     Copies to Add (0–20)
@@ -779,6 +782,22 @@ export function BookFormModal({
                     }
                     className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm"
                   />
+                </div>
+                <div>
+                  <label htmlFor="initial-branch" className="block text-[11px] font-medium text-stone-700">
+                    Branch
+                  </label>
+                  <select
+                    id="initial-branch"
+                    value={initialBranch}
+                    onChange={(e) => setInitialBranch(e.target.value)}
+                    disabled={initialCopyCount === 0}
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm disabled:opacity-50"
+                  >
+                    <option value="Main Granthalaya">Main Granthalaya</option>
+                    <option value="STEM Annex">STEM Annex</option>
+                    <option value="Digital Commons">Digital Commons</option>
+                  </select>
                 </div>
                 <div>
                   <label htmlFor="initial-shelf" className="block text-[11px] font-medium text-stone-700">

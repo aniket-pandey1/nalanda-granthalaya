@@ -37,6 +37,7 @@ interface CatalogPageProps {
     genres: string[];
     languages: string[];
     formats: BookFormat[];
+    branches: string[];
     yearBounds: { min: number; max: number };
   };
   currentMember: Member | null;
@@ -64,7 +65,7 @@ export function CatalogPage({
   onAddBook,
   onSuggestBook,
 }: CatalogPageProps) {
-  const { t, lang } = useI18n();
+  const { t, l } = useI18n();
   const [filtersExpanded, setFiltersExpanded] = useState(false);
 
   const pageSize = filters.pageSize ?? 6;
@@ -90,6 +91,7 @@ export function CatalogPage({
     filters.availability !== 'all',
     filters.language !== 'all',
     filters.format !== 'all',
+    (filters.branch ?? 'all') !== 'all',
     filters.yearMin !== null,
     filters.yearMax !== null,
     filters.includeArchived,
@@ -123,10 +125,13 @@ export function CatalogPage({
                 </span>
               </div>
               <h1 className="mt-3 font-serif-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                {lang === 'hi' ? 'पुस्तकालय संग्रह खोजें' : 'Discover the Collection'}
+                {l('Discover the Collection', 'पुस्तकालय संग्रह खोजें')}
               </h1>
               <p className="mt-1.5 text-sm leading-relaxed text-emerald-100/90">
-                Full-text &amp; fuzzy discovery across curated Indian classics, modern engineering titles, live copies, and open digital editions.
+                {l(
+                  'Full-text & fuzzy discovery across curated Indian classics, modern engineering titles, live copies, and open digital editions.',
+                  'भारतीय क्लासिक्स, आधुनिक अभियांत्रिकी पुस्तकों, लाइव प्रतियों व डिजिटल संस्करणों में त्वरित खोज।'
+                )}
               </p>
             </div>
 
@@ -138,7 +143,7 @@ export function CatalogPage({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
                 >
                   <Lightbulb className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                  Suggest a Book
+                  {l('Suggest a Book', 'पुस्तक सुझाएँ')}
                 </button>
               )}
               {isStaff && onAddBook && (
@@ -148,7 +153,7 @@ export function CatalogPage({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-stone-950 shadow-md hover:bg-amber-300"
                 >
                   <BookPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Add Book to Catalog
+                  {l('Add Book to Catalog', 'कैटलॉग में पुस्तक जोड़ें')}
                 </button>
               )}
             </div>
@@ -200,7 +205,7 @@ export function CatalogPage({
                 }`}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                Filters
+                {l('Filters', 'फ़िल्टर')}
                 {activeFacetCount > 0 && (
                   <span className="rounded-full bg-emerald-900 px-1.5 py-0.2 text-[10px] font-bold text-white">
                     {activeFacetCount}
@@ -219,10 +224,10 @@ export function CatalogPage({
                 }
                 className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-xs font-semibold text-stone-800"
               >
-                <option value="relevance">Sort: Relevance</option>
-                <option value="title">Sort: Title (A–Z)</option>
-                <option value="newest">Sort: Newest Additions</option>
-                <option value="popular">Sort: Most Borrowed</option>
+                <option value="relevance">{l('Sort: Relevance', 'क्रम: प्रासंगिकता')}</option>
+                <option value="title">{l('Sort: Title (A–Z)', 'क्रम: शीर्षक (A–Z)')}</option>
+                <option value="newest">{l('Sort: Newest Additions', 'क्रम: नवीनतम')}</option>
+                <option value="popular">{l('Sort: Most Borrowed', 'क्रम: सर्वाधिक लोकप्रिय')}</option>
               </select>
 
               {hasActiveFilters && (
@@ -243,7 +248,9 @@ export function CatalogPage({
 
           {filters.semanticMode && (
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50/70 px-3 py-2 text-xs text-purple-900">
-              <span className="font-semibold">Try natural language:</span>
+              <span className="font-semibold">
+                {l('Try natural language:', 'स्वाभाविक भाषा में पूछें:')}
+              </span>
               {SEMANTIC_EXAMPLE_QUERIES.map((example) => (
                 <button
                   key={example}
@@ -273,7 +280,7 @@ export function CatalogPage({
                   : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
               }`}
             >
-              New Arrivals
+              {l('New Arrivals', 'नई पुस्तकें')}
             </button>
             <button
               type="button"
@@ -289,7 +296,7 @@ export function CatalogPage({
                   : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
               }`}
             >
-              Most Borrowed
+              {l('Most Borrowed', 'सर्वाधिक पठित')}
             </button>
             <button
               type="button"
@@ -305,7 +312,7 @@ export function CatalogPage({
                   : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
               }`}
             >
-              Digital Ebooks
+              {l('Digital Ebooks', 'डिजिटल ई-पुस्तकें')}
             </button>
             <span className="mx-1 hidden h-3.5 w-px bg-stone-200 sm:inline-block" aria-hidden="true" />
             {facetOptions.genres.slice(0, 7).map((g) => (
@@ -332,10 +339,31 @@ export function CatalogPage({
           {/* Expandable Faceted Filters */}
           {showFacetDrawer && (
             <div className="space-y-3 border-t border-stone-200 pt-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
+                <div>
+                  <label htmlFor="facet-branch" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+                    {t('branchLabel')}
+                  </label>
+                  <select
+                    id="facet-branch"
+                    value={filters.branch ?? 'all'}
+                    onChange={(e) =>
+                      onFiltersChange({ ...filters, branch: e.target.value, page: 1 })
+                    }
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                  >
+                    <option value="all">{t('allBranches')}</option>
+                    {facetOptions.branches.map((br) => (
+                      <option key={br} value={br}>
+                        {br}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
                   <label htmlFor="facet-genre" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
-                    Genre
+                    {l('Genre', 'विषय')}
                   </label>
                   <select
                     id="facet-genre"
@@ -345,7 +373,7 @@ export function CatalogPage({
                     }
                     className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
                   >
-                    <option value="all">All Genres</option>
+                    <option value="all">{l('All Genres', 'सभी विषय')}</option>
                     {facetOptions.genres.map((g) => (
                       <option key={g} value={g}>
                         {g}
@@ -356,7 +384,7 @@ export function CatalogPage({
 
                 <div>
                   <label htmlFor="facet-avail" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
-                    Availability
+                    {l('Availability', 'उपलब्धता')}
                   </label>
                   <select
                     id="facet-avail"
@@ -369,15 +397,15 @@ export function CatalogPage({
                     }
                     className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
                   >
-                    <option value="all">All Titles</option>
-                    <option value="available">Available Now</option>
-                    <option value="waitlist">Checked Out / Waitlist</option>
+                    <option value="all">{l('All Titles', 'सभी पुस्तकें')}</option>
+                    <option value="available">{l('Available Now', 'अभी उपलब्ध')}</option>
+                    <option value="waitlist">{l('Checked Out / Waitlist', 'प्रतीक्षा सूची')}</option>
                   </select>
                 </div>
 
                 <div>
                   <label htmlFor="facet-format" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
-                    Format
+                    {l('Format', 'प्रारूप')}
                   </label>
                   <select
                     id="facet-format"
@@ -390,7 +418,7 @@ export function CatalogPage({
                     }
                     className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
                   >
-                    <option value="all">All Formats</option>
+                    <option value="all">{l('All Formats', 'सभी प्रारूप')}</option>
                     {facetOptions.formats.map((fmt) => (
                       <option key={fmt} value={fmt}>
                         {fmt}
@@ -401,7 +429,7 @@ export function CatalogPage({
 
                 <div>
                   <label htmlFor="facet-lang" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
-                    Language
+                    {l('Language', 'भाषा')}
                   </label>
                   <select
                     id="facet-lang"
@@ -411,7 +439,7 @@ export function CatalogPage({
                     }
                     className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
                   >
-                    <option value="all">All Languages</option>
+                    <option value="all">{l('All Languages', 'सभी भाषाएँ')}</option>
                     {facetOptions.languages.map((lang) => (
                       <option key={lang} value={lang}>
                         {lang}
@@ -422,7 +450,7 @@ export function CatalogPage({
 
                 <div>
                   <label htmlFor="facet-year-min" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
-                    From Year
+                    {l('From Year', 'वर्ष से')}
                   </label>
                   <input
                     id="facet-year-min"
@@ -441,7 +469,7 @@ export function CatalogPage({
 
                 <div>
                   <label htmlFor="facet-year-max" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
-                    To Year
+                    {l('To Year', 'वर्ष तक')}
                   </label>
                   <input
                     id="facet-year-max"
@@ -482,10 +510,13 @@ export function CatalogPage({
         <div className="rounded-3xl border border-dashed border-stone-300 bg-white p-12 text-center shadow-2xs">
           <Filter className="mx-auto h-8 w-8 text-stone-400" aria-hidden="true" />
           <h2 className="mt-3 text-lg font-semibold text-stone-900">
-            No matching titles found
+            {l('No matching titles found', 'कोई मेल खाती पुस्तक नहीं मिली')}
           </h2>
           <p className="mt-1 text-sm text-stone-600">
-            Try clearing a genre or availability filter, or suggest this book for the library to acquire.
+            {l(
+              'Try clearing a genre or availability filter, or suggest this book for the library to acquire.',
+              'विषय या उपलब्धता फ़िल्टर हटाएँ, या पुस्तकालय के लिए नई पुस्तक सुझाएँ।'
+            )}
           </p>
           {onSuggestBook && (
             <button
@@ -494,7 +525,7 @@ export function CatalogPage({
               className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
             >
               <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
-              Suggest This Book
+              {l('Suggest This Book', 'पुस्तक सुझाएँ')}
             </button>
           )}
         </div>
@@ -595,13 +626,15 @@ export function CatalogPage({
                 <div className="mt-auto flex items-center justify-between border-t border-stone-100 bg-stone-50/75 px-4 py-2.5">
                   {item.availableCopies > 0 ? (
                     <StatusBadge tone="emerald">
-                      {item.availableCopies}/{item.totalCopies} Available
+                      {item.availableCopies}/{item.totalCopies} {l('Available', 'उपलब्ध')}
                     </StatusBadge>
                   ) : book.digital_url ? (
-                    <StatusBadge tone="sky">Digital Read Online</StatusBadge>
+                    <StatusBadge tone="sky">
+                      {l('Digital Read Online', 'ऑनलाइन पढ़ें')}
+                    </StatusBadge>
                   ) : (
                     <StatusBadge tone="amber">
-                      Waitlist ({item.waitlistCount})
+                      {l('Waitlist', 'प्रतीक्षा')} ({item.waitlistCount})
                     </StatusBadge>
                   )}
                   <button
@@ -610,7 +643,7 @@ export function CatalogPage({
                     className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
                   >
                     <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                    Details
+                    {l('Details', 'विवरण')}
                     <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" aria-hidden="true" />
                   </button>
                 </div>

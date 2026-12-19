@@ -85,9 +85,10 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-export async function uploadBookCover(
+async function compressAndUploadImage(
   file: File,
-  bookId: string,
+  bucket: 'book-covers' | 'copy-condition-photos',
+  path: string,
   useSupabase: boolean
 ): Promise<{ url: string; originalBytes: number; compressedBytes: number }> {
   const compressed = await compressCoverImage(file);
@@ -98,17 +99,17 @@ export async function uploadBookCover(
       throw new Error('Supabase client is not configured.');
     }
     const ext = compressed.mimeType === 'image/webp' ? 'webp' : 'jpg';
-    const path = `covers/${bookId}-${Date.now()}.${ext}`;
+    const fullPath = `${path}.${ext}`;
     const { error } = await supabase.storage
-      .from('book-covers')
-      .upload(path, compressed.blob, {
+      .from(bucket)
+      .upload(fullPath, compressed.blob, {
         contentType: compressed.mimeType,
         upsert: true,
       });
     if (error) {
       throw new Error(`Storage upload failed: ${error.message}`);
     }
-    const { data } = supabase.storage.from('book-covers').getPublicUrl(path);
+    const { data } = supabase.storage.from(bucket).getPublicUrl(fullPath);
     return {
       url: data.publicUrl,
       originalBytes: compressed.originalBytes,
@@ -122,6 +123,27 @@ export async function uploadBookCover(
     originalBytes: compressed.originalBytes,
     compressedBytes: compressed.compressedBytes,
   };
+}
+
+export async function uploadBookCover(
+  file: File,
+  bookId: string,
+  useSupabase: boolean
+): Promise<{ url: string; originalBytes: number; compressedBytes: number }> {
+  return compressAndUploadImage(file, 'book-covers', `covers/${bookId}-${Date.now()}`, useSupabase);
+}
+
+export async function uploadCopyConditionPhoto(
+  file: File,
+  copyId: string,
+  useSupabase: boolean
+): Promise<{ url: string; originalBytes: number; compressedBytes: number }> {
+  return compressAndUploadImage(
+    file,
+    'copy-condition-photos',
+    `conditions/${copyId}-${Date.now()}`,
+    useSupabase
+  );
 }
 
 const MAX_EBOOK_BYTES = 5 * 1024 * 1024;

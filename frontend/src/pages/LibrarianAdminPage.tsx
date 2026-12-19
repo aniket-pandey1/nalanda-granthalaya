@@ -2,10 +2,13 @@ import { lazy, Suspense, useState } from 'react';
 import {
   ArrowLeftRight,
   BookPlus,
+  Camera,
   Check,
+  CheckCircle2,
   ClipboardCheck,
   Coins,
   Download,
+  FileWarning,
   Gift,
   Layers,
   Lightbulb,
@@ -14,9 +17,11 @@ import {
   Printer,
   QrCode,
   ShieldAlert,
+  Sparkles,
   Tag,
   Trash2,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { LibrarySnapshot } from '../services/libraryService.ts';
@@ -24,13 +29,16 @@ import type {
   Book,
   BookDonation,
   BookSuggestion,
+  ConditionSeverity,
   Copy,
   CopyCondition,
+  CopyConditionEventType,
   CopyStatus,
   DonationStatus,
   Fine,
   Member,
   MemberRole,
+  StudySlot,
   SuggestionStatus,
 } from '../schemas/index.ts';
 import { checkBorrowEligibility, getMemberUnpaidFineTotal } from '../domain/eligibility.ts';
@@ -41,6 +49,8 @@ import {
   generateQrDataUrl,
 } from '../services/barcodePrint.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
+import { uploadCopyConditionPhoto } from '../services/coverUpload.ts';
+import { getSupabaseClient } from '../services/supabaseClient.ts';
 import { useI18n } from '../i18n/translations.ts';
 
 const BarcodeScannerModal = lazy(() =>
@@ -52,6 +62,7 @@ const BarcodeScannerModal = lazy(() =>
 interface LibrarianAdminPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
+  useSupabaseStorage?: boolean;
   onOpenBookForm: (book: Book | null) => void;
   onSaveBook: (book: Omit<Book, 'id' | 'created_at' | 'updated_at'> & { id?: string }) => Promise<void>;
   onSaveCopy: (copy: Omit<Copy, 'id' | 'created_at'> & { id?: string }) => Promise<void>;
@@ -87,12 +98,29 @@ interface LibrarianAdminPageProps {
     misplacedBarcodes: string[];
     notes: string;
   }) => Promise<void>;
+  onRecordCopyDamageClaim?: (input: {
+    copyId: string;
+    loanId?: string | null;
+    eventType: CopyConditionEventType;
+    condition: CopyCondition;
+    severity: ConditionSeverity;
+    damageFee: number;
+    photoUrl: string;
+    notes: string;
+  }) => Promise<void>;
+  onBlockSpaceMaintenance?: (input: {
+    spaceId: string;
+    bookingDate: string;
+    slot: StudySlot;
+    reason: string;
+  }) => Promise<void>;
   onOpenAdminLogin?: () => void;
 }
 
 export function LibrarianAdminPage({
   snapshot,
   currentMember,
+  useSupabaseStorage = false,
   onOpenBookForm,
   onSaveBook,
   onSaveCopy,
@@ -110,11 +138,13 @@ export function LibrarianAdminPage({
   onUpdateDonationStatus,
   onCatalogDonation,
   onSaveStocktakeAudit,
+  onRecordCopyDamageClaim,
+  onBlockSpaceMaintenance,
   onOpenAdminLogin,
 }: LibrarianAdminPageProps) {
-  const { t } = useI18n();
+  const { t, l } = useI18n();
   const [subTab, setSubTab] = useState<
-    'desk' | 'inventory' | 'suggestions' | 'donations' | 'stocktake' | 'members' | 'fines'
+    'desk' | 'inventory' | 'claims' | 'suggestions' | 'donations' | 'stocktake' | 'members' | 'fines'
   >('desk');
   const [scannerTarget, setScannerTarget] = useState<
     'checkout-copy' | 'checkout-member' | 'return' | 'stocktake' | null
@@ -127,6 +157,25 @@ export function LibrarianAdminPage({
   const [inventorySearch, setInventorySearch] = useState('');
   const [showArchivedInventory, setShowArchivedInventory] = useState(true);
   const [labelBookTarget, setLabelBookTarget] = useState<Book | null>(null);
+
+  // Batch Barcode Queue (F6)
+  const [queuedCopyIds, setQueuedCopyIds] = useState<string[]>([]);
+  const [showBatchLabelsModal, setShowBatchLabelsModal] = useState(false);
+
+  // Condition Logs, Damage Claims & Maintenance Blackouts (F5, F7)
+  const [claimCopyId, setClaimCopyId] = useState('');
+  const [claimLoanId, setClaimLoanId] = useState('');
+  const [claimEventType, setClaimEventType] = useState<CopyConditionEventType>('DamageClaim');
+  const [claimCondition, setClaimCondition] = useState<CopyCondition>('Damaged');
+  const [claimSeverity, setClaimSeverity] = useState<ConditionSeverity>('Moderate');
+  const [claimFee, setClaimFee] = useState('150');
+  const [claimPhotoUrl, setClaimPhotoUrl] = useState('');
+  const [claimPhotoStat, setClaimPhotoStat] = useState<string | null>(null);
+  const [claimNotes, setClaimNotes] = useState('');
+  const [maintSpaceId, setMaintSpaceId] = useState(snapshot.study_spaces[0]?.id ?? '');
+  const [maintDate, setMaintDate] = useState(new Date().toISOString().slice(0, 10));
+  const [maintSlot, setMaintSlot] = useState<StudySlot>('Morning');
+  const [maintReason, setMaintReason] = useState('Scheduled AC / Electrical Inspection');
 
   // Stocktake Audit & Donation Triage State (#3, #8)
   const [donationNotes, setDonationNotes] = useState<Record<string, string>>({});
@@ -141,6 +190,7 @@ export function LibrarianAdminPage({
   const [selectedBookForCopies, setSelectedBookForCopies] = useState<string | null>(null);
   const [newCopyCode, setNewCopyCode] = useState('');
   const [newBarcode, setNewBarcode] = useState('');
+  const [newBranch, setNewBranch] = useState('Main Granthalaya');
   const [newShelf, setNewShelf] = useState('Floor 1 · General · A1');
   const [newCondition, setNewCondition] = useState<CopyCondition>('New');
 
@@ -317,6 +367,16 @@ export function LibrarianAdminPage({
     );
   });
 
+  const toggleQueueCopy = (copyId: string) => {
+    setQueuedCopyIds((prev) =>
+      prev.includes(copyId) ? prev.filter((id) => id !== copyId) : [...prev, copyId]
+    );
+  };
+
+  const queuedCopiesList = queuedCopyIds
+    .map((id) => copyMap.get(id))
+    .filter((c): c is Copy => Boolean(c));
+
   const filteredFines = snapshot.fines.filter((f) =>
     fineFilter === 'all' ? true : f.status === fineFilter
   );
@@ -326,23 +386,27 @@ export function LibrarianAdminPage({
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/90 bg-white p-6 shadow-xs">
         <div>
           <h1 className="font-serif-display text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
-            Librarian Operations Desk
+            {l('Librarian Operations Desk', 'पुस्तकालय संचालन डेस्क')}
           </h1>
           <p className="mt-1 text-sm text-stone-600">
-            Atomic PostgreSQL RPC circulation, multi-copy inventory, patron directory, and fine ledger.
+            {l(
+              'Atomic PostgreSQL RPC circulation, multi-branch inventory, condition claims, patron directory, and fine ledger.',
+              'परमाणु परिसंचरण, बहु-शाखा संग्रह, क्षति दावे, पाठक निर्देशिका व जुर्माना प्रबंधन।'
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-1.5 rounded-2xl border border-stone-200/80 bg-stone-100/90 p-1">
           {(
             [
-              ['desk', 'Checkout & Requests', ArrowLeftRight],
-              ['inventory', 'Catalog & Copies', Layers],
-              ['suggestions', 'Book Requests', Lightbulb],
-              ['donations', 'Donations', Gift],
-              ['stocktake', 'Stocktake Audit', ClipboardCheck],
-              ['members', 'Members', Users],
-              ['fines', 'Fines Ledger', Coins],
+              ['desk', l('Checkout & Requests', 'निर्गम व अनुरोध'), ArrowLeftRight],
+              ['inventory', l('Catalog & Copies', 'कैटलॉग व प्रतियाँ'), Layers],
+              ['claims', t('conditionClaimsTab'), FileWarning],
+              ['suggestions', l('Book Requests', 'पुस्तक सुझाव'), Lightbulb],
+              ['donations', l('Donations', 'पुस्तक दान'), Gift],
+              ['stocktake', l('Stocktake Audit', 'स्टॉकटेक'), ClipboardCheck],
+              ['members', l('Members', 'सदस्य'), Users],
+              ['fines', l('Fines Ledger', 'जुर्माना खाता'), Coins],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -660,7 +724,7 @@ export function LibrarianAdminPage({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-stone-900">
-                Catalog &amp; Multi-Copy Inventory ({filteredBooks.length} of {snapshot.books.length} titles · {snapshot.copies.length} copies)
+                {l('Catalog & Multi-Copy Inventory', 'कैटलॉग व बहु-प्रति संग्रह')} ({filteredBooks.length} / {snapshot.books.length} · {snapshot.copies.length} {l('copies', 'प्रतियाँ')})
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -681,16 +745,70 @@ export function LibrarianAdminPage({
                 />
                 Show archived
               </label>
+              {isAdmin && useSupabaseStorage && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    handleAction(async () => {
+                      const sb = getSupabaseClient();
+                      if (!sb) throw new Error('Supabase client unavailable.');
+                      const { data, error } = await sb.functions.invoke('embed-book', {
+                        body: { backfill_all: true },
+                      });
+                      if (error) throw new Error(error.message);
+                      const count = (data as { backfilled?: number })?.backfilled ?? 0;
+                      setBanner({
+                        tone: 'ok',
+                        text: `Synchronized 384-dim pgvector semantic index for ${count} catalog title(s).`,
+                      });
+                    }, '384-dim neural embeddings synchronized.')
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-purple-300 bg-purple-50 px-3 py-2 text-xs font-semibold text-purple-900 hover:bg-purple-100 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sync Semantic AI Vectors
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onOpenBookForm(null)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
               >
                 <BookPlus className="h-4 w-4" aria-hidden="true" />
-                Add Book Title
+                {t('addNewBook')}
               </button>
             </div>
           </div>
+
+          {queuedCopiesList.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/90 px-4 py-3 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-emerald-950">
+                <Tag className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                <span>
+                  {t('batchBarcodeQueue')}: {queuedCopiesList.length}{' '}
+                  {queuedCopiesList.length === 1 ? 'copy' : 'copies'} queued
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBatchLabelsModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-900 px-3 py-1.5 font-semibold text-white hover:bg-emerald-800"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t('printSelectedLabels')} ({queuedCopiesList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQueuedCopyIds([])}
+                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  {t('clearPrintQueue')}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white shadow-sm">
             <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
@@ -782,97 +900,131 @@ export function LibrarianAdminPage({
                         <tr key={`${book.id}-copies`} className="bg-stone-50">
                           <td colSpan={5} className="p-4">
                             <div className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
-                              <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-700">
-                                Manage Copies for "{book.title}"
-                              </h3>
-                              <div className="space-y-2">
-                                {bookCopies.map((c) => (
-                                  <div
-                                    key={c.id}
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 px-3 py-2"
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-700">
+                                  Manage Copies for "{book.title}"
+                                </h3>
+                                {bookCopies.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQueuedCopyIds((prev) => {
+                                        const set = new Set(prev);
+                                        for (const c of bookCopies) set.add(c.id);
+                                        return Array.from(set);
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
                                   >
-                                    <div className="flex flex-wrap items-center gap-3">
-                                      <span className="font-mono font-semibold text-stone-900">
-                                        {c.copy_code}
-                                      </span>
-                                      <span className="font-mono text-stone-600">{c.barcode}</span>
-                                      <span className="text-stone-700">{c.shelf_location}</span>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      <select
-                                        aria-label={`Condition for ${c.copy_code}`}
-                                        value={c.condition}
-                                        onChange={(e) =>
-                                          handleAction(
-                                            () =>
-                                              onSaveCopy({
-                                                ...c,
-                                                condition: e.target.value as CopyCondition,
-                                              }),
-                                            `Updated condition for ${c.copy_code}.`
-                                          )
-                                        }
-                                        className="rounded border border-stone-300 px-2 py-1 text-xs"
-                                      >
-                                        {(['New', 'Good', 'Fair', 'Damaged'] as const).map(
-                                          (cond) => (
-                                            <option key={cond} value={cond}>
-                                              {cond}
-                                            </option>
-                                          )
-                                        )}
-                                      </select>
-                                      <select
-                                        aria-label={`Status for ${c.copy_code}`}
-                                        value={c.status}
-                                        disabled={c.status === 'CheckedOut'}
-                                        onChange={(e) =>
-                                          handleAction(
-                                            () =>
-                                              onSaveCopy({
-                                                ...c,
-                                                status: e.target.value as CopyStatus,
-                                              }),
-                                            `Updated status for ${c.copy_code}.`
-                                          )
-                                        }
-                                        className="rounded border border-stone-300 px-2 py-1 text-xs disabled:bg-stone-100"
-                                      >
-                                        {(
-                                          [
-                                            'Available',
-                                            'CheckedOut',
-                                            'Reserved',
-                                            'Lost',
-                                            'Maintenance',
-                                          ] as const
-                                        ).map((st) => (
-                                          <option key={st} value={st}>
-                                            {st}
-                                          </option>
-                                        ))}
-                                      </select>
-                                      <StatusBadge tone={copyStatusTone(c.status)}>
-                                        {c.status}
-                                      </StatusBadge>
-                                      {c.status !== 'CheckedOut' && (
+                                    <Tag className="h-3 w-3" /> {t('addToPrintQueue')} ({bookCopies.length})
+                                  </button>
+                                )}
+                              </div>
+                              <div className="space-y-2">
+                                {bookCopies.map((c) => {
+                                  const queued = queuedCopyIds.includes(c.id);
+                                  return (
+                                    <div
+                                      key={c.id}
+                                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 px-3 py-2"
+                                    >
+                                      <div className="flex flex-wrap items-center gap-3">
+                                        <span className="font-mono font-semibold text-stone-900">
+                                          {c.copy_code}
+                                        </span>
+                                        <span className="font-mono text-stone-600">{c.barcode}</span>
+                                        <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-medium text-stone-700">
+                                          {c.branch ?? 'Main Granthalaya'}
+                                        </span>
+                                        <span className="text-stone-700">{c.shelf_location}</span>
+                                      </div>
+                                      <div className="flex items-center gap-2">
                                         <button
                                           type="button"
-                                          onClick={() =>
+                                          onClick={() => toggleQueueCopy(c.id)}
+                                          className={`rounded border px-2 py-1 text-[11px] font-semibold ${
+                                            queued
+                                              ? 'border-emerald-700 bg-emerald-800 text-white'
+                                              : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+                                          }`}
+                                        >
+                                          {queued ? 'Queued' : '+ Label'}
+                                        </button>
+                                        <select
+                                          aria-label={`Condition for ${c.copy_code}`}
+                                          value={c.condition}
+                                          onChange={(e) =>
                                             handleAction(
-                                              () => onDeleteCopy(c.id),
-                                              `Removed ${c.copy_code}.`
+                                              () =>
+                                                onSaveCopy({
+                                                  ...c,
+                                                  condition: e.target.value as CopyCondition,
+                                                }),
+                                              `Updated condition for ${c.copy_code}.`
                                             )
                                           }
-                                          aria-label={`Delete ${c.copy_code}`}
-                                          className="rounded p-1 text-rose-700 hover:bg-rose-50"
+                                          className="rounded border border-stone-300 px-2 py-1 text-xs"
                                         >
-                                          <Trash2 className="h-3.5 w-3.5" />
-                                        </button>
-                                      )}
+                                          {(['New', 'Good', 'Fair', 'Damaged'] as const).map(
+                                            (cond) => (
+                                              <option key={cond} value={cond}>
+                                                {cond}
+                                              </option>
+                                            )
+                                          )}
+                                        </select>
+                                        <select
+                                          aria-label={`Status for ${c.copy_code}`}
+                                          value={c.status}
+                                          disabled={c.status === 'CheckedOut'}
+                                          onChange={(e) =>
+                                            handleAction(
+                                              () =>
+                                                onSaveCopy({
+                                                  ...c,
+                                                  status: e.target.value as CopyStatus,
+                                                }),
+                                              `Updated status for ${c.copy_code}.`
+                                            )
+                                          }
+                                          className="rounded border border-stone-300 px-2 py-1 text-xs disabled:bg-stone-100"
+                                        >
+                                          {(
+                                            [
+                                              'Available',
+                                              'CheckedOut',
+                                              'Reserved',
+                                              'Lost',
+                                              'Maintenance',
+                                            ] as const
+                                          ).map((st) => (
+                                            <option key={st} value={st}>
+                                              {st}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <StatusBadge tone={copyStatusTone(c.status)}>
+                                          {c.status}
+                                        </StatusBadge>
+                                        {c.status !== 'CheckedOut' && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleAction(
+                                                () => onDeleteCopy(c.id),
+                                                `Removed ${c.copy_code}.`
+                                              )
+                                            }
+                                            aria-label={`Delete ${c.copy_code}`}
+                                            className="rounded p-1 text-rose-700 hover:bg-rose-50"
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
 
                               <form
@@ -889,6 +1041,7 @@ export function LibrarianAdminPage({
                                       book_id: book.id,
                                       barcode: bar,
                                       shelf_location: newShelf.trim(),
+                                      branch: newBranch,
                                       condition: newCondition,
                                       status: 'Available',
                                       acquired_at: new Date().toISOString().slice(0, 10),
@@ -898,7 +1051,7 @@ export function LibrarianAdminPage({
                                     setNewBarcode('');
                                   }, `Added copy ${code}.`);
                                 }}
-                                className="grid grid-cols-1 gap-2 border-t border-stone-200 pt-3 sm:grid-cols-5"
+                                className="grid grid-cols-1 gap-2 border-t border-stone-200 pt-3 sm:grid-cols-6"
                               >
                                 <input
                                   placeholder="Copy code (auto)"
@@ -912,6 +1065,16 @@ export function LibrarianAdminPage({
                                   onChange={(e) => setNewBarcode(e.target.value)}
                                   className="rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs font-mono"
                                 />
+                                <select
+                                  aria-label="Copy branch"
+                                  value={newBranch}
+                                  onChange={(e) => setNewBranch(e.target.value)}
+                                  className="rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="Main Granthalaya">Main Granthalaya</option>
+                                  <option value="STEM Annex">STEM Annex</option>
+                                  <option value="Digital Commons">Digital Commons</option>
+                                </select>
                                 <input
                                   placeholder="Shelf location"
                                   required
@@ -950,6 +1113,378 @@ export function LibrarianAdminPage({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {subTab === 'claims' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Damage Claim & Copy Condition Audit Form (F5) */}
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center gap-2">
+                <FileWarning className="h-4 w-4 text-rose-700" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-stone-900">
+                  {t('recordDamageClaim')}
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-stone-600">
+                {l(
+                  'Log physical inspection photos and assess optional repair/replacement charges directly to the patron ledger.',
+                  'पुस्तक निरीक्षण फोटो अपलोड करें व क्षति शुल्क पाठक खाते में दर्ज करें।'
+                )}
+              </p>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!onRecordCopyDamageClaim || !claimCopyId) return;
+                  handleAction(async () => {
+                    await onRecordCopyDamageClaim({
+                      copyId: claimCopyId,
+                      loanId: claimLoanId || null,
+                      eventType: claimEventType,
+                      condition: claimCondition,
+                      severity: claimSeverity,
+                      damageFee: Number(claimFee) || 0,
+                      photoUrl: claimPhotoUrl,
+                      notes: claimNotes,
+                    });
+                    setClaimCopyId('');
+                    setClaimLoanId('');
+                    setClaimPhotoUrl('');
+                    setClaimPhotoStat(null);
+                    setClaimNotes('');
+                  }, l('Copy condition event recorded.', 'पुस्तक स्थिति लॉग सहेजा गया।'));
+                }}
+                className="mt-4 space-y-3 text-xs"
+              >
+                <div>
+                  <label htmlFor="claim-copy" className="block font-medium text-stone-700">
+                    {l('Library Copy', 'पुस्तक प्रति')}
+                  </label>
+                  <select
+                    id="claim-copy"
+                    required
+                    value={claimCopyId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setClaimCopyId(nextId);
+                      const matchedLoan = snapshot.loans.find(
+                        (ln) =>
+                          ln.copy_id === nextId &&
+                          (ln.status === 'Active' || ln.status === 'Overdue' || ln.status === 'Returned')
+                      );
+                      setClaimLoanId(matchedLoan?.id ?? '');
+                    }}
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2"
+                  >
+                    <option value="">Select copy...</option>
+                    {snapshot.copies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.copy_code} · {bookMap.get(c.book_id)?.title ?? c.book_id} ({c.condition})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="claim-event" className="block font-medium text-stone-700">
+                      Event Type
+                    </label>
+                    <select
+                      id="claim-event"
+                      value={claimEventType}
+                      onChange={(e) => setClaimEventType(e.target.value as CopyConditionEventType)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2"
+                    >
+                      <option value="DamageClaim">DamageClaim</option>
+                      <option value="ConditionAudit">ConditionAudit</option>
+                      <option value="RepairCompleted">RepairCompleted</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="claim-severity" className="block font-medium text-stone-700">
+                      Severity
+                    </label>
+                    <select
+                      id="claim-severity"
+                      value={claimSeverity}
+                      onChange={(e) => setClaimSeverity(e.target.value as ConditionSeverity)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2"
+                    >
+                      <option value="Minor">Minor</option>
+                      <option value="Moderate">Moderate</option>
+                      <option value="Major">Major</option>
+                      <option value="Lost">Lost</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="claim-condition" className="block font-medium text-stone-700">
+                      Updated Copy Condition
+                    </label>
+                    <select
+                      id="claim-condition"
+                      value={claimCondition}
+                      onChange={(e) => setClaimCondition(e.target.value as CopyCondition)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2"
+                    >
+                      <option value="New">New</option>
+                      <option value="Good">Good</option>
+                      <option value="Fair">Fair</option>
+                      <option value="Damaged">Damaged</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="claim-fee" className="block font-medium text-stone-700">
+                      Damage Fee ({snapshot.library_settings.currency})
+                    </label>
+                    <input
+                      id="claim-fee"
+                      type="number"
+                      min={0}
+                      step="1"
+                      value={claimFee}
+                      onChange={(e) => setClaimFee(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-stone-300 bg-stone-50 px-3 py-2 font-semibold text-stone-700 hover:bg-stone-100">
+                    <Camera className="h-3.5 w-3.5 text-emerald-800" />
+                    Attach Condition Photo (WebP ≤ 150 KB)
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setClaimPhotoStat('Uploading condition photo...');
+                        try {
+                          const res = await uploadCopyConditionPhoto(
+                            file,
+                            claimCopyId || 'audit',
+                            useSupabaseStorage
+                          );
+                          setClaimPhotoUrl(res.url);
+                          setClaimPhotoStat(
+                            `Uploaded (${(res.compressedBytes / 1024).toFixed(1)} KB)`
+                          );
+                        } catch (err) {
+                          setClaimPhotoStat(
+                            err instanceof Error ? err.message : 'Photo upload failed.'
+                          );
+                        }
+                      }}
+                    />
+                  </label>
+                  {claimPhotoStat && (
+                    <span className="ml-2 text-[11px] text-emerald-800">{claimPhotoStat}</span>
+                  )}
+                </div>
+
+                <textarea
+                  rows={2}
+                  required
+                  value={claimNotes}
+                  onChange={(e) => setClaimNotes(e.target.value)}
+                  placeholder="Describe binding wear, water damage, missing pages, or repair summary..."
+                  className="w-full rounded-lg border border-stone-300 p-2.5"
+                />
+
+                <button
+                  type="submit"
+                  disabled={busy || !claimCopyId || !onRecordCopyDamageClaim}
+                  className="w-full rounded-xl bg-rose-800 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  {t('recordDamageClaim')}
+                </button>
+              </form>
+            </section>
+
+            {/* Space Maintenance Blackout Slot (F7) */}
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center gap-2">
+                <Wrench className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-stone-900">
+                  {t('maintenanceBlackoutHeading')}
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-stone-600">
+                {l(
+                  'Block a reading room or study pod slot for repairs or deep cleaning so patrons cannot reserve it.',
+                  'मरम्मत या सफाई हेतु अध्ययन कक्ष स्लॉट अवरुद्ध करें।'
+                )}
+              </p>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!onBlockSpaceMaintenance || !maintSpaceId) return;
+                  handleAction(async () => {
+                    await onBlockSpaceMaintenance({
+                      spaceId: maintSpaceId,
+                      bookingDate: maintDate,
+                      slot: maintSlot,
+                      reason: maintReason,
+                    });
+                  }, l('Maintenance blackout slot scheduled.', 'रखरखाव स्लॉट दर्ज किया गया।'));
+                }}
+                className="mt-4 space-y-3 text-xs"
+              >
+                <div>
+                  <label htmlFor="maint-space" className="block font-medium text-stone-700">
+                    Study Space / Reading Room
+                  </label>
+                  <select
+                    id="maint-space"
+                    required
+                    value={maintSpaceId}
+                    onChange={(e) => setMaintSpaceId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2"
+                  >
+                    {snapshot.study_spaces.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.space_code} · {sp.name} ({sp.branch ?? 'Main Granthalaya'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="maint-date" className="block font-medium text-stone-700">
+                      Date
+                    </label>
+                    <input
+                      id="maint-date"
+                      type="date"
+                      required
+                      value={maintDate}
+                      onChange={(e) => setMaintDate(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="maint-slot" className="block font-medium text-stone-700">
+                      Slot
+                    </label>
+                    <select
+                      id="maint-slot"
+                      value={maintSlot}
+                      onChange={(e) => setMaintSlot(e.target.value as StudySlot)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2"
+                    >
+                      <option value="Morning">Morning (08:00–12:00)</option>
+                      <option value="Afternoon">Afternoon (12:00–17:00)</option>
+                      <option value="Evening">Evening (17:00–21:00)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="maint-reason" className="block font-medium text-stone-700">
+                    Reason / Work Order Note
+                  </label>
+                  <input
+                    id="maint-reason"
+                    required
+                    value={maintReason}
+                    onChange={(e) => setMaintReason(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busy || !maintSpaceId || !onBlockSpaceMaintenance}
+                  className="w-full rounded-xl bg-amber-800 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  Block Maintenance Slot
+                </button>
+              </form>
+
+              {(snapshot.space_bookings ?? []).some((b) => b.status === 'Maintenance') && (
+                <div className="mt-4 border-t border-stone-100 pt-3">
+                  <p className="text-xs font-semibold text-stone-700">Active Maintenance Blackouts</p>
+                  <ul className="mt-2 space-y-1.5 text-xs">
+                    {snapshot.space_bookings
+                      .filter((b) => b.status === 'Maintenance')
+                      .slice(0, 6)
+                      .map((b) => {
+                        const sp = snapshot.study_spaces.find((s) => s.id === b.space_id);
+                        return (
+                          <li
+                            key={b.id}
+                            className="flex items-center justify-between rounded-lg bg-amber-50 px-2.5 py-1.5 text-amber-950"
+                          >
+                            <span>
+                              {sp?.space_code ?? b.space_id} · {b.booking_date} ({b.slot})
+                            </span>
+                            <span className="truncate text-[11px] text-amber-800">{b.purpose}</span>
+                          </li>
+                        );
+                      })}
+                  </ul>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Condition Audit Log History */}
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+            <h3 className="text-sm font-semibold text-stone-900">
+              Inspection &amp; Condition History ({snapshot.copy_condition_logs?.length ?? 0})
+            </h3>
+            {!snapshot.copy_condition_logs || snapshot.copy_condition_logs.length === 0 ? (
+              <p className="mt-2 text-xs text-stone-500">No condition inspections or claims logged yet.</p>
+            ) : (
+              <div className="mt-3 divide-y divide-stone-100">
+                {snapshot.copy_condition_logs.slice(0, 20).map((log) => {
+                  const cp = copyMap.get(log.copy_id);
+                  const bk = cp ? bookMap.get(cp.book_id) : undefined;
+                  return (
+                    <div
+                      key={log.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+                    >
+                      <div className="flex items-center gap-3">
+                        {log.photo_url && (
+                          <img
+                            src={log.photo_url}
+                            alt={`Condition proof for ${cp?.copy_code ?? 'copy'}`}
+                            className="h-12 w-12 rounded-lg border border-stone-200 object-cover"
+                          />
+                        )}
+                        <div>
+                          <p className="font-semibold text-stone-900">
+                            {cp?.copy_code ?? log.copy_id} · {bk?.title ?? 'Catalog Copy'}
+                          </p>
+                          <p className="text-stone-600">
+                            {log.event_type} · Severity: <strong>{log.severity}</strong> · Condition →{' '}
+                            <strong>{log.condition}</strong>
+                            {log.damage_fee > 0
+                              ? ` · Fee: ${snapshot.library_settings.currency} ${log.damage_fee}`
+                              : ''}
+                          </p>
+                          {log.notes && <p className="text-stone-500">{log.notes}</p>}
+                        </div>
+                      </div>
+                      <span className="font-mono text-[11px] text-stone-500">
+                        {log.created_at.slice(0, 10)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -1561,6 +2096,12 @@ export function LibrarianAdminPage({
                         <p className="mt-1 whitespace-pre-line text-xs text-stone-600">
                           {fine.notes || 'Overdue assessment'}
                         </p>
+                        {fine.upi_reference && (
+                          <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900">
+                            <CheckCircle2 className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+                            Patron UPI UTR: {fine.upi_reference}
+                          </p>
+                        )}
                       </div>
                       <div className="text-right">
                         <p className="font-mono text-base font-bold text-stone-900">
@@ -1616,6 +2157,27 @@ export function LibrarianAdminPage({
                           }
                           className="min-w-52 flex-1 rounded-lg border border-stone-300 px-3 py-1.5 text-xs"
                         />
+                        {fine.upi_reference && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleAction(
+                                () =>
+                                  onRecordPayment(
+                                    fine.id,
+                                    remaining,
+                                    `Verified UPI UTR ${fine.upi_reference}`
+                                  ),
+                                `Verified UPI UTR ${fine.upi_reference} and settled fine.`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-teal-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            {t('verifyUpiBtn')}
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busy}
@@ -1756,6 +2318,81 @@ export function LibrarianAdminPage({
                     </div>
                   </div>
                 ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Batch Copy Barcode Queue Modal (F6) */}
+      {showBatchLabelsModal && queuedCopiesList.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="batch-labels-modal-title"
+        >
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl print-sheet">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3 no-print">
+              <div>
+                <h2 id="batch-labels-modal-title" className="text-base font-semibold text-stone-900">
+                  {t('batchBarcodeQueue')} ({queuedCopiesList.length} labels)
+                </h2>
+                <p className="text-xs text-stone-600">
+                  Multi-book batch sheet formatted for adhesive spine &amp; Code 128B barcode stickers.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  Print Sheet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBatchLabelsModal(false)}
+                  aria-label="Close batch labels"
+                  className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {queuedCopiesList.map((copy) => {
+                const bk = bookMap.get(copy.book_id);
+                return (
+                  <div
+                    key={copy.id}
+                    className="print-avoid-break flex items-center justify-between gap-3 rounded-xl border border-stone-300 bg-white p-3.5 text-stone-900"
+                  >
+                    <div className="flex h-full w-20 shrink-0 flex-col items-center justify-center rounded-lg border border-stone-300 bg-stone-50 p-2 text-center">
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
+                        SPINE
+                      </span>
+                      <span className="mt-1 font-mono text-xs font-bold leading-tight">
+                        {(bk?.call_number ?? '000 GEN').split(' ').join('\n')}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1 text-center">
+                      <p className="truncate text-[11px] font-semibold">
+                        {bk?.title ?? copy.book_id}
+                      </p>
+                      <img
+                        src={generateCode128DataUrl(copy.barcode)}
+                        alt={`Barcode ${copy.barcode}`}
+                        className="mx-auto mt-1.5 h-10 max-w-full"
+                      />
+                      <p className="mt-1 font-mono text-[11px] font-medium">
+                        {copy.copy_code} · {copy.branch ?? 'Main Granthalaya'} · {copy.barcode}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

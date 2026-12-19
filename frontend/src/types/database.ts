@@ -6,6 +6,7 @@ import type {
   BookSuggestion,
   ClubDiscussion,
   Copy,
+  CopyConditionLog,
   EventRsvp,
   Fine,
   LibraryEvent,
@@ -121,6 +122,11 @@ export interface Database {
         Row: StocktakeAudit;
         Insert: Omit<StocktakeAudit, 'id' | 'conductor_name' | 'created_at'> & { id?: string };
         Update: Partial<Pick<StocktakeAudit, 'notes'>>;
+      };
+      copy_condition_logs: {
+        Row: CopyConditionLog;
+        Insert: Omit<CopyConditionLog, 'id' | 'recorder_name' | 'created_at'> & { id?: string };
+        Update: Partial<Pick<CopyConditionLog, 'notes' | 'severity' | 'damage_fee'>>;
       };
       notifications: {
         Row: PatronNotification;

@@ -338,7 +338,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
         : b.digital_url ?? '',
   }));
 
-  const copies: LibraryDatabase['copies'] = [
+  const rawCopies: LibraryDatabase['copies'] = [
     { id: 'c1111111-1111-4111-8111-111111111001', copy_code: 'COPY-1001', book_id: '11111111-1111-4111-8111-111111111101', barcode: '9780134685991-01', shelf_location: 'Floor 2 · Technology Wing · A3', condition: 'Good', status: 'Available', acquired_at: '2026-01-12', notes: '' },
     { id: 'c1111111-1111-4111-8111-111111111002', copy_code: 'COPY-1002', book_id: '11111111-1111-4111-8111-111111111101', barcode: '9780134685991-02', shelf_location: 'Floor 2 · Technology Wing · A3', condition: 'New', status: 'CheckedOut', acquired_at: '2026-02-05', notes: '' },
     { id: 'c1111111-1111-4111-8111-111111111003', copy_code: 'COPY-1003', book_id: '11111111-1111-4111-8111-111111111102', barcode: '9781449373320-01', shelf_location: 'Floor 2 · Technology Wing · B1', condition: 'Good', status: 'CheckedOut', acquired_at: '2026-01-15', notes: 'High-demand title' },
@@ -356,6 +356,15 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
     { id: 'c1111111-1111-4111-8111-111111111015', copy_code: 'COPY-1015', book_id: '11111111-1111-4111-8111-111111111111', barcode: '9788183220057-01', shelf_location: 'Floor 3 · Ethics Wing · W3', condition: 'New', status: 'Available', acquired_at: '2026-07-02', notes: '' },
     { id: 'c1111111-1111-4111-8111-111111111016', copy_code: 'COPY-1016', book_id: '11111111-1111-4111-8111-111111111112', barcode: '9781593279509-01', shelf_location: 'Digital Collection · Ebook-12', condition: 'New', status: 'Available', acquired_at: '2026-08-20', notes: '' },
   ];
+
+  const copies: LibraryDatabase['copies'] = rawCopies.map((c) => ({
+    ...c,
+    branch: c.shelf_location.includes('Digital Collection')
+      ? 'Digital Commons'
+      : c.shelf_location.includes('Floor 2')
+        ? 'STEM Annex'
+        : 'Main Granthalaya',
+  }));
 
   const members: LibraryDatabase['members'] = ([
     { id: DEMO_USER_IDS.admin, member_code: 'MEM-001', full_name: 'Arundhati Deshmukh', email: 'arundhati@nalanda.in', phone: '+91-98201-10101', github_username: 'arundhati-admin', role: 'admin' as const, status: 'Active' as const, max_loans_override: 10, notify_email: true, joined_at: '2026-01-01T00:00:00.000Z' },
@@ -542,6 +551,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
         space_type: 'SilentDesk',
         floor: 1,
         wing: 'Biography Wing',
+        branch: 'Main Granthalaya',
         capacity: 1,
         amenities: ['Power Outlet', 'Warm Task Lamp', 'Silent Zone'],
         is_active: true,
@@ -554,6 +564,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
         space_type: 'SilentDesk',
         floor: 1,
         wing: 'Indian Literature',
+        branch: 'Main Granthalaya',
         capacity: 1,
         amenities: ['Power Outlet', 'Warm Task Lamp', 'Window Seat'],
         is_active: true,
@@ -566,6 +577,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
         space_type: 'GroupPod',
         floor: 2,
         wing: 'Technology Wing',
+        branch: 'STEM Annex',
         capacity: 4,
         amenities: ['Whiteboard', 'HDMI Screen', 'USB-C Power'],
         is_active: true,
@@ -578,6 +590,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
         space_type: 'GroupPod',
         floor: 2,
         wing: 'Technology Wing',
+        branch: 'STEM Annex',
         capacity: 6,
         amenities: ['Projector', 'Acoustic Glass', 'Conference Mic'],
         is_active: true,
@@ -590,6 +603,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
         space_type: 'MediaCarrel',
         floor: 2,
         wing: 'Reference Desk',
+        branch: 'Digital Commons',
         capacity: 1,
         amenities: ['27-inch Monitor', 'Studio Headphones', 'Archive Terminal'],
         is_active: true,
@@ -602,6 +616,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
         space_type: 'SilentDesk',
         floor: 3,
         wing: 'Philosophy Wing',
+        branch: 'Main Granthalaya',
         capacity: 1,
         amenities: ['Silent Zone', 'Book Cradle', 'AC Power'],
         is_active: true,
@@ -726,6 +741,7 @@ export function createInitialDemoDatabase(referenceNowIso = new Date().toISOStri
       },
     ],
     stocktake_audits: [],
+    copy_condition_logs: [],
     audit_logs: [
       {
         id: 1,

@@ -9,13 +9,13 @@
 
 ## Key Features
 
-- **Catalog Search, Server-Side Pagination & Semantic AI Discovery (`Catalog`, `#book/<id>`)**: Full-text + fuzzy trigram search (`tsvector` + GIN + `pg_trgm`) combined with a toggleable **`pgvector` Semantic AI Search** (`match_books_semantic`) for natural-language conceptual discovery, server-paginated queries (`6 / 12 / 24` per page via `search_books` `LIMIT/OFFSET` + `total_matches`), interactive **Floor/Wing Shelf Locator Map**, and bilingual **`EN / हिं`** UI switching.
-- **In-App Digital Reader, Bookmarks & Personal Notes (`DigitalReaderModal`)**: Integrated PDF/cloud ebook reader pane, page progress bar, page bookmarking, and private owner-only quotes & reading logs stored per member in `patron_book_notes`.
-- **Reading Rooms, Book Clubs & Patron Donations (`Spaces & Clubs`, `#community`)**: Real-time **Study Desk & Collaborative Pod Booking** (partial unique index blocking double-booking + QR check-in), **Book Clubs & Events** with atomic capacity RSVPs, automatic waitlist promotion, and discussion threads, plus **Donate a Book** intake with ISBN auto-fill.
-- **Patron Self-Service Portal (`My Library`)**: Active loans, renewals, waitlist holds, scannable QR Digital Library Card, reading shelves, yearly reading goal, **Reading Streaks & Achievement Badges**, **Goodreads CSV Shelf Importer** (with rating sync & 1-click acquisition suggestions), book reviews, acquisition upvotes, and UPI payment QRs.
-- **1-Step Cataloging, Stocktake Audits & Librarian Desk (`Librarian Desk`)**: Camera/USB barcode scanning (`html5-qrcode`), Open Library + Google Books auto-fill, duplicate-ISBN detection, copy creation on save, PDF/EPUB upload, printable Code 128 barcode stickers, **Accept & Catalog** donation triage, **Mobile Shelf Stocktake Audit Mode** with discrepancy CSV exports, and INR fine receipts.
-- **Dedicated Authentication Pages (`#login`, `#register`, `#admin-login`, `#connection`)**: Separate full-page portals for User Login / Register (with email confirmation status + resend), Admin & Librarian Login, and live Connection / Demo Sandbox switching.
-- **Analytics, Audit, Automations & Light/Dark UI (`Analytics & Policies`)**: SQL-aggregated KPIs, circulation charts, append-only PostgreSQL audit logs, bulk CSV/JSON import with Zod validation, daily `notify-patrons` overdue cron workflow, live Supabase Realtime sync, and Newsreader + Inter editorial UI.
+- **Catalog Search, Multi-Branch Filter, Command Palette & 384-Dim Neural AI Discovery (`Catalog`, `Ctrl+K`, `#book/<id>`)**: Full-text + fuzzy trigram search (`tsvector` + GIN + `pg_trgm`), **Multi-Branch holdings filters** (`Main Granthalaya`, `STEM Annex`, `Digital Commons`), global **`Ctrl+K` / `Cmd+K` Command Palette**, **384-dim `pgvector` neural embeddings** (`Supabase.ai.Session('gte-small')` via `embed-book` Edge Function + `match_books_neural` HNSW index), server-side pagination (`6 / 12 / 24` per page), interactive Shelf Map, and full bilingual **`EN / हिं`** UI switching.
+- **EPUB eBook Reader, Audiobook Player & Personal Notes (`DigitalReaderModal`)**: Integrated PDF iframe, streaming **`epubjs`** `.epub` reader with chapter navigation, HTML5 **Audiobook Player** (`1x–2x` speed & minute bookmarks), and private owner-only reading logs in `patron_book_notes`.
+- **Reading Rooms, Recurring Pod Bookings & Book Clubs (`Spaces & Clubs`, `#community`)**: Real-time **Study Desk & Collaborative Pod Booking** with **Weekly Recurring Reservations (2–4 weeks)**, staff **Maintenance Blackout slots**, `.ics` calendar exports, QR check-in, capacity-locked **Book Clubs & Events** with waitlist promotion & discussion threads, plus **Donate a Book** intake.
+- **Patron Self-Service Portal (`My Library`)**: Active loans with `.ics` due-date downloads & opt-in **Browser Due-Date Alerts**, personalized **Recommended For You** engine, printable **Annual Reading Achievement Certificate**, QR Digital Library Card, Goodreads CSV importer, achievement badges, and **UPI QR + Patron `UTR` Reference Submission** for instant librarian fine verification.
+- **Librarian Operations Desk (`Librarian Desk`)**: Barcode scanner (`html5-qrcode`), Open Library + Google Books auto-fill, duplicate-ISBN detection, multi-branch copy creation, **Batch Multi-Book Barcode Print Queue**, **Copy Condition Inspection & Damage Claim Ledger** (with WebP photo proof upload), donation triage, mobile Stocktake Audits, and UPI `UTR` settlement.
+- **Dedicated Authentication & Recovery Pages (`#login`, `#register`, `#forgot-password`, `#reset-password`, `#admin-login`, `#connection`)**: User Login / Register, Self-Service **Password Reset & Recovery**, Admin & Librarian Login, and Demo Sandbox / Live Cloud switching.
+- **Analytics, Audit, Automations & CI/CD (`Analytics & Policies`)**: SQL-aggregated KPIs, append-only PostgreSQL audit logs, bulk CSV/JSON import, daily `notify-patrons` overdue cron, live Supabase Realtime sync, Vitest test suite, and Playwright E2E CI workflow (`.github/workflows/e2e-playwright.yml`).
 
 ---
 
@@ -23,11 +23,11 @@
 
 | Layer | Technology |
 | --- | --- |
-| **Frontend SPA / PWA** | React 19, TypeScript (`strict`), Vite 6, Tailwind CSS v4, Zod, Fuse.js, PapaParse, html5-qrcode, QRCode + SVG Code 128B, Lucide Icons, Light/Dark Theme, Service Worker |
-| **Cloud Database** | Supabase PostgreSQL 17.12 (`books`, `copies`, `members`, `loans`, `reservations`, `fines`, `reading_lists`, `book_reviews`, `book_suggestions`, `suggestion_upvotes`, `notifications`, `library_settings`, `audit_logs`) |
-| **Serverless Logic** | Transactional PL/pgSQL RPCs (`SELECT ... FOR UPDATE`), Supabase Realtime publications, `notify-patrons` Deno Edge Function, and `book-covers` (200 KiB) / `book-files` (5 MiB) Storage buckets |
-| **Security** | Per-table RLS isolating member PII, unexposed `private` schema helpers, explicit `REVOKE/GRANT` RPC permissions, append-only `audit_logs`, client-side key guard blocking `service_role` and `sb_secret_` keys |
-| **CI/CD & Automation** | GitHub Actions (`deploy-pages.yml`, `db-migrate.yml`, `daily-overdue-cron.yml`, `weekly-db-backup.yml`) + GitHub Pages |
+| **Frontend SPA / PWA** | React 19, TypeScript (`strict`), Vite 6, Tailwind CSS v4, Zod, Fuse.js, PapaParse, html5-qrcode, epubjs, QRCode + SVG Code 128B, Lucide Icons, Light/Dark Theme, Service Worker |
+| **Cloud Database** | Supabase PostgreSQL 17.12 (`books`, `copies`, `copy_condition_logs`, `members`, `loans`, `reservations`, `fines`, `reading_lists`, `book_reviews`, `book_suggestions`, `suggestion_upvotes`, `study_spaces`, `space_bookings`, `library_events`, `event_rsvps`, `club_discussions`, `book_donations`, `patron_book_notes`, `stocktake_audits`, `notifications`, `library_settings`, `audit_logs`) |
+| **Serverless Logic** | Transactional PL/pgSQL RPCs (`SELECT ... FOR UPDATE`), Supabase Realtime publications, `embed-book` (`Supabase.ai.Session('gte-small')`) + `notify-patrons` Deno Edge Functions, and `book-covers` (200 KiB) / `book-files` (5 MiB) / `copy-condition-photos` (1 MiB) Storage buckets |
+| **Security** | Per-table RLS isolating member PII, split per-command staff policies, restricted Storage directory listing, unexposed `private` schema helpers, explicit `REVOKE/GRANT` RPC permissions, append-only `audit_logs`, client-side key guard |
+| **CI/CD & Automation** | GitHub Actions (`deploy-pages.yml`, `e2e-playwright.yml`, `db-migrate.yml`, `daily-overdue-cron.yml`, `weekly-db-backup.yml`) + GitHub Pages |
 
 ### Database Migrations (`supabase/migrations/`)
 
@@ -40,6 +40,7 @@
 7. `202612120007_allow_auth_user_delete_cascade.sql` — Cascades clean `auth.users` deletion to `public.members` and sets optional staff attribution FKs `ON DELETE SET NULL` while keeping borrower financial ledger constraints `ON DELETE RESTRICT`.
 8. `202612120008_library_enhancements.sql` — Adds `digital_url`, `upi_id`, `reading_goal_yearly`, reading shelves, `book_reviews`, `book_suggestions`, `suggestion_upvotes`, `book-files` Storage bucket, RLS policies, and Supabase Realtime publication.
 9. `202612120009_community_spaces_reader_stocktake_pgvector.sql` — Installs `pgvector`, adds 64-dim book semantic concept embeddings + `match_books_semantic`, creates `study_spaces`, `space_bookings` (with `uniq_active_space_slot`), `library_events`, `event_rsvps` (atomic capacity + waitlist promotion), `club_discussions`, `book_donations`, owner-only `patron_book_notes`, and `stocktake_audits`.
+10. `202612120010_rls_fix_branches_claims_utr_recurring_neural.sql` — Splits permissive staff `FOR ALL` RLS policies, restricts public Storage listing, adds `copy-condition-photos` bucket, multi-branch columns (`branch`), `copy_condition_logs` + `record_copy_damage_claim`, patron UPI `UTR` submission (`submit_fine_upi_reference`), recurring study pods & maintenance blackouts (`book_study_space_series`, `block_study_space_maintenance`), and 384-dim `embedding_384` + `match_books_neural`.
 
 ---
 
@@ -48,23 +49,27 @@
 ```text
 ├── .github/workflows/
 │   ├── deploy-pages.yml         # Typecheck, Vitest tests, Vite build & GitHub Pages deploy
+│   ├── e2e-playwright.yml       # Headless Chromium Playwright E2E smoke suite
 │   ├── db-migrate.yml           # Push SQL migrations to Supabase on changes to main
 │   ├── daily-overdue-cron.yml   # Daily 00:05 UTC overdue scan, fine accrual & keep-alive
 │   └── weekly-db-backup.yml     # Weekly compressed pg_dump backup artifact (90-day retention)
+├── e2e/                         # Playwright E2E critical-path browser specs
 ├── frontend/
 │   ├── public/                  # PWA manifest.webmanifest, sw.js, icon.svg
 │   ├── src/
 │   │   ├── domain/              # Pure domain & circulation rules mirrored from SQL RPCs
 │   │   ├── schemas/             # Zod schemas shared with unit tests
-│   │   ├── pages/               # Catalog, Patron Portal, Librarian Admin, Analytics
-│   │   └── services/            # Supabase client, data adapters, demo sandbox store
+│   │   ├── pages/               # Catalog, Patron Portal, Community, Librarian Desk, Analytics
+│   │   └── services/            # Supabase client, data adapters, demo sandbox store, calendar export
 │   └── vite.config.ts
 ├── supabase/
-│   ├── functions/notify-patrons/ # Edge Function sending due/overdue alerts via Resend
+│   ├── functions/
+│   │   ├── embed-book/          # Edge Function generating 384-dim gte-small embeddings
+│   │   └── notify-patrons/      # Edge Function sending due/overdue alerts via Resend
 │   ├── migrations/              # Versioned PostgreSQL DDL, RLS, RPCs & starter catalog
 │   ├── config.toml
 │   └── seed.sql
-└── tests/                       # Vitest test suites (circulation, fines, catalog, bulk transfer, RLS)
+└── tests/                       # Vitest unit & integration test suites
 ```
 
 ---

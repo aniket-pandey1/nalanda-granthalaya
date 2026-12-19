@@ -5,8 +5,11 @@ import type {
   BookReview,
   BookSuggestion,
   ClubDiscussion,
+  ConditionSeverity,
   Copy,
   CopyCondition,
+  CopyConditionEventType,
+  CopyConditionLog,
   DonationStatus,
   EventRsvp,
   EventRsvpCount,
@@ -53,7 +56,7 @@ import {
   type EnrichedBook,
   type LibraryKPIs,
 } from '../domain/index.ts';
-import { todayISODate } from '../domain/dateUtils.ts';
+import { addDays, todayISODate } from '../domain/dateUtils.ts';
 import { DEMO_USER_IDS, createInitialDemoDatabase } from './demoSeed.ts';
 import { getSupabaseClient } from './supabaseClient.ts';
 
@@ -67,6 +70,7 @@ export interface AuthContextState {
 export interface InitialCopiesSpec {
   count: number;
   shelfLocation: string;
+  branch?: string;
   condition: CopyCondition;
 }
 
@@ -93,6 +97,7 @@ export interface LibrarySnapshot {
   book_donations: BookDonation[];
   patron_book_notes: PatronBookNote[];
   stocktake_audits: StocktakeAudit[];
+  copy_condition_logs: CopyConditionLog[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -121,6 +126,7 @@ function buildCopyPayloads(
       book_id: book.id,
       barcode: `${barcodePrefix}-${seq}`,
       shelf_location: spec.shelfLocation.trim() || 'Floor 1 · General · A1',
+      branch: spec.branch?.trim() || 'Main Granthalaya',
       condition: spec.condition,
       status: 'Available' as const,
       acquired_at: today,
@@ -203,6 +209,8 @@ export interface LibraryService {
   signInWithPassword(email: string, password: string): Promise<Member | null>;
   signUpWithPassword(email: string, password: string, fullName: string): Promise<SignUpOutcome>;
   resendSignupConfirmation(email: string): Promise<void>;
+  requestPasswordReset(email: string): Promise<void>;
+  updateAccountPassword(newPassword: string): Promise<void>;
   signInWithGitHubOAuth(): Promise<void>;
   signOut(): Promise<void>;
   switchDemoRole?(memberId: string | null): void;
@@ -332,6 +340,32 @@ export interface LibraryService {
     misplacedBarcodes: string[];
     notes: string;
   }): Promise<StocktakeAudit>;
+
+  // Recurring Spaces, Maintenance, Copy Condition Claims & Patron UPI UTR (010)
+  bookStudySpaceSeries(input: {
+    spaceId: string;
+    startDate: string;
+    weeks: number;
+    slot: StudySlot;
+    purpose: string;
+  }): Promise<SpaceBooking[]>;
+  blockStudySpaceMaintenance(input: {
+    spaceId: string;
+    bookingDate: string;
+    slot: StudySlot;
+    reason: string;
+  }): Promise<SpaceBooking>;
+  recordCopyDamageClaim(input: {
+    copyId: string;
+    loanId?: string | null;
+    eventType: CopyConditionEventType;
+    condition: CopyCondition;
+    severity: ConditionSeverity;
+    damageFee: number;
+    photoUrl: string;
+    notes: string;
+  }): Promise<CopyConditionLog>;
+  submitFineUpiReference(fineId: string, upiReference: string): Promise<Fine>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -366,6 +400,7 @@ export class DemoLibraryService implements LibraryService {
             parsed.book_donations === undefined ||
             parsed.patron_book_notes === undefined ||
             parsed.stocktake_audits === undefined ||
+            parsed.copy_condition_logs === undefined ||
             parsed.library_settings?.upi_id === undefined;
           const seed = needsHydration ? createInitialDemoDatabase() : null;
           const seedDigitalById = new Map(
@@ -384,6 +419,7 @@ export class DemoLibraryService implements LibraryService {
             book_donations: parsed.book_donations ?? seed?.book_donations ?? [],
             patron_book_notes: parsed.patron_book_notes ?? seed?.patron_book_notes ?? [],
             stocktake_audits: parsed.stocktake_audits ?? seed?.stocktake_audits ?? [],
+            copy_condition_logs: parsed.copy_condition_logs ?? seed?.copy_condition_logs ?? [],
             books: (parsed.books ?? []).map((b) => ({
               ...b,
               digital_url: b.digital_url ?? seedDigitalById.get(b.id) ?? '',
@@ -501,6 +537,20 @@ export class DemoLibraryService implements LibraryService {
     // Demo Sandbox accounts are immediately active
   }
 
+  async requestPasswordReset(email: string): Promise<void> {
+    const clean = email.trim().toLowerCase();
+    const exists = this.db.members.some((m) => m.email.toLowerCase() === clean);
+    if (!exists) {
+      throw new Error(`No Demo Sandbox member found for ${clean}.`);
+    }
+  }
+
+  async updateAccountPassword(newPassword: string): Promise<void> {
+    if (newPassword.trim().length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
+  }
+
   async signInWithGitHubOAuth(): Promise<void> {
     this.switchDemoRole(DEMO_USER_IDS.ananya);
   }
@@ -535,7 +585,11 @@ export class DemoLibraryService implements LibraryService {
     const notes = this.db.patron_book_notes ?? [];
 
     const spaceSlotAvailability: SpaceSlotAvailability[] = bookings
-      .filter((b) => b.booking_date === today && (b.status === 'Confirmed' || b.status === 'CheckedIn'))
+      .filter(
+        (b) =>
+          b.booking_date === today &&
+          (b.status === 'Confirmed' || b.status === 'CheckedIn' || b.status === 'Maintenance')
+      )
       .map((b) => ({ space_id: b.space_id, slot: b.slot, status: b.status }));
 
     const eventRsvpCounts: EventRsvpCount[] = events.map((ev) => ({
@@ -594,6 +648,13 @@ export class DemoLibraryService implements LibraryService {
           : [],
       patron_book_notes: actor ? notes.filter((n) => n.member_id === actor.id) : [],
       stocktake_audits: isStaff ? (this.db.stocktake_audits ?? []) : [],
+      copy_condition_logs: isStaff
+        ? (this.db.copy_condition_logs ?? [])
+        : actor
+          ? (this.db.copy_condition_logs ?? []).filter((log) =>
+              this.db.loans.some((l) => l.id === log.loan_id && l.member_id === actor.id)
+            )
+          : [],
       notifications: isStaff
         ? this.db.notifications
         : actor
@@ -1213,7 +1274,11 @@ export class DemoLibraryService implements LibraryService {
 
   async loadSpaceAvailability(bookingDate: string): Promise<SpaceSlotAvailability[]> {
     return (this.db.space_bookings ?? [])
-      .filter((b) => b.booking_date === bookingDate && (b.status === 'Confirmed' || b.status === 'CheckedIn'))
+      .filter(
+        (b) =>
+          b.booking_date === bookingDate &&
+          (b.status === 'Confirmed' || b.status === 'CheckedIn' || b.status === 'Maintenance')
+      )
       .map((b) => ({ space_id: b.space_id, slot: b.slot, status: b.status }));
   }
 
@@ -1233,7 +1298,7 @@ export class DemoLibraryService implements LibraryService {
         b.space_id === input.spaceId &&
         b.booking_date === input.bookingDate &&
         b.slot === input.slot &&
-        (b.status === 'Confirmed' || b.status === 'CheckedIn')
+        (b.status === 'Confirmed' || b.status === 'CheckedIn' || b.status === 'Maintenance')
     );
     if (clash) {
       throw new Error('That space and time slot is already booked.');
@@ -1554,6 +1619,244 @@ export class DemoLibraryService implements LibraryService {
     });
     return audit;
   }
+
+  async bookStudySpaceSeries(input: {
+    spaceId: string;
+    startDate: string;
+    weeks: number;
+    slot: StudySlot;
+    purpose: string;
+  }): Promise<SpaceBooking[]> {
+    const actor = this.currentMemberSync();
+    if (!actor || actor.status !== 'Active') {
+      throw new Error('Sign in with an Active membership to book recurring study spaces.');
+    }
+    const weeks = Math.max(1, Math.min(4, Math.floor(input.weeks)));
+    const existing = this.db.space_bookings ?? [];
+    const seriesId = weeks > 1 ? generateUuid() : null;
+    const now = new Date().toISOString();
+    const planned: SpaceBooking[] = [];
+
+    for (let w = 0; w < weeks; w += 1) {
+      const targetDate = addDays(input.startDate, w * 7);
+      const clash = [...existing, ...planned].find(
+        (b) =>
+          b.space_id === input.spaceId &&
+          b.booking_date === targetDate &&
+          b.slot === input.slot &&
+          (b.status === 'Confirmed' || b.status === 'CheckedIn' || b.status === 'Maintenance')
+      );
+      if (clash) {
+        throw new Error(`Slot conflict on ${targetDate} (${input.slot}) — recurring series cancelled.`);
+      }
+      const dayCount = [...existing, ...planned].filter(
+        (b) =>
+          b.member_id === actor.id &&
+          b.booking_date === targetDate &&
+          (b.status === 'Confirmed' || b.status === 'CheckedIn')
+      ).length;
+      if (dayCount >= 2) {
+        throw new Error(`Daily booking limit reached on ${targetDate}.`);
+      }
+      planned.push({
+        id: generateUuid(),
+        space_id: input.spaceId,
+        member_id: actor.id,
+        member_name: actor.full_name,
+        booking_date: targetDate,
+        slot: input.slot,
+        status: 'Confirmed',
+        purpose: input.purpose.trim(),
+        series_id: seriesId,
+        checked_in_at: null,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+
+    this.writeDb({
+      ...this.db,
+      space_bookings: [...planned, ...existing],
+    });
+    return planned;
+  }
+
+  async blockStudySpaceMaintenance(input: {
+    spaceId: string;
+    bookingDate: string;
+    slot: StudySlot;
+    reason: string;
+  }): Promise<SpaceBooking> {
+    const actor = this.requireStaff();
+    const existing = this.db.space_bookings ?? [];
+    const clash = existing.find(
+      (b) =>
+        b.space_id === input.spaceId &&
+        b.booking_date === input.bookingDate &&
+        b.slot === input.slot &&
+        (b.status === 'Confirmed' || b.status === 'CheckedIn' || b.status === 'Maintenance')
+    );
+    if (clash) {
+      throw new Error('That slot already has an active reservation or maintenance block.');
+    }
+    const now = new Date().toISOString();
+    const block: SpaceBooking = {
+      id: generateUuid(),
+      space_id: input.spaceId,
+      member_id: actor.id,
+      member_name: actor.full_name,
+      booking_date: input.bookingDate,
+      slot: input.slot,
+      status: 'Maintenance',
+      purpose: input.reason.trim() || 'Maintenance window',
+      is_maintenance: true,
+      checked_in_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      space_bookings: [block, ...existing],
+    });
+    return block;
+  }
+
+  async recordCopyDamageClaim(input: {
+    copyId: string;
+    loanId?: string | null;
+    eventType: CopyConditionEventType;
+    condition: CopyCondition;
+    severity: ConditionSeverity;
+    damageFee: number;
+    photoUrl: string;
+    notes: string;
+  }): Promise<CopyConditionLog> {
+    const actor = this.requireStaff();
+    const copy = this.db.copies.find((c) => c.id === input.copyId);
+    if (!copy) throw new Error('Copy not found.');
+    const loan = input.loanId
+      ? this.db.loans.find((l) => l.id === input.loanId)
+      : [...this.db.loans]
+          .filter((l) => l.copy_id === input.copyId)
+          .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0];
+    const now = new Date().toISOString();
+
+    const log: CopyConditionLog = {
+      id: generateUuid(),
+      copy_id: input.copyId,
+      loan_id: loan?.id ?? null,
+      recorded_by: actor.id,
+      recorder_name: actor.full_name,
+      event_type: input.eventType,
+      condition: input.condition,
+      severity: input.severity,
+      photo_url: input.photoUrl.trim(),
+      damage_fee: Math.max(0, Number(input.damageFee) || 0),
+      notes: input.notes.trim(),
+      created_at: now,
+    };
+
+    const nextCopies = this.db.copies.map((c) =>
+      c.id === input.copyId
+        ? {
+            ...c,
+            condition: input.condition,
+            status:
+              input.condition === 'Damaged' && c.status === 'Available'
+                ? ('Maintenance' as const)
+                : c.status,
+          }
+        : c
+    );
+
+    let nextFines = this.db.fines;
+    let nextNotifs = this.db.notifications;
+    if (log.damage_fee > 0 && loan) {
+      const existingFine = this.db.fines.find((f) => f.loan_id === loan.id);
+      if (existingFine) {
+        nextFines = this.db.fines.map((f) =>
+          f.id === existingFine.id
+            ? {
+                ...f,
+                amount: f.amount + log.damage_fee,
+                status: 'Unpaid' as const,
+                notes: `${f.notes} | Damage (+${log.damage_fee}): ${log.notes}`,
+              }
+            : f
+        );
+      } else {
+        nextFines = [
+          {
+            id: generateUuid(),
+            loan_id: loan.id,
+            member_id: loan.member_id,
+            amount: log.damage_fee,
+            paid_amount: 0,
+            currency: this.db.library_settings.currency,
+            status: 'Unpaid',
+            assessed_at: now,
+            settled_at: null,
+            settled_by: null,
+            notes: `Copy damage assessment (${copy.copy_code}, ${log.severity}): ${log.notes}`,
+            upi_reference: '',
+            upi_submitted_at: null,
+          },
+          ...this.db.fines,
+        ];
+      }
+      nextNotifs = [
+        {
+          id: generateUuid(),
+          member_id: loan.member_id,
+          type: 'request_update',
+          title: 'Copy Condition / Damage Assessment',
+          message: `Damage fee of ${this.db.library_settings.currency} ${log.damage_fee.toFixed(2)} assessed for ${copy.copy_code}.`,
+          is_read: false,
+          created_at: now,
+        },
+        ...this.db.notifications,
+      ];
+    }
+
+    this.writeDb({
+      ...this.db,
+      copies: nextCopies,
+      fines: nextFines,
+      notifications: nextNotifs,
+      copy_condition_logs: [log, ...(this.db.copy_condition_logs ?? [])],
+      audit_logs: appendAudit(this.db, actor.id, 'INSERT', 'copy_condition_logs', log.id, { new: log }, now),
+    });
+    return log;
+  }
+
+  async submitFineUpiReference(fineId: string, upiReference: string): Promise<Fine> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const clean = upiReference.trim().toUpperCase();
+    if (clean.length < 6 || clean.length > 40) {
+      throw new Error('Enter a valid UPI UTR / transaction reference (6-40 characters).');
+    }
+    const target = this.db.fines.find((f) => f.id === fineId);
+    if (!target) throw new Error('Fine record not found.');
+    const isStaff = actor.role === 'librarian' || actor.role === 'admin';
+    if (!isStaff && target.member_id !== actor.id) {
+      throw new Error('Access denied.');
+    }
+    if (target.status !== 'Unpaid') {
+      throw new Error('Only Unpaid fines accept UPI reference verification.');
+    }
+    const now = new Date().toISOString();
+    const updated: Fine = {
+      ...target,
+      upi_reference: clean,
+      upi_submitted_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      fines: this.db.fines.map((f) => (f.id === fineId ? updated : f)),
+    });
+    return updated;
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -1660,6 +1963,24 @@ export class SupabaseLibraryService implements LibraryService {
     if (error) throw new Error(error.message);
   }
 
+  async requestPasswordReset(email: string): Promise<void> {
+    const sb = this.client();
+    const redirectBase = this.getAuthRedirectUrl();
+    const { error } = await sb.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: redirectBase ? `${redirectBase}#reset-password` : undefined,
+    });
+    if (error) throw new Error(error.message);
+  }
+
+  async updateAccountPassword(newPassword: string): Promise<void> {
+    const sb = this.client();
+    if (newPassword.trim().length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
+    const { error } = await sb.auth.updateUser({ password: newPassword });
+    if (error) throw new Error(error.message);
+  }
+
   async signInWithGitHubOAuth(): Promise<void> {
     const sb = this.client();
     const { error } = await sb.auth.signInWithOAuth({
@@ -1705,6 +2026,7 @@ export class SupabaseLibraryService implements LibraryService {
       donationsRes,
       notesRes,
       stocktakeRes,
+      conditionLogsRes,
       notifRes,
       auditRes,
     ] = await Promise.all([
@@ -1753,6 +2075,7 @@ export class SupabaseLibraryService implements LibraryService {
       member ? sb.from('book_donations').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('patron_book_notes').select('*').order('updated_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
       isStaff ? sb.from('stocktake_audits').select('*').order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('copy_condition_logs').select('*').order('created_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
       isAdmin ? sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
     ]);
@@ -1803,6 +2126,9 @@ export class SupabaseLibraryService implements LibraryService {
       book_donations: donationsRes.error ? [] : ((donationsRes.data ?? []) as BookDonation[]),
       patron_book_notes: notesRes.error ? [] : ((notesRes.data ?? []) as PatronBookNote[]),
       stocktake_audits: stocktakeRes.error ? [] : ((stocktakeRes.data ?? []) as StocktakeAudit[]),
+      copy_condition_logs: conditionLogsRes.error
+        ? []
+        : ((conditionLogsRes.data ?? []) as CopyConditionLog[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -1828,6 +2154,8 @@ export class SupabaseLibraryService implements LibraryService {
       .select()
       .single();
     if (error) throw new Error(error.message);
+    // Fire best-effort background neural embedding computation (`gte-small` 384-dim)
+    void sb.functions.invoke('embed-book', { body: { book_id: data.id } }).catch(() => undefined);
     return data;
   }
 
@@ -2285,43 +2613,75 @@ export class SupabaseLibraryService implements LibraryService {
     );
 
     if (filters.semanticMode && filters.query.trim()) {
-      const [{ data: semRows, error: semErr }, { data: allRows, error: allErr }] = await Promise.all([
-        (sb as unknown as {
-          rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: Array<{ book_id: string; semantic_score: number }> | null; error: { message: string } | null }>;
-        }).rpc('match_books_semantic', { p_query: filters.query.trim(), p_limit: 50 }),
-        (sb as unknown as {
-          rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown[]; error: { message: string } | null }>;
-        }).rpc('search_books', {
-          p_query: '',
-          p_genre: filters.genre,
-          p_availability: filters.availability,
-          p_language: filters.language,
-          p_format: filters.format,
-          p_year_min: filters.yearMin,
-          p_year_max: filters.yearMax,
-          p_include_archived: filters.includeArchived,
-          p_sort_by: filters.sortBy,
-          p_limit: 100,
-          p_offset: 0,
-        }),
-      ]);
+      // Query Supabase gte-small Edge Function for 384-dim neural vector (falls back seamlessly to 64-dim concept match)
+      const neuralQueryVec = await sb.functions
+        .invoke<{ embedding?: number[] }>('embed-book', {
+          body: { input: filters.query.trim() },
+        })
+        .then((res) =>
+          Array.isArray(res.data?.embedding) && res.data.embedding.length === 384
+            ? `[${res.data.embedding.join(',')}]`
+            : null
+        )
+        .catch(() => null);
+
+      const [neuralRes, { data: semRows, error: semErr }, { data: allRows, error: allErr }] =
+        await Promise.all([
+          neuralQueryVec
+            ? (sb as unknown as {
+                rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: Array<{ book_id: string; semantic_score: number }> | null; error: { message: string } | null }>;
+              }).rpc('match_books_neural', { p_query_embedding: neuralQueryVec, p_limit: 50 })
+            : Promise.resolve({ data: null, error: null }),
+          (sb as unknown as {
+            rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: Array<{ book_id: string; semantic_score: number }> | null; error: { message: string } | null }>;
+          }).rpc('match_books_semantic', { p_query: filters.query.trim(), p_limit: 50 }),
+          (sb as unknown as {
+            rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown[]; error: { message: string } | null }>;
+          }).rpc('search_books', {
+            p_query: '',
+            p_genre: filters.genre,
+            p_availability: filters.availability,
+            p_language: filters.language,
+            p_format: filters.format,
+            p_year_min: filters.yearMin,
+            p_year_max: filters.yearMax,
+            p_include_archived: filters.includeArchived,
+            p_sort_by: filters.sortBy,
+            p_limit: 100,
+            p_offset: 0,
+          }),
+        ]);
 
       if (!allErr && Array.isArray(allRows)) {
-        const enrichedAll = mapSearchRowsToEnriched(
+        let enrichedAll = mapSearchRowsToEnriched(
           allRows as SearchBookRpcRow[],
           copiesByBook,
           reviewStats
         );
+        if (filters.branch && filters.branch !== 'all') {
+          enrichedAll = enrichedAll.filter((item) =>
+            item.copies.some((c) => (c.branch || 'Main Granthalaya') === filters.branch)
+          );
+        }
 
-        // Combine client concept rank + pgvector score when RPC exists
         const semMap = new Map(
           (!semErr && Array.isArray(semRows) ? semRows : []).map((s) => [s.book_id, Number(s.semantic_score)])
+        );
+        const neuralMap = new Map(
+          (!neuralRes.error && Array.isArray(neuralRes.data) ? neuralRes.data : []).map((s) => [
+            s.book_id,
+            Number(s.semantic_score),
+          ])
         );
         const hits = rankCatalogSemantically(filters.query.trim(), enrichedAll, 50, 0.02);
         const merged = hits
           .map((h) => ({
             ...h.summary,
-            semanticScore: Math.max(h.score, semMap.get(h.summary.book.id) ?? 0),
+            semanticScore: Math.max(
+              h.score,
+              semMap.get(h.summary.book.id) ?? 0,
+              (neuralMap.get(h.summary.book.id) ?? 0) * 1.15
+            ),
             matchedConcepts: h.matchedConcepts,
           }))
           .sort((a, b) => (b.semanticScore ?? 0) - (a.semanticScore ?? 0));
@@ -2331,11 +2691,12 @@ export class SupabaseLibraryService implements LibraryService {
           items: merged.slice(offset, offset + pageSize),
           totalMatches: merged.length,
           durationMs: Math.max(0.1, Math.round((end - start) * 10) / 10),
-          serverBacked: !semErr,
+          serverBacked: !semErr || Boolean(neuralMap.size),
         };
       }
     }
 
+    const branchFiltered = Boolean(filters.branch && filters.branch !== 'all');
     const { data, error } = await (sb as unknown as {
       rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown[]; error: { message: string } | null }>;
     }).rpc('search_books', {
@@ -2348,15 +2709,23 @@ export class SupabaseLibraryService implements LibraryService {
       p_year_max: filters.yearMax,
       p_include_archived: filters.includeArchived,
       p_sort_by: filters.sortBy,
-      p_limit: pageSize,
-      p_offset: offset,
+      p_limit: branchFiltered ? 100 : pageSize,
+      p_offset: branchFiltered ? 0 : offset,
     });
     if (error) throw new Error(error.message);
 
     const rows = (data ?? []) as SearchBookRpcRow[];
-    const items = mapSearchRowsToEnriched(rows, copiesByBook, reviewStats);
+    let items = mapSearchRowsToEnriched(rows, copiesByBook, reviewStats);
+    let totalMatches = rows.length > 0 ? Number(rows[0]!.total_matches ?? items.length) : 0;
 
-    const totalMatches = rows.length > 0 ? Number(rows[0]!.total_matches ?? items.length) : 0;
+    if (branchFiltered) {
+      items = items.filter((item) =>
+        item.copies.some((c) => (c.branch || 'Main Granthalaya') === filters.branch)
+      );
+      totalMatches = items.length;
+      items = items.slice(offset, offset + pageSize);
+    }
+
     const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
     return {
       items,
@@ -2573,6 +2942,85 @@ export class SupabaseLibraryService implements LibraryService {
       })
       .select()
       .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async bookStudySpaceSeries(input: {
+    spaceId: string;
+    startDate: string;
+    weeks: number;
+    slot: StudySlot;
+    purpose: string;
+  }): Promise<SpaceBooking[]> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: SpaceBooking[]; error: { message: string } | null }>;
+    }).rpc('book_study_space_series', {
+      p_space_id: input.spaceId,
+      p_start_date: input.startDate,
+      p_weeks: input.weeks,
+      p_slot: input.slot,
+      p_purpose: input.purpose.trim(),
+    });
+    if (error) throw new Error(error.message);
+    return data ?? [];
+  }
+
+  async blockStudySpaceMaintenance(input: {
+    spaceId: string;
+    bookingDate: string;
+    slot: StudySlot;
+    reason: string;
+  }): Promise<SpaceBooking> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: SpaceBooking; error: { message: string } | null }>;
+    }).rpc('block_study_space_maintenance', {
+      p_space_id: input.spaceId,
+      p_booking_date: input.bookingDate,
+      p_slot: input.slot,
+      p_reason: input.reason.trim(),
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async recordCopyDamageClaim(input: {
+    copyId: string;
+    loanId?: string | null;
+    eventType: CopyConditionEventType;
+    condition: CopyCondition;
+    severity: ConditionSeverity;
+    damageFee: number;
+    photoUrl: string;
+    notes: string;
+  }): Promise<CopyConditionLog> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: CopyConditionLog; error: { message: string } | null }>;
+    }).rpc('record_copy_damage_claim', {
+      p_copy_id: input.copyId,
+      p_loan_id: input.loanId ?? null,
+      p_event_type: input.eventType,
+      p_condition: input.condition,
+      p_severity: input.severity,
+      p_damage_fee: input.damageFee,
+      p_photo_url: input.photoUrl.trim(),
+      p_notes: input.notes.trim(),
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async submitFineUpiReference(fineId: string, upiReference: string): Promise<Fine> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: Fine; error: { message: string } | null }>;
+    }).rpc('submit_fine_upi_reference', {
+      p_fine_id: fineId,
+      p_upi_reference: upiReference.trim(),
+    });
     if (error) throw new Error(error.message);
     return data;
   }

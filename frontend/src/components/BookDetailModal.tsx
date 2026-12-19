@@ -493,6 +493,7 @@ export function BookDetailModal({
                     <tr>
                       <th className="px-3 py-2">Copy Code</th>
                       <th className="px-3 py-2">Barcode</th>
+                      <th className="px-3 py-2">Branch</th>
                       <th className="px-3 py-2">Shelf Location</th>
                       <th className="px-3 py-2">Condition</th>
                       <th className="px-3 py-2">Status</th>
@@ -505,6 +506,9 @@ export function BookDetailModal({
                           {copy.copy_code}
                         </td>
                         <td className="px-3 py-2 font-mono text-stone-700">{copy.barcode}</td>
+                        <td className="px-3 py-2 text-stone-700">
+                          {copy.branch ?? 'Main Granthalaya'}
+                        </td>
                         <td className="px-3 py-2">
                           <button
                             type="button"

@@ -9,6 +9,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Search,
   Shield,
   Sun,
   UserCircle2,
@@ -39,11 +40,39 @@ import {
 } from './services/libraryService.ts';
 import { getSupabaseClient, isSupabaseConfigured } from './services/supabaseClient.ts';
 import { CatalogPage } from './pages/CatalogPage.tsx';
-import { PatronPortalPage } from './pages/PatronPortalPage.tsx';
-import { AuthPage, type AuthPortal, type UserAuthMode } from './pages/AuthPage.tsx';
-import { BookDetailModal } from './components/BookDetailModal.tsx';
-import { BookFormModal, type BookFormPrefill } from './components/BookFormModal.tsx';
+import type { AuthPortal, UserAuthMode } from './pages/AuthPage.tsx';
+import type { BookFormPrefill } from './components/BookFormModal.tsx';
 import { I18nProvider, useI18n } from './i18n/translations.ts';
+
+const PatronPortalPage = lazy(() =>
+  import('./pages/PatronPortalPage.tsx').then((m) => ({
+    default: m.PatronPortalPage,
+  }))
+);
+
+const AuthPage = lazy(() =>
+  import('./pages/AuthPage.tsx').then((m) => ({
+    default: m.AuthPage,
+  }))
+);
+
+const BookDetailModal = lazy(() =>
+  import('./components/BookDetailModal.tsx').then((m) => ({
+    default: m.BookDetailModal,
+  }))
+);
+
+const BookFormModal = lazy(() =>
+  import('./components/BookFormModal.tsx').then((m) => ({
+    default: m.BookFormModal,
+  }))
+);
+
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal.tsx').then((m) => ({
+    default: m.CommandPaletteModal,
+  }))
+);
 
 const CommunityPage = lazy(() =>
   import('./pages/CommunityPage.tsx').then((m) => ({
@@ -109,6 +138,10 @@ function parseHashRoute(hashStr: string): RouteState | null {
       return { tab: 'auth', portal: 'user', userMode: 'signin', bookId: null };
     case 'register':
       return { tab: 'auth', portal: 'user', userMode: 'signup', bookId: null };
+    case 'forgot-password':
+      return { tab: 'auth', portal: 'user', userMode: 'forgot', bookId: null };
+    case 'reset-password':
+      return { tab: 'auth', portal: 'user', userMode: 'recovery', bookId: null };
     case 'admin-login':
       return { tab: 'auth', portal: 'admin', userMode: 'signin', bookId: null };
     case 'connection':
@@ -132,6 +165,8 @@ function buildHashForRoute(
   if (tab === 'analytics') return '#analytics';
   if (portal === 'admin') return '#admin-login';
   if (portal === 'connection') return '#connection';
+  if (userMode === 'forgot') return '#forgot-password';
+  if (userMode === 'recovery') return '#reset-password';
   return userMode === 'signup' ? '#register' : '#login';
 }
 
@@ -153,6 +188,7 @@ function AppContent() {
     initialRoute?.userMode ?? 'signin'
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   const [darkTheme, setDarkTheme] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -306,6 +342,17 @@ function AppContent() {
   }, [service, filters, snapshot]);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
     if (service.getMode() !== 'supabase') return;
     const sb = getSupabaseClient();
     if (!sb) return;
@@ -313,6 +360,14 @@ function AppContent() {
     const {
       data: { subscription },
     } = sb.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setActiveTab('auth');
+        setAuthPortal('user');
+        setUserAuthMode('recovery');
+        setSelectedBookId(null);
+        void refreshAll(service);
+        return;
+      }
       if (
         event === 'SIGNED_IN' ||
         event === 'SIGNED_OUT' ||
@@ -336,6 +391,7 @@ function AppContent() {
       .channel('nalanda-live-updates')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'books' }, scheduleSync)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'copies' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'copy_condition_logs' }, scheduleSync)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'loans' }, scheduleSync)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reservations' }, scheduleSync)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, scheduleSync)
@@ -387,6 +443,7 @@ function AppContent() {
         genres: [],
         languages: [],
         formats: [],
+        branches: [],
         yearBounds: { min: 1900, max: 2026 },
       }
     );
@@ -580,6 +637,20 @@ function AppContent() {
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              aria-label={t('commandPaletteTitle')}
+              title={`${t('commandPaletteTitle')} (Ctrl+K)`}
+              className="hidden shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-xs font-medium text-stone-600 shadow-2xs hover:bg-stone-100 sm:inline-flex"
+            >
+              <Search className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+              <span className="hidden xl:inline">{t('commandPaletteBtn')}</span>
+              <kbd className="rounded border border-stone-300 bg-white px-1 py-0.5 font-mono text-[10px] text-stone-500">
+                Ctrl+K
+              </kbd>
+            </button>
+
+            <button
+              type="button"
               onClick={toggleLang}
               aria-label={lang === 'en' ? t('switchToHindi') : t('switchToEnglish')}
               title={lang === 'en' ? t('switchToHindi') : t('switchToEnglish')}
@@ -592,8 +663,8 @@ function AppContent() {
             <button
               type="button"
               onClick={() => setDarkTheme((v) => !v)}
-              aria-label={darkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={darkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-label={darkTheme ? t('lightMode') : t('darkMode')}
+              title={darkTheme ? t('lightMode') : t('darkMode')}
               className="shrink-0 rounded-xl border border-stone-200 bg-white p-2 text-stone-700 shadow-2xs hover:bg-stone-50"
             >
               {darkTheme ? (
@@ -630,12 +701,12 @@ function AppContent() {
                     }
                     await refreshAll();
                   }}
-                  aria-label="Sign out"
-                  title="Sign out"
+                  aria-label={t('signOut')}
+                  title={t('signOut')}
                   className="hidden shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 shadow-2xs hover:bg-stone-50 sm:inline-flex"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">Sign Out</span>
+                  <span className="sr-only sm:not-sr-only">{t('signOut')}</span>
                 </button>
               </>
             ) : (
@@ -650,7 +721,7 @@ function AppContent() {
                   }`}
                 >
                   <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                  User Login / Register
+                  {t('userLoginRegister')}
                 </button>
                 <button
                   type="button"
@@ -662,7 +733,7 @@ function AppContent() {
                   }`}
                 >
                   <Shield className="h-3.5 w-3.5 text-emerald-900" aria-hidden="true" />
-                  Admin Login
+                  {t('adminLogin')}
                 </button>
               </>
             )}
@@ -792,8 +863,33 @@ function AppContent() {
                     openAuthPage('user', 'signin');
                     return;
                   }
-                  await service.toggleReadingList(bookId);
-                  await refreshAll();
+                  const added = await service.toggleReadingList(bookId);
+                  setSnapshot((prev) => {
+                    if (!prev) return prev;
+                    const exists = prev.reading_lists.some(
+                      (r) => r.book_id === bookId && r.member_id === currentMember.id
+                    );
+                    const nextLists = added
+                      ? exists
+                        ? prev.reading_lists
+                        : [
+                            ...prev.reading_lists,
+                            {
+                              id:
+                                typeof crypto !== 'undefined' && crypto.randomUUID
+                                  ? crypto.randomUUID()
+                                  : `rl-${bookId}-${Date.now()}`,
+                              member_id: currentMember.id,
+                              book_id: bookId,
+                              shelf: 'want_to_read' as ReadingShelf,
+                              created_at: new Date().toISOString(),
+                            },
+                          ]
+                      : prev.reading_lists.filter(
+                          (r) => !(r.book_id === bookId && r.member_id === currentMember.id)
+                        );
+                    return { ...prev, reading_lists: nextLists };
+                  });
                 }}
                 onAddBook={
                   isStaff
@@ -810,47 +906,101 @@ function AppContent() {
             )}
 
             {activeTab === 'patron' && (
-              <PatronPortalPage
-                snapshot={snapshot}
-                currentMember={currentMember}
-                onOpenAuth={() => openAuthPage('user', 'signin')}
-                onRenewLoan={async (loanId) => {
-                  await service.renewLoan(loanId);
-                  await refreshAll();
-                }}
-                onCancelHold={async (reservationId) => {
-                  await service.cancelHold(reservationId);
-                  await refreshAll();
-                }}
-                onSetReadingShelf={async (bookId, shelf) => {
-                  await service.setReadingListShelf(bookId, shelf);
-                  await refreshAll();
-                }}
-                onSaveBookReview={async (bookId, rating, reviewText) => {
-                  await service.saveBookReview(bookId, rating, reviewText);
-                  await refreshAll();
-                }}
-                onSavePatronNote={async (input) => {
-                  await service.savePatronBookNote(input);
-                  await refreshAll();
-                }}
-                onMarkNotificationRead={async (id) => {
-                  await service.markNotificationRead(id);
-                  await refreshAll();
-                }}
-                onUpdateProfile={async (updates) => {
-                  await service.updateOwnProfile(updates);
-                  await refreshAll();
-                }}
-                onSubmitSuggestion={async (input) => {
-                  await service.submitBookSuggestion(input);
-                  await refreshAll();
-                }}
-                onToggleSuggestionUpvote={async (suggestionId) => {
-                  await service.toggleSuggestionUpvote(suggestionId);
-                  await refreshAll();
-                }}
-              />
+              <Suspense
+                fallback={
+                  <div className="h-64 animate-pulse rounded-2xl border border-stone-200 bg-white" />
+                }
+              >
+                <PatronPortalPage
+                  snapshot={snapshot}
+                  currentMember={currentMember}
+                  onOpenAuth={() => openAuthPage('user', 'signin')}
+                  onSelectBook={(bookId) => {
+                    navigateTo('catalog');
+                    setTimeout(() => selectCatalogBook(bookId), 50);
+                  }}
+                  onRenewLoan={async (loanId) => {
+                    await service.renewLoan(loanId);
+                    await refreshAll();
+                  }}
+                  onCancelHold={async (reservationId) => {
+                    await service.cancelHold(reservationId);
+                    await refreshAll();
+                  }}
+                  onSetReadingShelf={async (bookId, shelf) => {
+                    await service.setReadingListShelf(bookId, shelf);
+                    setSnapshot((prev) => {
+                      if (!prev || !currentMember) return prev;
+                      if (shelf === null) {
+                        return {
+                          ...prev,
+                          reading_lists: prev.reading_lists.filter(
+                            (r) => !(r.book_id === bookId && r.member_id === currentMember.id)
+                          ),
+                        };
+                      }
+                      const existing = prev.reading_lists.find(
+                        (r) => r.book_id === bookId && r.member_id === currentMember.id
+                      );
+                      const nextLists = existing
+                        ? prev.reading_lists.map((r) =>
+                            r.id === existing.id ? { ...r, shelf } : r
+                          )
+                        : [
+                            ...prev.reading_lists,
+                            {
+                              id:
+                                typeof crypto !== 'undefined' && crypto.randomUUID
+                                  ? crypto.randomUUID()
+                                  : `rl-${bookId}-${Date.now()}`,
+                              member_id: currentMember.id,
+                              book_id: bookId,
+                              shelf,
+                              created_at: new Date().toISOString(),
+                            },
+                          ];
+                      return { ...prev, reading_lists: nextLists };
+                    });
+                  }}
+                  onSaveBookReview={async (bookId, rating, reviewText) => {
+                    await service.saveBookReview(bookId, rating, reviewText);
+                    await refreshAll();
+                  }}
+                  onSavePatronNote={async (input) => {
+                    await service.savePatronBookNote(input);
+                    await refreshAll();
+                  }}
+                  onMarkNotificationRead={async (id) => {
+                    await service.markNotificationRead(id);
+                    setSnapshot((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            notifications: prev.notifications.map((n) =>
+                              n.id === id ? { ...n, is_read: true } : n
+                            ),
+                          }
+                        : prev
+                    );
+                  }}
+                  onSubmitFineUpiReference={async (fineId, upiRef) => {
+                    await service.submitFineUpiReference(fineId, upiRef);
+                    await refreshAll();
+                  }}
+                  onUpdateProfile={async (updates) => {
+                    await service.updateOwnProfile(updates);
+                    await refreshAll();
+                  }}
+                  onSubmitSuggestion={async (input) => {
+                    await service.submitBookSuggestion(input);
+                    await refreshAll();
+                  }}
+                  onToggleSuggestionUpvote={async (suggestionId) => {
+                    await service.toggleSuggestionUpvote(suggestionId);
+                    await refreshAll();
+                  }}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'community' && (
@@ -873,6 +1023,10 @@ function AppContent() {
                   onLoadAvailability={(date) => service.loadSpaceAvailability(date)}
                   onBookSpace={async (input) => {
                     await service.bookStudySpace(input);
+                    await refreshAll();
+                  }}
+                  onBookSpaceSeries={async (input) => {
+                    await service.bookStudySpaceSeries(input);
                     await refreshAll();
                   }}
                   onCancelBooking={async (bookingId) => {
@@ -917,6 +1071,7 @@ function AppContent() {
                 <LibrarianAdminPage
                   snapshot={snapshot}
                   currentMember={currentMember}
+                  useSupabaseStorage={service.getMode() === 'supabase'}
                   onOpenBookForm={(book) => {
                     setBookFormPrefill(null);
                     setPendingSuggestionId(null);
@@ -984,6 +1139,14 @@ function AppContent() {
                     await service.saveStocktakeAudit(input);
                     await refreshAll();
                   }}
+                  onRecordCopyDamageClaim={async (input) => {
+                    await service.recordCopyDamageClaim(input);
+                    await refreshAll();
+                  }}
+                  onBlockSpaceMaintenance={async (input) => {
+                    await service.blockStudySpaceMaintenance(input);
+                    await refreshAll();
+                  }}
                 />
               </Suspense>
             )}
@@ -1019,169 +1182,243 @@ function AppContent() {
             )}
 
             {activeTab === 'auth' && (
-              <AuthPage
-                portal={authPortal}
-                userMode={userAuthMode}
-                mode={service.getMode()}
-                currentMember={currentMember}
-                onChangePortal={(portal) => navigateTo('auth', portal, userAuthMode)}
-                onChangeUserMode={(userMode) => navigateTo('auth', 'user', userMode)}
-                onBackToCatalog={() => navigateTo('catalog')}
-                onNavigateAfterLogin={(targetTab) => navigateTo(targetTab)}
-                onSignInPassword={async (email, pw) => {
-                  const member = await service.signInWithPassword(email, pw);
-                  await refreshAll();
-                  return member;
-                }}
-                onSignUpPassword={async (email, pw, name) => {
-                  const outcome = await service.signUpWithPassword(email, pw, name);
-                  if (outcome.sessionCreated) {
+              <Suspense
+                fallback={
+                  <div className="h-64 animate-pulse rounded-2xl border border-stone-200 bg-white" />
+                }
+              >
+                <AuthPage
+                  portal={authPortal}
+                  userMode={userAuthMode}
+                  mode={service.getMode()}
+                  currentMember={currentMember}
+                  onChangePortal={(portal) => navigateTo('auth', portal, userAuthMode)}
+                  onChangeUserMode={(userMode) => navigateTo('auth', 'user', userMode)}
+                  onBackToCatalog={() => navigateTo('catalog')}
+                  onNavigateAfterLogin={(targetTab) => navigateTo(targetTab)}
+                  onSignInPassword={async (email, pw) => {
+                    const member = await service.signInWithPassword(email, pw);
                     await refreshAll();
-                  }
-                  return outcome;
-                }}
-                onResendConfirmation={async (email) => {
-                  await service.resendSignupConfirmation(email);
-                }}
-                onSignInGitHub={async () => {
-                  await service.signInWithGitHubOAuth();
-                  await refreshAll();
-                }}
-                onSignOut={async () => {
-                  await service.signOut();
-                  await refreshAll();
-                }}
-                onSwitchDemoRole={(memberId) => {
-                  service.switchDemoRole?.(memberId);
-                  refreshAll();
-                }}
-                onResetDemoData={() => {
-                  service.resetDemoData?.();
-                  refreshAll();
-                }}
-                onConnectionChanged={handleReconnect}
-              />
+                    return member;
+                  }}
+                  onSignUpPassword={async (email, pw, name) => {
+                    const outcome = await service.signUpWithPassword(email, pw, name);
+                    if (outcome.sessionCreated) {
+                      await refreshAll();
+                    }
+                    return outcome;
+                  }}
+                  onResendConfirmation={async (email) => {
+                    await service.resendSignupConfirmation(email);
+                  }}
+                  onRequestPasswordReset={async (email) => {
+                    await service.requestPasswordReset(email);
+                  }}
+                  onUpdatePassword={async (newPw) => {
+                    await service.updateAccountPassword(newPw);
+                    await refreshAll();
+                  }}
+                  onSignInGitHub={async () => {
+                    await service.signInWithGitHubOAuth();
+                    await refreshAll();
+                  }}
+                  onSignOut={async () => {
+                    await service.signOut();
+                    await refreshAll();
+                  }}
+                  onSwitchDemoRole={(memberId) => {
+                    service.switchDemoRole?.(memberId);
+                    refreshAll();
+                  }}
+                  onResetDemoData={() => {
+                    service.resetDemoData?.();
+                    refreshAll();
+                  }}
+                  onConnectionChanged={handleReconnect}
+                />
+              </Suspense>
             )}
           </>
         )}
       </main>
 
       {/* Modals */}
-      <BookDetailModal
-        item={selectedEnrichedBook}
-        relatedTitles={relatedTitles}
-        reviews={snapshot?.book_reviews ?? []}
-        currentMember={currentMember}
-        currentShelf={
-          selectedEnrichedBook ? (shelfByBookId.get(selectedEnrichedBook.book.id) ?? null) : null
-        }
-        patronNote={
-          selectedEnrichedBook && currentMember
-            ? (snapshot?.patron_book_notes ?? []).find(
-                (n) => n.book_id === selectedEnrichedBook.book.id && n.member_id === currentMember.id
-              ) ?? null
-            : null
-        }
-        hasActiveLoan={Boolean(
-          currentMember &&
-            selectedEnrichedBook &&
-            snapshot?.loans.some(
-              (l) =>
-                l.book_id === selectedEnrichedBook.book.id &&
-                l.member_id === currentMember.id &&
-                (l.status === 'Active' || l.status === 'Overdue')
-            )
-        )}
-        hasPendingRequest={Boolean(
-          currentMember &&
-            selectedEnrichedBook &&
-            snapshot?.loans.some(
-              (l) =>
-                l.book_id === selectedEnrichedBook.book.id &&
-                l.member_id === currentMember.id &&
-                l.status === 'Pending'
-            )
-        )}
-        hasActiveHold={Boolean(
-          currentMember &&
-            selectedEnrichedBook &&
-            snapshot?.reservations.some(
-              (r) =>
-                r.book_id === selectedEnrichedBook.book.id &&
-                r.member_id === currentMember.id &&
-                (r.status === 'Queued' || r.status === 'ReadyForPickup')
-            )
-        )}
-        onClose={() => selectCatalogBook(null)}
-        onSelectRelated={(rel) => selectCatalogBook(rel.book.id)}
-        onSetReadingShelf={async (bookId, shelf) => {
-          await service.setReadingListShelf(bookId, shelf);
-          await refreshAll();
-        }}
-        onSavePatronNote={async (input) => {
-          await service.savePatronBookNote(input);
-          await refreshAll();
-        }}
-        onSaveReview={async (bookId, rating, reviewText) => {
-          await service.saveBookReview(bookId, rating, reviewText);
-          await refreshAll();
-        }}
-        onDeleteReview={async (reviewId) => {
-          await service.deleteBookReview(reviewId);
-          await refreshAll();
-        }}
-        onSubmitBorrowRequest={async (bookId, notes) => {
-          await service.submitBorrowRequest(bookId, notes);
-          await refreshAll();
-        }}
-        onPlaceHold={async (bookId) => {
-          await service.placeHold(bookId);
-          await refreshAll();
-        }}
-        onEditBook={(item) => {
-          setBookFormPrefill(null);
-          setPendingSuggestionId(null);
-          setBookFormTarget(item.book);
-        }}
-        onOpenAuth={() => openAuthPage('user', 'signin')}
-      />
-
-      <BookFormModal
-        isOpen={bookFormTarget !== undefined}
-        initialBook={bookFormTarget ?? null}
-        initialPrefill={bookFormPrefill}
-        existingBooks={snapshot?.books ?? []}
-        useSupabaseStorage={service.getMode() === 'supabase'}
-        onClose={() => {
-          setBookFormTarget(undefined);
-          setBookFormPrefill(null);
-          setPendingSuggestionId(null);
-          setPendingDonationId(null);
-        }}
-        onSave={async (book, initialCopies) => {
-          const saved = await service.upsertBookWithCopies(book, initialCopies);
-          if (pendingSuggestionId) {
-            await service.updateSuggestionStatus(
-              pendingSuggestionId,
-              'Added',
-              'Added to library catalog.',
-              saved.book.id
-            );
+      <Suspense fallback={null}>
+        <BookDetailModal
+          item={selectedEnrichedBook}
+          relatedTitles={relatedTitles}
+          reviews={snapshot?.book_reviews ?? []}
+          currentMember={currentMember}
+          currentShelf={
+            selectedEnrichedBook ? (shelfByBookId.get(selectedEnrichedBook.book.id) ?? null) : null
+          }
+          patronNote={
+            selectedEnrichedBook && currentMember
+              ? (snapshot?.patron_book_notes ?? []).find(
+                  (n) => n.book_id === selectedEnrichedBook.book.id && n.member_id === currentMember.id
+                ) ?? null
+              : null
+          }
+          hasActiveLoan={Boolean(
+            currentMember &&
+              selectedEnrichedBook &&
+              snapshot?.loans.some(
+                (l) =>
+                  l.book_id === selectedEnrichedBook.book.id &&
+                  l.member_id === currentMember.id &&
+                  (l.status === 'Active' || l.status === 'Overdue')
+              )
+          )}
+          hasPendingRequest={Boolean(
+            currentMember &&
+              selectedEnrichedBook &&
+              snapshot?.loans.some(
+                (l) =>
+                  l.book_id === selectedEnrichedBook.book.id &&
+                  l.member_id === currentMember.id &&
+                  l.status === 'Pending'
+              )
+          )}
+          hasActiveHold={Boolean(
+            currentMember &&
+              selectedEnrichedBook &&
+              snapshot?.reservations.some(
+                (r) =>
+                  r.book_id === selectedEnrichedBook.book.id &&
+                  r.member_id === currentMember.id &&
+                  (r.status === 'Queued' || r.status === 'ReadyForPickup')
+              )
+          )}
+          onClose={() => selectCatalogBook(null)}
+          onSelectRelated={(rel) => selectCatalogBook(rel.book.id)}
+          onSetReadingShelf={async (bookId, shelf) => {
+            await service.setReadingListShelf(bookId, shelf);
+            setSnapshot((prev) => {
+              if (!prev || !currentMember) return prev;
+              if (shelf === null) {
+                return {
+                  ...prev,
+                  reading_lists: prev.reading_lists.filter(
+                    (r) => !(r.book_id === bookId && r.member_id === currentMember.id)
+                  ),
+                };
+              }
+              const existing = prev.reading_lists.find(
+                (r) => r.book_id === bookId && r.member_id === currentMember.id
+              );
+              const nextLists = existing
+                ? prev.reading_lists.map((r) => (r.id === existing.id ? { ...r, shelf } : r))
+                : [
+                    ...prev.reading_lists,
+                    {
+                      id:
+                        typeof crypto !== 'undefined' && crypto.randomUUID
+                          ? crypto.randomUUID()
+                          : `rl-${bookId}-${Date.now()}`,
+                      member_id: currentMember.id,
+                      book_id: bookId,
+                      shelf,
+                      created_at: new Date().toISOString(),
+                    },
+                  ];
+              return { ...prev, reading_lists: nextLists };
+            });
+          }}
+          onSavePatronNote={async (input) => {
+            await service.savePatronBookNote(input);
+            await refreshAll();
+          }}
+          onSaveReview={async (bookId, rating, reviewText) => {
+            await service.saveBookReview(bookId, rating, reviewText);
+            await refreshAll();
+          }}
+          onDeleteReview={async (reviewId) => {
+            await service.deleteBookReview(reviewId);
+            await refreshAll();
+          }}
+          onSubmitBorrowRequest={async (bookId, notes) => {
+            await service.submitBorrowRequest(bookId, notes);
+            await refreshAll();
+          }}
+          onPlaceHold={async (bookId) => {
+            await service.placeHold(bookId);
+            await refreshAll();
+          }}
+          onEditBook={(item) => {
+            setBookFormPrefill(null);
             setPendingSuggestionId(null);
-          }
-          if (pendingDonationId) {
-            await service.updateBookDonationStatus(
-              pendingDonationId,
-              'AddedToCatalog',
-              'Accepted and cataloged from patron donation.',
-              saved.book.id
-            );
+            setBookFormTarget(item.book);
+          }}
+          onOpenAuth={() => openAuthPage('user', 'signin')}
+        />
+
+        <BookFormModal
+          isOpen={bookFormTarget !== undefined}
+          initialBook={bookFormTarget ?? null}
+          initialPrefill={bookFormPrefill}
+          existingBooks={snapshot?.books ?? []}
+          useSupabaseStorage={service.getMode() === 'supabase'}
+          onClose={() => {
+            setBookFormTarget(undefined);
+            setBookFormPrefill(null);
+            setPendingSuggestionId(null);
             setPendingDonationId(null);
+          }}
+          onSave={async (book, initialCopies) => {
+            const saved = await service.upsertBookWithCopies(book, initialCopies);
+            if (pendingSuggestionId) {
+              await service.updateSuggestionStatus(
+                pendingSuggestionId,
+                'Added',
+                'Added to library catalog.',
+                saved.book.id
+              );
+              setPendingSuggestionId(null);
+            }
+            if (pendingDonationId) {
+              await service.updateBookDonationStatus(
+                pendingDonationId,
+                'AddedToCatalog',
+                'Accepted and cataloged from patron donation.',
+                saved.book.id
+              );
+              setPendingDonationId(null);
+            }
+            setBookFormPrefill(null);
+            await refreshAll();
+          }}
+        />
+
+        <CommandPaletteModal
+          isOpen={commandPaletteOpen}
+          books={snapshot?.enrichedCatalog ?? localEngine?.getAll() ?? []}
+          branches={facetOptions.branches}
+          currentMember={currentMember}
+          darkTheme={darkTheme}
+          onClose={() => setCommandPaletteOpen(false)}
+          onSelectBook={(bookId) => {
+            navigateTo('catalog');
+            setTimeout(() => selectCatalogBook(bookId), 40);
+          }}
+          onFilterBranch={(branch) =>
+            setFilters((prev) => ({ ...prev, branch, page: 1 }))
           }
-          setBookFormPrefill(null);
-          await refreshAll();
-        }}
-      />
+          onNavigate={(tab) => navigateTo(tab)}
+          onOpenAuth={(portal) => openAuthPage(portal, 'signin')}
+          onAddBook={
+            isStaff
+              ? () => {
+                  setBookFormPrefill(null);
+                  setPendingSuggestionId(null);
+                  setPendingDonationId(null);
+                  setBookFormTarget(null);
+                }
+              : undefined
+          }
+          onToggleTheme={() => setDarkTheme((v) => !v)}
+          onToggleLanguage={toggleLang}
+        />
+      </Suspense>
 
       {/* Footer */}
       <footer className="mt-12 border-t border-stone-200/80 bg-white/85 py-6 text-xs text-stone-600 no-print">

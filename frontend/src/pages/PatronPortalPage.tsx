@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Bell,
+  BellRing,
   Bookmark,
   BookOpen,
+  Calendar,
   Clock,
   CreditCard,
   Download,
@@ -13,6 +15,7 @@ import {
   Printer,
   RefreshCw,
   Search,
+  Sparkles,
   Target,
   ThumbsUp,
   Upload,
@@ -23,6 +26,10 @@ import type { LibrarySnapshot } from '../services/libraryService.ts';
 import type { Book, Member, ReadingShelf } from '../schemas/index.ts';
 import { checkRenewEligibility, getMemberUnpaidFineTotal } from '../domain/eligibility.ts';
 import { computeReadingAchievements } from '../domain/readingBadges.ts';
+import {
+  buildPersonalizedRecommendations,
+  computeReadingCertificateStats,
+} from '../domain/readingRecommendations.ts';
 import { diffDays, toISODate } from '../domain/dateUtils.ts';
 import { StatusBadge, loanStatusTone } from '../components/StatusBadge.tsx';
 import { DigitalReaderModal } from '../components/DigitalReaderModal.tsx';
@@ -30,11 +37,20 @@ import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { buildUpiPaymentUri, generateQrDataUrl } from '../services/barcodePrint.ts';
 import { lookupBookByIsbn } from '../services/isbnLookup.ts';
 import { parseGoodreadsExportCsv, type GoodreadsImportPreview } from '../services/goodreadsImport.ts';
+import {
+  disableBrowserAlerts,
+  downloadIcsEvent,
+  enableBrowserAlerts,
+  getBrowserAlertsOptIn,
+  notifyBrowserIfOptedIn,
+} from '../services/calendarExport.ts';
+import { useI18n } from '../i18n/translations.ts';
 
 interface PatronPortalPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
   onOpenAuth: () => void;
+  onSelectBook?: (bookId: string) => void;
   onRenewLoan: (loanId: string) => Promise<void>;
   onCancelHold: (reservationId: string) => Promise<void>;
   onSetReadingShelf: (bookId: string, shelf: ReadingShelf | null) => Promise<void>;
@@ -47,6 +63,7 @@ interface PatronPortalPageProps {
     bookmarks?: number[];
   }) => Promise<void>;
   onMarkNotificationRead: (id: string) => Promise<void>;
+  onSubmitFineUpiReference?: (fineId: string, upiReference: string) => Promise<void>;
   onUpdateProfile: (updates: {
     full_name: string;
     phone: string;
@@ -72,16 +89,19 @@ export function PatronPortalPage({
   snapshot,
   currentMember,
   onOpenAuth,
+  onSelectBook,
   onRenewLoan,
   onCancelHold,
   onSetReadingShelf,
   onSaveBookReview,
   onSavePatronNote,
   onMarkNotificationRead,
+  onSubmitFineUpiReference,
   onUpdateProfile,
   onSubmitSuggestion,
   onToggleSuggestionUpvote,
 }: PatronPortalPageProps) {
+  const { t, l } = useI18n();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [notifyEmail, setNotifyEmail] = useState(true);
@@ -91,8 +111,11 @@ export function PatronPortalPage({
   const [readerBook, setReaderBook] = useState<Book | null>(null);
 
   const [showCardModal, setShowCardModal] = useState(false);
+  const [showCertificateModal, setShowCertificateModal] = useState(false);
   const [memberQrUrl, setMemberQrUrl] = useState('');
   const [upiQrUrl, setUpiQrUrl] = useState('');
+  const [upiDrafts, setUpiDrafts] = useState<Record<string, string>>({});
+  const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => getBrowserAlertsOptIn());
 
   // Book suggestion form
   const [sugIsbn, setSugIsbn] = useState('');
@@ -161,17 +184,20 @@ export function PatronPortalPage({
       <div className="mx-auto max-w-xl rounded-2xl border border-stone-200 bg-white p-8 text-center shadow-sm">
         <User className="mx-auto h-10 w-10 text-emerald-800" aria-hidden="true" />
         <h1 className="mt-3 font-serif-display text-2xl font-bold text-stone-900">
-          Patron Self-Service Portal
+          {l('Patron Self-Service Portal', 'पाठक स्व-सेवा पोर्टल')}
         </h1>
         <p className="mt-2 text-sm text-stone-600">
-          Sign in with your Supabase account, GitHub OAuth, or switch to a Demo Patron account to view active loans, digital library card, reading shelves, holds, and book suggestions.
+          {l(
+            'Sign in with your Supabase account, GitHub OAuth, or switch to a Demo Patron account to view active loans, digital library card, reading shelves, holds, and book suggestions.',
+            'सक्रिय ऋण, डिजिटल पुस्तकालय कार्ड, पठन सूची, होल्ड व अनुशंसाएँ देखने के लिए लॉगिन करें।'
+          )}
         </p>
         <button
           type="button"
           onClick={onOpenAuth}
           className="mt-5 rounded-xl bg-emerald-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-emerald-800"
         >
-          Sign In / Switch Account
+          {l('Sign In / Switch Account', 'लॉगिन / खाता बदलें')}
         </button>
       </div>
     );
@@ -218,6 +244,41 @@ export function PatronPortalPage({
   );
   const goalTarget = currentMember.reading_goal_yearly ?? 12;
   const goalPct = Math.min(100, Math.round((finishedCount / Math.max(1, goalTarget)) * 100));
+
+  const recommendations = useMemo(
+    () =>
+      buildPersonalizedRecommendations({
+        enrichedCatalog: snapshot.enrichedCatalog,
+        member: currentMember,
+        loans: snapshot.loans,
+        reservations: snapshot.reservations,
+        readingLists: snapshot.reading_lists,
+        reviews: snapshot.book_reviews ?? [],
+        patronNotes: snapshot.patron_book_notes ?? [],
+        limit: 4,
+      }),
+    [
+      currentMember,
+      snapshot.book_reviews,
+      snapshot.enrichedCatalog,
+      snapshot.loans,
+      snapshot.patron_book_notes,
+      snapshot.reading_lists,
+      snapshot.reservations,
+    ]
+  );
+
+  const certificateStats = useMemo(
+    () =>
+      computeReadingCertificateStats({
+        member: currentMember,
+        loans: snapshot.loans,
+        books: snapshot.books,
+        patronNotes: snapshot.patron_book_notes ?? [],
+        reviews: snapshot.book_reviews ?? [],
+      }),
+    [currentMember, snapshot.book_reviews, snapshot.books, snapshot.loans, snapshot.patron_book_notes]
+  );
 
   const maxLoans =
     currentMember.max_loans_override ?? snapshot.library_settings.max_active_loans;
@@ -277,25 +338,35 @@ export function PatronPortalPage({
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/90 bg-white p-6 shadow-xs">
         <div>
           <h1 className="font-serif-display text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
-            My Library Portal
+            {t('navPatron')}
           </h1>
           <p className="mt-1 text-sm text-stone-600">
-            Signed in as <strong>{currentMember.full_name}</strong> ·{' '}
-            <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-xs">{currentMember.member_code}</span> · Status:{' '}
+            {l('Signed in as', 'लॉग इन:')} <strong>{currentMember.full_name}</strong> ·{' '}
+            <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-xs">{currentMember.member_code}</span> · {l('Status', 'स्थिति')}:{' '}
             <StatusBadge tone={currentMember.status === 'Active' ? 'emerald' : 'rose'}>
               {currentMember.status}
             </StatusBadge>
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowCardModal(true)}
-          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-900 to-teal-800 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:brightness-110"
-        >
-          <CreditCard className="h-4 w-4 text-amber-300" aria-hidden="true" />
-          Digital Library Card (QR)
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCertificateModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+          >
+            <Award className="h-4 w-4 text-amber-700" aria-hidden="true" />
+            {t('printCertificate')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCardModal(true)}
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-900 to-teal-800 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:brightness-110"
+          >
+            <CreditCard className="h-4 w-4 text-amber-300" aria-hidden="true" />
+            {l('Digital Library Card (QR)', 'डिजिटल लाइब्रेरी कार्ड (QR)')}
+          </button>
+        </div>
       </div>
 
       {message && (
@@ -313,30 +384,34 @@ export function PatronPortalPage({
       {/* Summary KPIs + Annual Reading Goal */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <div className="rounded-2xl border border-stone-200/90 border-t-4 border-t-emerald-700 bg-white p-4 shadow-2xs">
-          <p className="text-xs font-medium text-stone-500">Active &amp; Pending Loans</p>
+          <p className="text-xs font-medium text-stone-500">
+            {l('Active & Pending Loans', 'सक्रिय व लंबित ऋण')}
+          </p>
           <p className="mt-1.5 font-serif-display text-2xl font-bold tabular-nums text-stone-900">
             {openLoans.length} <span className="font-sans text-sm font-normal text-stone-500">/ {maxLoans}</span>
           </p>
         </div>
         <div className="rounded-2xl border border-stone-200/90 border-t-4 border-t-amber-500 bg-white p-4 shadow-2xs">
-          <p className="text-xs font-medium text-stone-500">Waitlist &amp; Ready Holds</p>
+          <p className="text-xs font-medium text-stone-500">
+            {l('Waitlist & Ready Holds', 'प्रतीक्षा सूची व होल्ड')}
+          </p>
           <p className="mt-1.5 font-serif-display text-2xl font-bold tabular-nums text-stone-900">{myReservations.length}</p>
         </div>
         <div className="rounded-2xl border border-stone-200/90 border-t-4 border-t-rose-500 bg-white p-4 shadow-2xs">
-          <p className="text-xs font-medium text-stone-500">Unpaid Fines</p>
+          <p className="text-xs font-medium text-stone-500">{l('Unpaid Fines', 'बकाया जुर्माना')}</p>
           <p className={`mt-1.5 font-serif-display text-2xl font-bold tabular-nums ${unpaidTotal > 0 ? 'text-rose-700' : 'text-emerald-800'}`}>
             {snapshot.library_settings.currency} {unpaidTotal.toFixed(2)}
           </p>
         </div>
         <div className="rounded-2xl border border-stone-200/90 border-t-4 border-t-sky-600 bg-white p-4 shadow-2xs">
-          <p className="text-xs font-medium text-stone-500">Saved on Shelves</p>
+          <p className="text-xs font-medium text-stone-500">{l('Saved on Shelves', 'पठन शेल्फ में')}</p>
           <p className="mt-1.5 font-serif-display text-2xl font-bold tabular-nums text-stone-900">{myShelfRows.length}</p>
         </div>
         <div className="col-span-2 rounded-2xl border border-stone-200/90 border-t-4 border-t-emerald-900 bg-white p-4 shadow-2xs lg:col-span-1">
           <p className="flex items-center justify-between text-xs font-medium text-stone-500">
             <span className="inline-flex items-center gap-1">
               <Target className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
-              Reading Goal
+              {l('Reading Goal', 'पठन लक्ष्य')}
             </span>
             <span className="font-mono font-semibold text-stone-800">
               {finishedCount} / {goalTarget}
@@ -348,7 +423,9 @@ export function PatronPortalPage({
               style={{ width: `${goalPct}%` }}
             />
           </div>
-          <p className="mt-1.5 text-[11px] text-stone-500">{goalPct}% of yearly target</p>
+          <p className="mt-1.5 text-[11px] text-stone-500">
+            {goalPct}% {l('of yearly target', 'वार्षिक लक्ष्य का')}
+          </p>
         </div>
       </div>
 
@@ -356,21 +433,23 @@ export function PatronPortalPage({
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
         <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
           <BookOpen className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-          Current Loans &amp; Borrow Requests
+          {l('Current Loans & Borrow Requests', 'वर्तमान ऋण व अनुरोध')}
         </h2>
         {openLoans.length === 0 ? (
-          <p className="mt-3 text-sm text-stone-600">You have no active loans or pending requests.</p>
+          <p className="mt-3 text-sm text-stone-600">
+            {l('You have no active loans or pending requests.', 'आपका कोई सक्रिय ऋण या अनुरोध नहीं है।')}
+          </p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
               <thead className="bg-stone-50 font-semibold text-stone-700">
                 <tr>
-                  <th className="px-3 py-2.5">Title</th>
-                  <th className="px-3 py-2.5">Copy</th>
-                  <th className="px-3 py-2.5">Due Date</th>
-                  <th className="px-3 py-2.5">Renewals</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5 text-right">Action</th>
+                  <th className="px-3 py-2.5">{l('Title', 'शीर्षक')}</th>
+                  <th className="px-3 py-2.5">{l('Copy', 'प्रति')}</th>
+                  <th className="px-3 py-2.5">{l('Due Date', 'देय तिथि')}</th>
+                  <th className="px-3 py-2.5">{l('Renewals', 'नवीनीकरण')}</th>
+                  <th className="px-3 py-2.5">{l('Status', 'स्थिति')}</th>
+                  <th className="px-3 py-2.5 text-right">{l('Action', 'कार्रवाई')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
@@ -406,24 +485,51 @@ export function PatronPortalPage({
                       </td>
                       <td className="px-3 py-2.5 text-right">
                         {loan.status === 'Pending' ? (
-                          <span className="text-[11px] text-stone-500">Awaiting librarian</span>
+                          <span className="text-[11px] text-stone-500">
+                            {l('Awaiting librarian', 'लाइब्रेरियन की प्रतीक्षा')}
+                          </span>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={!renewCheck.eligible || busyId === loan.id}
-                            title={renewCheck.reasons.join(' ')}
-                            onClick={() =>
-                              runAction(
-                                loan.id,
-                                () => onRenewLoan(loan.id),
-                                `Renewed "${book?.title ?? 'book'}" successfully.`
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-45"
-                          >
-                            <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                            Renew
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            {loan.due_date && (
+                              <button
+                                type="button"
+                                title={t('downloadIcs')}
+                                onClick={() => {
+                                  const due = new Date(`${loan.due_date}T10:00:00`);
+                                  const end = new Date(`${loan.due_date}T11:00:00`);
+                                  downloadIcsEvent({
+                                    uid: `loan-due-${loan.id}`,
+                                    title: `Return Book: ${book?.title ?? 'Library Book'}`,
+                                    description: `Copy ${copy?.copy_code ?? ''} due at ${snapshot.library_settings.library_name}.`,
+                                    location: snapshot.library_settings.library_name,
+                                    startDate: due,
+                                    endDate: end,
+                                    filename: `due-${copy?.copy_code ?? loan.id}.ics`,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                              >
+                                <Calendar className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+                                .ics
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={!renewCheck.eligible || busyId === loan.id}
+                              title={renewCheck.reasons.join(' ')}
+                              onClick={() =>
+                                runAction(
+                                  loan.id,
+                                  () => onRenewLoan(loan.id),
+                                  `Renewed "${book?.title ?? 'book'}" successfully.`
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                              {l('Renew', 'नवीनीकरण')}
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -434,6 +540,57 @@ export function PatronPortalPage({
           </div>
         )}
       </section>
+
+      {/* Personalized Recommendations Carousel (F2) */}
+      {recommendations.length > 0 && (
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+              <Sparkles className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              {t('recommendedForYou')}
+            </h2>
+            <span className="text-xs text-stone-500">
+              {l('Based on your reading history & shelves', 'आपके पठन इतिहास व शेल्फ पर आधारित')}
+            </span>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {recommendations.map(({ item, reason }) => (
+              <div
+                key={item.book.id}
+                className="flex flex-col justify-between rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 text-xs"
+              >
+                <div>
+                  <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                    {reason}
+                  </span>
+                  <p className="mt-2 line-clamp-2 font-serif-display text-sm font-bold text-stone-900">
+                    {item.book.title}
+                  </p>
+                  <p className="mt-0.5 truncate text-stone-600">
+                    {item.book.authors.join(', ')}
+                  </p>
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-stone-200/80 pt-2">
+                  <span className="text-[11px] font-medium text-emerald-800">
+                    {item.availableCopies}/{item.totalCopies} {l('Available', 'उपलब्ध')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectBook
+                        ? onSelectBook(item.book.id)
+                        : setReaderBook(item.book)
+                    }
+                    className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-900 shadow-2xs hover:bg-emerald-50"
+                  >
+                    {l('Explore', 'देखें')}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Waitlist Holds */}
@@ -708,15 +865,58 @@ export function PatronPortalPage({
                 onChange={(e) => setNotifyEmail(e.target.checked)}
                 className="h-4 w-4 rounded border-stone-300"
               />
-              Receive due-date reminders, hold alerts, and overdue notices
+              {l(
+                'Receive due-date reminders, hold alerts, and overdue notices',
+                'देय तिथि अनुस्मारक, होल्ड अलर्ट व अतिदेय सूचनाएँ प्राप्त करें'
+              )}
             </label>
-            <button
-              type="submit"
-              disabled={busyId === 'profile'}
-              className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
-            >
-              Save Contact Preferences
-            </button>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={busyId === 'profile'}
+                className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {l('Save Contact Preferences', 'संपर्क प्राथमिकताएँ सहेजें')}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (alertsEnabled) {
+                    disableBrowserAlerts();
+                    setAlertsEnabled(false);
+                    setMessage({ tone: 'ok', text: l('Browser due-date alerts paused.', 'ब्राउज़र अलर्ट बंद किए गए।') });
+                    return;
+                  }
+                  const res = await enableBrowserAlerts();
+                  if (res === 'granted') {
+                    setAlertsEnabled(true);
+                    notifyBrowserIfOptedIn(
+                      snapshot.library_settings.library_name,
+                      openLoans.length > 0
+                        ? `Monitoring ${openLoans.length} active loan(s) for due-date alerts.`
+                        : 'Due-date browser notifications are now active.'
+                    );
+                    setMessage({ tone: 'ok', text: t('browserAlertsEnabled') });
+                  } else {
+                    setMessage({
+                      tone: 'err',
+                      text: l(
+                        'Browser notifications blocked or unsupported in this browser context.',
+                        'इस ब्राउज़र में सूचना अनुमति अवरुद्ध या असमर्थित है।'
+                      ),
+                    });
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                  alertsEnabled
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <BellRing className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                {alertsEnabled ? t('browserAlertsEnabled') : t('browserAlertsEnable')}
+              </button>
+            </div>
           </form>
         </section>
       </div>
@@ -1128,37 +1328,91 @@ export function PatronPortalPage({
 
           <div className="space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Fine Ledger ({myFines.length})
+              {l('Fine Ledger', 'जुर्माना खाता')} ({myFines.length})
             </h3>
             {myFines.length === 0 ? (
-              <p className="mt-2 text-xs text-stone-600">Clean record — no fines assessed.</p>
+              <p className="mt-2 text-xs text-stone-600">
+                {l('Clean record — no fines assessed.', 'स्वच्छ रिकॉर्ड — कोई जुर्माना नहीं।')}
+              </p>
             ) : (
               <>
                 <ul className="mt-2 space-y-2">
-                  {myFines.map((f) => (
-                    <li
-                      key={f.id}
-                      className="flex items-center justify-between rounded-lg border border-stone-200 px-3 py-2 text-xs"
-                    >
-                      <div>
-                        <p className="font-semibold text-stone-900">
-                          {f.currency} {f.amount.toFixed(2)} (Paid: {f.paid_amount.toFixed(2)})
-                        </p>
-                        <p className="text-stone-500">{f.notes}</p>
-                      </div>
-                      <StatusBadge
-                        tone={
-                          f.status === 'Paid'
-                            ? 'emerald'
-                            : f.status === 'Waived'
-                              ? 'slate'
-                              : 'rose'
-                        }
+                  {myFines.map((f) => {
+                    const utiVal = upiDrafts[f.id] ?? f.upi_reference ?? '';
+                    return (
+                      <li
+                        key={f.id}
+                        className="space-y-2 rounded-lg border border-stone-200 px-3 py-2.5 text-xs"
                       >
-                        {f.status}
-                      </StatusBadge>
-                    </li>
-                  ))}
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="font-semibold text-stone-900">
+                              {f.currency} {f.amount.toFixed(2)} ({l('Paid', 'भुगतान')}: {f.paid_amount.toFixed(2)})
+                            </p>
+                            <p className="text-stone-500">{f.notes}</p>
+                            {f.upi_reference && (
+                              <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-900">
+                                {t('upiSubmittedBadge')}: {f.upi_reference}
+                              </p>
+                            )}
+                          </div>
+                          <StatusBadge
+                            tone={
+                              f.status === 'Paid'
+                                ? 'emerald'
+                                : f.status === 'Waived'
+                                  ? 'slate'
+                                  : 'rose'
+                            }
+                          >
+                            {f.status}
+                          </StatusBadge>
+                        </div>
+
+                        {f.status === 'Unpaid' && onSubmitFineUpiReference && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (!utiVal.trim()) return;
+                              void runAction(
+                                `upi-${f.id}`,
+                                () => onSubmitFineUpiReference(f.id, utiVal.trim()),
+                                l(
+                                  'UPI UTR reference submitted for librarian verification.',
+                                  'लाइब्रेरियन सत्यापन के लिए UPI UTR संदर्भ जमा किया गया।'
+                                )
+                              );
+                            }}
+                            className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-2"
+                          >
+                            <input
+                              type="text"
+                              required
+                              minLength={4}
+                              maxLength={64}
+                              value={utiVal}
+                              onChange={(e) =>
+                                setUpiDrafts((prev) => ({
+                                  ...prev,
+                                  [f.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={t('upiReferenceLabel')}
+                              aria-label={t('upiReferenceLabel')}
+                              className="min-w-44 flex-1 rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-[11px]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={busyId === `upi-${f.id}` || !utiVal.trim()}
+                              className="rounded-lg bg-emerald-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                            >
+                              {t('submitUpiBtn')}
+                            </button>
+                          </form>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
 
                 {unpaidTotal > 0 && snapshot.library_settings.upi_id && upiQrUrl && (
@@ -1170,13 +1424,16 @@ export function PatronPortalPage({
                     />
                     <div>
                       <p className="font-semibold text-stone-900">
-                        Pay {snapshot.library_settings.currency} {unpaidTotal.toFixed(2)} via UPI
+                        {l('Pay', 'भुगतान करें')} {snapshot.library_settings.currency} {unpaidTotal.toFixed(2)} UPI
                       </p>
                       <p className="mt-0.5 font-mono text-[11px] text-stone-700">
                         UPI ID: {snapshot.library_settings.upi_id}
                       </p>
                       <p className="mt-1 text-[11px] text-stone-600">
-                        Show the transaction confirmation to the librarian at the desk to mark your fine settled.
+                        {l(
+                          'Scan & pay via UPI, then submit your 12-digit UTR above so a librarian can verify and settle your fine.',
+                          'UPI से भुगतान कर ऊपर अपना 12-अंकीय UTR दर्ज करें।'
+                        )}
                       </p>
                     </div>
                   </div>
@@ -1186,6 +1443,87 @@ export function PatronPortalPage({
           </div>
         </div>
       </section>
+
+      {/* Annual Reading Certificate Printable Modal (F2) */}
+      {showCertificateModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="certificate-modal-title"
+        >
+          <div className="animate-modal-in w-full max-w-xl rounded-3xl border border-stone-200 bg-white p-6 shadow-2xl print-sheet">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3 no-print">
+              <h2 id="certificate-modal-title" className="text-base font-semibold text-stone-900">
+                {t('certificateTitle')}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowCertificateModal(false)}
+                aria-label="Close certificate"
+                className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-2xl border-4 border-double border-amber-500/70 bg-gradient-to-br from-[#fdfbf7] to-[#f4efe3] p-6 text-center text-stone-900">
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-emerald-900">
+                {snapshot.library_settings.library_name}
+              </p>
+              <Award className="mx-auto mt-2 h-9 w-9 text-amber-600" aria-hidden="true" />
+              <h3 className="mt-2 font-serif-display text-2xl font-bold text-stone-900">
+                {t('certificateTitle')} ({certificateStats.year})
+              </h3>
+              <p className="mt-2 text-xs text-stone-600">
+                {l('Proudly presented to', 'सादर प्रदान किया गया')}
+              </p>
+              <p className="mt-1 font-serif-display text-2xl font-bold text-emerald-950">
+                {certificateStats.memberName}
+              </p>
+              <p className="font-mono text-xs text-stone-500">{certificateStats.memberCode}</p>
+
+              <div className="mt-5 grid grid-cols-3 gap-3 rounded-xl border border-amber-200/80 bg-white/80 p-3 text-xs">
+                <div>
+                  <p className="text-stone-500">{l('Books Finished', 'पूर्ण पुस्तकें')}</p>
+                  <p className="mt-0.5 font-serif-display text-xl font-bold text-stone-900">
+                    {certificateStats.booksCompleted}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-stone-500">{l('Est. Pages Read', 'पढ़े गए पृष्ठ')}</p>
+                  <p className="mt-0.5 font-serif-display text-xl font-bold text-stone-900">
+                    {certificateStats.totalPagesRead}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-stone-500">{l('Top Genre', 'प्रमुख विषय')}</p>
+                  <p className="mt-0.5 truncate font-semibold text-emerald-900">
+                    {certificateStats.topGenre}
+                  </p>
+                </div>
+              </div>
+
+              {certificateStats.completedTitles.length > 0 && (
+                <p className="mt-3 text-[11px] text-stone-600">
+                  Featured titles: {certificateStats.completedTitles.slice(0, 4).join(' · ')}
+                </p>
+              )}
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2 no-print">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                {t('printCertificate')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Scannable Digital Library Card Modal */}
       {showCardModal && (

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nalanda-lms-v5';
+const CACHE_NAME = 'nalanda-lms-v6';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -24,11 +24,12 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Never intercept Supabase API / Auth / Storage / external API calls
+  // Never intercept Supabase API / Auth / Storage / Edge Functions / external API calls
   if (
     url.hostname.includes('supabase.co') ||
     url.pathname.includes('/rest/v1/') ||
     url.pathname.includes('/auth/v1/') ||
+    url.pathname.includes('/functions/v1/') ||
     url.origin !== self.location.origin
   ) {
     return;

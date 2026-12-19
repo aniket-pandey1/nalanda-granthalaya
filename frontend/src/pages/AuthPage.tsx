@@ -7,6 +7,7 @@ import {
   EyeOff,
   Github,
   KeyRound,
+  LockKeyhole,
   LogIn,
   LogOut,
   MailCheck,
@@ -26,9 +27,10 @@ import {
   setForcedDemoMode,
 } from '../services/supabaseClient.ts';
 import { DEMO_USER_IDS } from '../services/demoSeed.ts';
+import { useI18n } from '../i18n/translations.ts';
 
 export type AuthPortal = 'user' | 'admin' | 'connection';
-export type UserAuthMode = 'signin' | 'signup';
+export type UserAuthMode = 'signin' | 'signup' | 'forgot' | 'recovery';
 
 interface AuthPageProps {
   portal: AuthPortal;
@@ -46,6 +48,8 @@ interface AuthPageProps {
     fullName: string
   ) => Promise<SignUpOutcome>;
   onResendConfirmation: (email: string) => Promise<void>;
+  onRequestPasswordReset: (email: string) => Promise<void>;
+  onUpdatePassword: (newPassword: string) => Promise<void>;
   onSignInGitHub: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onSwitchDemoRole: (memberId: string | null) => void;
@@ -77,16 +81,21 @@ export function AuthPage({
   onSignInPassword,
   onSignUpPassword,
   onResendConfirmation,
+  onRequestPasswordReset,
+  onUpdatePassword,
   onSignInGitHub,
   onSignOut,
   onSwitchDemoRole,
   onResetDemoData,
   onConnectionChanged,
 }: AuthPageProps) {
-  // User Login/Register state
+  const { t, l } = useI18n();
+
+  // User Login/Register & Recovery state
   const [userFullName, setUserFullName] = useState('');
   const [userEmail, setUserEmail] = useState('');
   const [userPassword, setUserPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showUserPassword, setShowUserPassword] = useState(false);
 
   // Admin Login state
@@ -201,6 +210,46 @@ export function AuthPage({
     }
   };
 
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      await onRequestPasswordReset(userEmail);
+      setInfo(t('resetEmailSent'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send reset email.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecoverySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfo(null);
+    if (userPassword.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    if (userPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await onUpdatePassword(userPassword);
+      setInfo(t('passwordUpdatedMsg'));
+      setUserPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update password.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveSupabase = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -244,23 +293,36 @@ export function AuthPage({
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Back to Catalog
+              {l('Back to Catalog', 'कैटलॉग पर वापस जाएँ')}
             </button>
             <h1 className="mt-2 font-serif-display text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">
               {portal === 'admin'
-                ? 'Admin & Librarian Login'
+                ? l('Admin & Librarian Login', 'प्रबंधक व लाइब्रेरियन लॉगिन')
                 : portal === 'connection'
-                  ? 'Backend Connection & Demo Sandbox'
-                  : userMode === 'signup'
-                    ? 'Create Patron Account'
-                    : 'User Sign In & Registration'}
+                  ? l('Backend Connection & Demo Sandbox', 'बैकएंड कनेक्शन व डेमो सैंडबॉक्स')
+                  : userMode === 'forgot'
+                    ? t('forgotPassword')
+                    : userMode === 'recovery'
+                      ? t('setNewPasswordHeading')
+                      : userMode === 'signup'
+                        ? l('Create Patron Account', 'पाठक खाता बनाएँ')
+                        : t('userLoginRegister')}
             </h1>
             <p className="mt-1 text-sm text-stone-600">
               {portal === 'admin'
-                ? 'Dedicated staff portal for Administrators and Librarians protected by PostgreSQL Row-Level Security.'
+                ? l(
+                    'Dedicated staff portal for Administrators and Librarians protected by PostgreSQL Row-Level Security.',
+                    'प्रशासकों व पुस्तकालयाध्यक्षों के लिए PostgreSQL RLS से सुरक्षित पोर्टल।'
+                  )
                 : portal === 'connection'
-                  ? 'Switch between live cloud Supabase PostgreSQL and offline browser Demo Sandbox.'
-                  : 'Sign in or register as a library patron to borrow books, place holds, and manage your reading list.'}
+                  ? l(
+                      'Switch between live cloud Supabase PostgreSQL and offline browser Demo Sandbox.',
+                      'लाइव क्लाउड Supabase और ऑफ़लाइन ब्राउज़र डेमो सैंडबॉक्स के बीच स्विच करें।'
+                    )
+                  : l(
+                      'Sign in, register, or recover your library account to borrow books, place holds, and manage reading shelves.',
+                      'पुस्तकें उधार लेने, होल्ड लगाने व अपनी पठन सूची सहेजने के लिए लॉगिन या पंजीकरण करें।'
+                    )}
             </p>
           </div>
 
@@ -278,7 +340,7 @@ export function AuthPage({
               }`}
             >
               <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-              User Login / Register
+              {t('userLoginRegister')}
             </button>
             <button
               type="button"
@@ -292,7 +354,7 @@ export function AuthPage({
               }`}
             >
               <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-              Admin Login
+              {t('adminLogin')}
             </button>
             <button
               type="button"
@@ -306,7 +368,7 @@ export function AuthPage({
               }`}
             >
               <Database className="h-3.5 w-3.5" aria-hidden="true" />
-              Connection / Sandbox
+              {l('Connection / Sandbox', 'कनेक्शन / सैंडबॉक्स')}
             </button>
           </div>
         </div>
@@ -319,13 +381,13 @@ export function AuthPage({
             <CheckCircle2 className="h-5 w-5 text-emerald-800" aria-hidden="true" />
             <div>
               <p className="text-sm font-semibold text-stone-900">
-                Signed in as {currentMember.full_name}{' '}
+                {l('Signed in as', 'लॉग इन:')} {currentMember.full_name}{' '}
                 <span className="font-mono text-xs text-emerald-900">
                   ({currentMember.member_code})
                 </span>
               </p>
               <p className="text-xs text-stone-700">
-                Role: <strong className="uppercase">{currentMember.role}</strong> · {currentMember.email}
+                {l('Role', 'भूमिका')}: <strong className="uppercase">{currentMember.role}</strong> · {currentMember.email}
               </p>
             </div>
           </div>
@@ -336,7 +398,7 @@ export function AuthPage({
                 onClick={() => onNavigateAfterLogin('desk')}
                 className="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800"
               >
-                Open Librarian Desk
+                {l('Open Librarian Desk', 'पुस्तकालय डेस्क खोलें')}
               </button>
             )}
             <button
@@ -344,7 +406,7 @@ export function AuthPage({
               onClick={() => onNavigateAfterLogin('patron')}
               className="rounded-lg bg-emerald-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
             >
-              Open My Library
+              {l('Open My Library', 'मेरी लाइब्रेरी खोलें')}
             </button>
             <button
               type="button"
@@ -352,7 +414,7 @@ export function AuthPage({
               className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              Sign Out
+              {t('signOut')}
             </button>
           </div>
         </div>
@@ -371,14 +433,14 @@ export function AuthPage({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-900 hover:bg-rose-100 disabled:opacity-50"
               >
                 <MailCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                Resend Verification Email
+                {l('Resend Verification Email', 'सत्यापन ईमेल पुनः भेजें')}
               </button>
               <button
                 type="button"
                 onClick={handleUseDemoSandbox}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-amber-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
               >
-                Switch to Local Demo Sandbox
+                {l('Switch to Local Demo Sandbox', 'डेमो सैंडबॉक्स में जाएँ')}
               </button>
             </div>
           )}
@@ -397,7 +459,7 @@ export function AuthPage({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
               >
                 <MailCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                Resend Verification Email
+                {l('Resend Verification Email', 'सत्यापन ईमेल पुनः भेजें')}
               </button>
             </div>
           )}
@@ -408,107 +470,225 @@ export function AuthPage({
       {portal === 'user' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
           <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm lg:col-span-3">
-            {/* Sign In / Register Sub-Toggle */}
-            <div className="flex rounded-xl bg-stone-100 p-1">
-              <button
-                type="button"
-                onClick={() => onChangeUserMode('signin')}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-                  userMode === 'signin'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                User Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeUserMode('signup')}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-                  userMode === 'signup'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                User Register
-              </button>
-            </div>
-
-            <form onSubmit={handleUserSubmit} className="mt-5 space-y-4">
-              {userMode === 'signup' && (
-                <div>
-                  <label htmlFor="user-fullname" className="block text-xs font-medium text-stone-700">
-                    Full Name
-                  </label>
-                  <input
-                    id="user-fullname"
-                    type="text"
-                    required
-                    value={userFullName}
-                    onChange={(e) => setUserFullName(e.target.value)}
-                    placeholder="e.g. Ananya Iyer"
-                    className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
-                  />
+            {userMode === 'forgot' ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-stone-900">
+                  <LockKeyhole className="h-5 w-5 text-emerald-800" aria-hidden="true" />
+                  <h2 className="text-base font-semibold">{t('forgotPassword')}</h2>
                 </div>
-              )}
-
-              <div>
-                <label htmlFor="user-email" className="block text-xs font-medium text-stone-700">
-                  Email Address
-                </label>
-                <input
-                  id="user-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={userEmail}
-                  onChange={(e) => setUserEmail(e.target.value)}
-                  placeholder="reader@example.com"
-                  className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
-                />
+                <p className="text-xs text-stone-600">
+                  {l(
+                    'Enter your registered email address and Supabase Auth will send a password recovery link.',
+                    'अपना पंजीकृत ईमेल दर्ज करें; आपको पासवर्ड रीसेट लिंक भेजा जाएगा।'
+                  )}
+                </p>
+                <form onSubmit={handleForgotSubmit} className="space-y-4">
+                  <div>
+                    <label htmlFor="reset-email" className="block text-xs font-medium text-stone-700">
+                      {l('Email Address', 'ईमेल पता')}
+                    </label>
+                    <input
+                      id="reset-email"
+                      type="email"
+                      required
+                      value={userEmail}
+                      onChange={(e) => setUserEmail(e.target.value)}
+                      placeholder="reader@example.com"
+                      className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded-xl bg-emerald-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      {busy ? '...' : t('sendResetLink')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeUserMode('signin')}
+                      className="rounded-xl border border-stone-300 px-4 py-2.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                    >
+                      {t('backToSignIn')}
+                    </button>
+                  </div>
+                </form>
               </div>
-
-              <div>
-                <label htmlFor="user-password" className="block text-xs font-medium text-stone-700">
-                  Password {userMode === 'signup' && <span className="text-stone-500">(min 6 characters)</span>}
-                </label>
-                <div className="relative mt-1">
-                  <input
-                    id="user-password"
-                    type={showUserPassword ? 'text' : 'password'}
-                    required
-                    minLength={userMode === 'signup' ? 6 : undefined}
-                    autoComplete={userMode === 'signup' ? 'new-password' : 'current-password'}
-                    value={userPassword}
-                    onChange={(e) => setUserPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full rounded-xl border border-stone-300 py-2.5 pl-3.5 pr-10 text-sm"
-                  />
+            ) : userMode === 'recovery' ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-stone-900">
+                  <KeyRound className="h-5 w-5 text-emerald-800" aria-hidden="true" />
+                  <h2 className="text-base font-semibold">{t('setNewPasswordHeading')}</h2>
+                </div>
+                <form onSubmit={handleRecoverySubmit} className="space-y-4">
+                  <div>
+                    <label htmlFor="new-pw" className="block text-xs font-medium text-stone-700">
+                      {t('newPasswordLabel')}
+                    </label>
+                    <input
+                      id="new-pw"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={userPassword}
+                      onChange={(e) => setUserPassword(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="confirm-pw" className="block text-xs font-medium text-stone-700">
+                      {t('confirmPasswordLabel')}
+                    </label>
+                    <input
+                      id="confirm-pw"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded-xl bg-emerald-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      {busy ? '...' : t('updatePasswordBtn')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeUserMode('signin')}
+                      className="rounded-xl border border-stone-300 px-4 py-2.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                    >
+                      {t('backToSignIn')}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : (
+              <>
+                {/* Sign In / Register Sub-Toggle */}
+                <div className="flex rounded-xl bg-stone-100 p-1">
                   <button
                     type="button"
-                    onClick={() => setShowUserPassword((v) => !v)}
-                    aria-label={showUserPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-stone-500 hover:text-stone-800"
+                    onClick={() => onChangeUserMode('signin')}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                      userMode === 'signin'
+                        ? 'bg-white text-stone-900 shadow-xs'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
                   >
-                    {showUserPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                    {l('User Sign In', 'पाठक लॉगिन')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeUserMode('signup')}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                      userMode === 'signup'
+                        ? 'bg-white text-stone-900 shadow-xs'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    {l('User Register', 'नया पंजीकरण')}
                   </button>
                 </div>
-              </div>
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full rounded-xl bg-emerald-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-              >
-                {busy
-                  ? 'Please wait...'
-                  : userMode === 'signin'
-                    ? 'Sign In to My Library'
-                    : 'Create Patron Account'}
-              </button>
-            </form>
+                <form onSubmit={handleUserSubmit} className="mt-5 space-y-4">
+                  {userMode === 'signup' && (
+                    <div>
+                      <label htmlFor="user-fullname" className="block text-xs font-medium text-stone-700">
+                        {l('Full Name', 'पूरा नाम')}
+                      </label>
+                      <input
+                        id="user-fullname"
+                        type="text"
+                        required
+                        value={userFullName}
+                        onChange={(e) => setUserFullName(e.target.value)}
+                        placeholder="e.g. Ananya Iyer"
+                        className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="user-email" className="block text-xs font-medium text-stone-700">
+                      {l('Email Address', 'ईमेल पता')}
+                    </label>
+                    <input
+                      id="user-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={userEmail}
+                      onChange={(e) => setUserEmail(e.target.value)}
+                      placeholder="reader@example.com"
+                      className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="user-password" className="block text-xs font-medium text-stone-700">
+                        {l('Password', 'पासवर्ड')}{' '}
+                        {userMode === 'signup' && (
+                          <span className="text-stone-500">
+                            ({l('min 6 characters', 'न्यूनतम 6 अक्षर')})
+                          </span>
+                        )}
+                      </label>
+                      {userMode === 'signin' && (
+                        <button
+                          type="button"
+                          onClick={() => onChangeUserMode('forgot')}
+                          className="text-xs font-semibold text-emerald-900 hover:underline"
+                        >
+                          {t('forgotPassword')}
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative mt-1">
+                      <input
+                        id="user-password"
+                        type={showUserPassword ? 'text' : 'password'}
+                        required
+                        minLength={userMode === 'signup' ? 6 : undefined}
+                        autoComplete={userMode === 'signup' ? 'new-password' : 'current-password'}
+                        value={userPassword}
+                        onChange={(e) => setUserPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full rounded-xl border border-stone-300 py-2.5 pl-3.5 pr-10 text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowUserPassword((v) => !v)}
+                        aria-label={showUserPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-stone-500 hover:text-stone-800"
+                      >
+                        {showUserPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full rounded-xl bg-emerald-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {busy
+                      ? l('Please wait...', 'कृपया प्रतीक्षा करें...')
+                      : userMode === 'signin'
+                        ? l('Sign In to My Library', 'मेरी लाइब्रेरी में लॉगिन करें')
+                        : l('Create Patron Account', 'पाठक खाता बनाएँ')}
+                  </button>
+                </form>
+              </>
+            )}
 
             <div className="my-5 flex items-center gap-3 text-xs text-stone-400">
               <div className="h-px flex-1 bg-stone-200" />
@@ -534,7 +714,7 @@ export function AuthPage({
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50"
             >
               <Github className="h-4 w-4" aria-hidden="true" />
-              Continue with GitHub OAuth
+              {l('Continue with GitHub OAuth', 'GitHub OAuth से जारी रखें')}
             </button>
           </section>
 
@@ -655,9 +835,21 @@ export function AuthPage({
               </div>
 
               <div>
-                <label htmlFor="admin-password" className="block text-xs font-medium text-stone-700">
-                  Password
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="admin-password" className="block text-xs font-medium text-stone-700">
+                    {l('Password', 'पासवर्ड')}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangePortal('user');
+                      onChangeUserMode('forgot');
+                    }}
+                    className="text-xs font-semibold text-emerald-900 hover:underline"
+                  >
+                    {t('forgotPassword')}
+                  </button>
+                </div>
                 <div className="relative mt-1">
                   <input
                     id="admin-password"
@@ -685,7 +877,9 @@ export function AuthPage({
                 disabled={busy}
                 className="w-full rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
               >
-                {busy ? 'Verifying Staff Role...' : 'Sign In to Admin Desk'}
+                {busy
+                  ? l('Verifying Staff Role...', 'स्टाफ भूमिका सत्यापित हो रही है...')
+                  : l('Sign In to Admin Desk', 'प्रबंधक डेस्क में लॉगिन करें')}
               </button>
             </form>
           </section>

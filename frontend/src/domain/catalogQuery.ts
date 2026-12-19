@@ -32,6 +32,7 @@ export interface CatalogFilterState {
   availability: 'all' | 'available' | 'waitlist';
   language: string;
   format: BookFormat | 'all';
+  branch?: string;
   yearMin: number | null;
   yearMax: number | null;
   includeArchived: boolean;
@@ -165,6 +166,7 @@ export class CatalogSearchEngine {
     const genres = new Set<string>();
     const languages = new Set<string>();
     const formats = new Set<BookFormat>();
+    const branches = new Set<string>();
     let minYear = Infinity;
     let maxYear = -Infinity;
 
@@ -173,6 +175,16 @@ export class CatalogSearchEngine {
       item.book.genres.forEach((g) => genres.add(g));
       languages.add(item.book.language);
       formats.add(item.book.format);
+      for (const copy of item.copies) {
+        branches.add(
+          copy.branch ||
+            (copy.shelf_location.includes('Digital Collection')
+              ? 'Digital Commons'
+              : copy.shelf_location.includes('Floor 2')
+                ? 'STEM Annex'
+                : 'Main Granthalaya')
+        );
+      }
       if (item.book.pub_year < minYear) minYear = item.book.pub_year;
       if (item.book.pub_year > maxYear) maxYear = item.book.pub_year;
     }
@@ -181,6 +193,7 @@ export class CatalogSearchEngine {
       genres: [...genres].sort((a, b) => a.localeCompare(b)),
       languages: [...languages].sort((a, b) => a.localeCompare(b)),
       formats: [...formats].sort((a, b) => a.localeCompare(b)),
+      branches: [...branches].sort((a, b) => a.localeCompare(b)),
       yearBounds:
         Number.isFinite(minYear) && Number.isFinite(maxYear)
           ? { min: minYear, max: maxYear }
@@ -234,6 +247,18 @@ export class CatalogSearchEngine {
       }
       if (filters.availability === 'waitlist' && item.availableCopies > 0) {
         return false;
+      }
+      if (filters.branch && filters.branch !== 'all') {
+        const hasBranchCopy = item.copies.some(
+          (c) =>
+            (c.branch ||
+              (c.shelf_location.includes('Digital Collection')
+                ? 'Digital Commons'
+                : c.shelf_location.includes('Floor 2')
+                  ? 'STEM Annex'
+                  : 'Main Granthalaya')) === filters.branch
+        );
+        if (!hasBranchCopy) return false;
       }
       if (filters.yearMin !== null && book.pub_year < filters.yearMin) {
         return false;

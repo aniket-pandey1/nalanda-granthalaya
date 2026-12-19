@@ -15,6 +15,7 @@ export const CopySchema = z.object({
   book_id: z.string().uuid(),
   barcode: z.string().trim().min(1, 'Barcode is required'),
   shelf_location: z.string().trim().min(1, 'Shelf location is required'),
+  branch: z.string().trim().optional(),
   condition: CopyConditionSchema,
   status: CopyStatusSchema,
   acquired_at: z.string().min(10),

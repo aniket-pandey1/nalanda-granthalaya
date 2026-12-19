@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Building2,
   Calendar,
   CalendarPlus,
   Clock,
@@ -9,6 +10,7 @@ import {
   MapPin,
   MessageSquare,
   QrCode,
+  Repeat,
   Search,
   Send,
   Sparkles,
@@ -31,6 +33,7 @@ import type {
 import { todayISODate } from '../domain/dateUtils.ts';
 import { lookupBookByIsbn } from '../services/isbnLookup.ts';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal.tsx';
+import { downloadIcsEvent, parseStudySlotDates } from '../services/calendarExport.ts';
 import { useI18n } from '../i18n/translations.ts';
 
 interface CommunityPageProps {
@@ -48,6 +51,13 @@ interface CommunityPageProps {
   onBookSpace: (input: {
     spaceId: string;
     bookingDate: string;
+    slot: StudySlot;
+    purpose: string;
+  }) => Promise<void>;
+  onBookSpaceSeries?: (input: {
+    spaceId: string;
+    startDate: string;
+    weeks: number;
     slot: StudySlot;
     purpose: string;
   }) => Promise<void>;
@@ -97,6 +107,7 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
   bookDonations,
   onLoadAvailability,
   onBookSpace,
+  onBookSpaceSeries,
   onCancelBooking,
   onCheckInSpace,
   onCreateEvent,
@@ -106,17 +117,20 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
   onSelectBook,
   onOpenAuth,
 }) => {
-  const { t } = useI18n();
+  const { t, l } = useI18n();
   const isStaff = currentMember?.role === 'librarian' || currentMember?.role === 'admin';
   const [subTab, setSubTab] = useState<'spaces' | 'events' | 'donate'>('spaces');
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Study spaces state
   const [bookingDate, setBookingDate] = useState<string>(todayISODate());
+  const [branchFilter, setBranchFilter] = useState<string>('all');
   const [availabilityRows, setAvailabilityRows] = useState<SpaceSlotAvailability[]>(spaceSlotAvailability);
   const [selectedSpaceId, setSelectedSpaceId] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<StudySlot>('Morning');
   const [bookingPurpose, setBookingPurpose] = useState('');
+  const [repeatWeekly, setRepeatWeekly] = useState(false);
+  const [recurringWeeks, setRecurringWeeks] = useState<number>(2);
   const [scannerOpen, setScannerOpen] = useState(false);
 
   // Book clubs & events state
@@ -259,12 +273,31 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
             <div>
               <h3 className="text-base font-bold text-slate-900">{t('studySpacesHeading')}</h3>
               <p className="text-xs text-slate-500">
-                Real-time slot locks prevent double-booking across members.
+                {l(
+                  'Real-time slot locks prevent double-booking across branches and members.',
+                  'रीयल-टाइम स्लॉट लॉक सभी शाखाओं में दोहरी बुकिंग रोकता है।'
+                )}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Building2 className="h-3.5 w-3.5 text-emerald-700" />
+                <select
+                  aria-label={t('branchLabel')}
+                  value={branchFilter}
+                  onChange={(e) => setBranchFilter(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                >
+                  <option value="all">{t('allBranches')}</option>
+                  {Array.from(new Set(studySpaces.map((s) => s.branch ?? 'Main Granthalaya'))).map((br) => (
+                    <option key={br} value={br}>
+                      {br}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                Date:
+                {l('Date:', 'तिथि:')}
                 <input
                   type="date"
                   min={todayISODate()}
@@ -279,149 +312,201 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
                   onClick={() => setScannerOpen(true)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
                 >
-                  <QrCode className="h-3.5 w-3.5" /> Desk / Pod QR Check-In
+                  <QrCode className="h-3.5 w-3.5" /> {l('Desk / Pod QR Check-In', 'QR चेक-इन')}
                 </button>
               )}
             </div>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {studySpaces.map((space) => {
-              const slotStatus = (slotId: StudySlot) => {
-                const taken = activeAvailability.find(
-                  (a) => a.space_id === space.id && a.slot === slotId
-                );
-                const mine = spaceBookings.find(
-                  (b) =>
-                    b.space_id === space.id &&
-                    b.booking_date === bookingDate &&
-                    b.slot === slotId &&
-                    b.member_id === currentMember?.id &&
-                    (b.status === 'Confirmed' || b.status === 'CheckedIn')
-                );
-                return { taken: Boolean(taken || mine), mine };
-              };
+            {studySpaces
+              .filter(
+                (sp) => branchFilter === 'all' || (sp.branch ?? 'Main Granthalaya') === branchFilter
+              )
+              .map((space) => {
+                const slotStatus = (slotId: StudySlot) => {
+                  const taken = activeAvailability.find(
+                    (a) => a.space_id === space.id && a.slot === slotId
+                  );
+                  const mine = spaceBookings.find(
+                    (b) =>
+                      b.space_id === space.id &&
+                      b.booking_date === bookingDate &&
+                      b.slot === slotId &&
+                      b.member_id === currentMember?.id &&
+                      (b.status === 'Confirmed' || b.status === 'CheckedIn')
+                  );
+                  return { taken: Boolean(taken || mine), mine };
+                };
 
-              const isSelected = selectedSpaceId === space.id;
+                const isSelected = selectedSpaceId === space.id;
 
-              return (
-                <div
-                  key={space.id}
-                  className={`flex flex-col justify-between rounded-2xl border p-5 shadow-sm transition ${
-                    isSelected
-                      ? 'border-emerald-500 bg-emerald-50/40'
-                      : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700">
-                        {space.space_code}
-                      </span>
-                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                        {space.space_type} · Cap {space.capacity}
-                      </span>
-                    </div>
-                    <h4 className="mt-2 font-bold text-slate-900">{space.name}</h4>
-                    <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
-                      <MapPin className="h-3 w-3 text-emerald-600" />
-                      Floor {space.floor} · {space.wing}
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {space.amenities.map((a) => (
-                        <span
-                          key={a}
-                          className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
-                        >
-                          {a}
+                return (
+                  <div
+                    key={space.id}
+                    className={`flex flex-col justify-between rounded-2xl border p-5 shadow-sm transition ${
+                      isSelected
+                        ? 'border-emerald-500 bg-emerald-50/40'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700">
+                          {space.space_code}
                         </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {SLOTS.map((slot) => {
-                        const { taken, mine } = slotStatus(slot.id);
-                        return (
-                          <button
-                            key={slot.id}
-                            type="button"
-                            disabled={taken && !mine}
-                            onClick={() => {
-                              setSelectedSpaceId(space.id);
-                              setSelectedSlot(slot.id);
-                            }}
-                            title={slot.hours}
-                            className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition ${
-                              mine
-                                ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
-                                : taken
-                                  ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 line-through'
-                                  : isSelected && selectedSlot === slot.id
-                                    ? 'border-slate-900 bg-slate-900 text-white'
-                                    : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-400'
-                            }`}
-                          >
-                            {slot.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {isSelected && (
-                      <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-                        <input
-                          type="text"
-                          value={bookingPurpose}
-                          onChange={(e) => setBookingPurpose(e.target.value)}
-                          placeholder="Study focus / group topic (optional)"
-                          className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!currentMember) {
-                              onOpenAuth();
-                              return;
-                            }
-                            runAction(
-                              async () => {
-                                await onBookSpace({
-                                  spaceId: space.id,
-                                  bookingDate,
-                                  slot: selectedSlot,
-                                  purpose: bookingPurpose,
-                                });
-                                setSelectedSpaceId('');
-                                setBookingPurpose('');
-                                const fresh = await onLoadAvailability(bookingDate);
-                                setAvailabilityRows(fresh);
-                              },
-                              `Booked ${space.space_code} for ${bookingDate} (${selectedSlot}).`
-                            );
-                          }}
-                          className="w-full rounded-lg bg-emerald-700 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-                        >
-                          {currentMember
-                            ? `Confirm ${selectedSlot} Slot`
-                            : 'Sign In to Book Slot'}
-                        </button>
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          {space.space_type} · Cap {space.capacity}
+                        </span>
                       </div>
-                    )}
+                      <h4 className="mt-2 font-bold text-slate-900">{space.name}</h4>
+                      <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                        <MapPin className="h-3 w-3 text-emerald-600" />
+                        {space.branch ?? 'Main Granthalaya'} · Floor {space.floor} · {space.wing}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {space.amenities.map((a) => (
+                          <span
+                            key={a}
+                            className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
+                          >
+                            {a}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {SLOTS.map((slot) => {
+                          const { taken, mine } = slotStatus(slot.id);
+                          return (
+                            <button
+                              key={slot.id}
+                              type="button"
+                              disabled={taken && !mine}
+                              onClick={() => {
+                                setSelectedSpaceId(space.id);
+                                setSelectedSlot(slot.id);
+                              }}
+                              title={slot.hours}
+                              className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition ${
+                                mine
+                                  ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
+                                  : taken
+                                    ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 line-through'
+                                    : isSelected && selectedSlot === slot.id
+                                      ? 'border-slate-900 bg-slate-900 text-white'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-400'
+                              }`}
+                            >
+                              {slot.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {isSelected && (
+                        <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+                          <input
+                            type="text"
+                            value={bookingPurpose}
+                            onChange={(e) => setBookingPurpose(e.target.value)}
+                            placeholder={l('Study focus / group topic (optional)', 'अध्ययन विषय (वैकल्पिक)')}
+                            className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                          />
+                          {onBookSpaceSeries && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700">
+                              <label className="inline-flex items-center gap-1.5 font-medium">
+                                <input
+                                  type="checkbox"
+                                  checked={repeatWeekly}
+                                  onChange={(e) => setRepeatWeekly(e.target.checked)}
+                                  className="h-3.5 w-3.5 rounded border-slate-300"
+                                />
+                                <Repeat className="h-3 w-3 text-emerald-700" />
+                                {t('recurringWeeklyLabel')}
+                              </label>
+                              {repeatWeekly && (
+                                <select
+                                  aria-label={t('recurringWeeksCount')}
+                                  value={recurringWeeks}
+                                  onChange={(e) => setRecurringWeeks(Number(e.target.value))}
+                                  className="rounded border border-slate-300 px-2 py-0.5 text-[11px]"
+                                >
+                                  {[2, 3, 4].map((w) => (
+                                    <option key={w} value={w}>
+                                      {w} {t('recurringWeeksCount')}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!currentMember) {
+                                onOpenAuth();
+                                return;
+                              }
+                              const doSeries = repeatWeekly && Boolean(onBookSpaceSeries);
+                              runAction(
+                                async () => {
+                                  if (doSeries && onBookSpaceSeries) {
+                                    await onBookSpaceSeries({
+                                      spaceId: space.id,
+                                      startDate: bookingDate,
+                                      weeks: recurringWeeks,
+                                      slot: selectedSlot,
+                                      purpose: bookingPurpose,
+                                    });
+                                  } else {
+                                    await onBookSpace({
+                                      spaceId: space.id,
+                                      bookingDate,
+                                      slot: selectedSlot,
+                                      purpose: bookingPurpose,
+                                    });
+                                  }
+                                  setSelectedSpaceId('');
+                                  setBookingPurpose('');
+                                  setRepeatWeekly(false);
+                                  const fresh = await onLoadAvailability(bookingDate);
+                                  setAvailabilityRows(fresh);
+                                },
+                                doSeries
+                                  ? `Booked weekly series for ${space.space_code} (${recurringWeeks} weeks).`
+                                  : `Booked ${space.space_code} for ${bookingDate} (${selectedSlot}).`
+                              );
+                            }}
+                            className="w-full rounded-lg bg-emerald-700 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                          >
+                            {currentMember
+                              ? repeatWeekly
+                                ? l(`Confirm ${recurringWeeks}-Week ${selectedSlot} Series`, `${recurringWeeks} सप्ताह श्रृंखला बुक करें`)
+                                : l(`Confirm ${selectedSlot} Slot`, `${selectedSlot} स्लॉट कन्फर्म करें`)
+                              : l('Sign In to Book Slot', 'बुकिंग हेतु लॉगिन करें')}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
 
           {currentMember && (
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <h3 className="text-base font-bold text-slate-900">
-                {isStaff ? 'Active & Recent Desk Reservations' : 'Your Study Room Bookings'}
+                {isStaff
+                  ? l('Active & Recent Desk Reservations', 'सक्रिय व हालिया कक्ष बुकिंग')
+                  : l('Your Study Room Bookings', 'आपकी अध्ययन कक्ष बुकिंग')}
               </h3>
               {spaceBookings.length === 0 ? (
-                <p className="mt-2 text-sm text-slate-500">No study space reservations yet.</p>
+                <p className="mt-2 text-sm text-slate-500">
+                  {l('No study space reservations yet.', 'अभी तक कोई अध्ययन कक्ष बुकिंग नहीं।')}
+                </p>
               ) : (
                 <div className="mt-3 divide-y divide-slate-100">
                   {spaceBookings.slice(0, 12).map((b) => {
@@ -434,6 +519,11 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
                         <div>
                           <p className="font-semibold text-slate-900">
                             {space ? `${space.space_code} · ${space.name}` : b.space_id}
+                            {b.series_id && (
+                              <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-800">
+                                <Repeat className="h-2.5 w-2.5" /> Series
+                              </span>
+                            )}
                           </p>
                           <p className="text-xs text-slate-500">
                             {b.booking_date} · {b.slot} Slot · {b.member_name}
@@ -447,11 +537,37 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : b.status === 'Confirmed'
                                   ? 'bg-sky-100 text-sky-800'
-                                  : 'bg-slate-100 text-slate-600'
+                                  : b.status === 'Maintenance'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-600'
                             }`}
                           >
-                            {b.status}
+                            {b.status === 'Maintenance' ? t('maintenanceStatus') : b.status}
                           </span>
+                          {(b.status === 'Confirmed' || b.status === 'CheckedIn') && (
+                            <button
+                              type="button"
+                              title={t('downloadIcs')}
+                              onClick={() => {
+                                const { startDate, endDate } = parseStudySlotDates(
+                                  b.booking_date,
+                                  b.slot
+                                );
+                                downloadIcsEvent({
+                                  uid: `space-${b.id}`,
+                                  title: `Study Pod: ${space?.name ?? b.space_id}`,
+                                  description: b.purpose || 'Reserved library study session',
+                                  location: `${space?.branch ?? 'Main Granthalaya'} · ${space?.space_code ?? ''}`,
+                                  startDate,
+                                  endDate,
+                                  filename: `study-${space?.space_code ?? b.id}.ics`,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <Calendar className="h-3 w-3 text-emerald-700" /> .ics
+                            </button>
+                          )}
                           {b.status === 'Confirmed' && (
                             <>
                               <button
@@ -464,7 +580,7 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
                                 }
                                 className="rounded-lg bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800"
                               >
-                                Check In
+                                {l('Check In', 'चेक-इन')}
                               </button>
                               <button
                                 type="button"
@@ -476,7 +592,7 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
                                 }
                                 className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                               >
-                                Cancel
+                                {l('Cancel', 'रद्द करें')}
                               </button>
                             </>
                           )}
@@ -705,39 +821,67 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
                           <p className="text-amber-700">{counts.waitlist_count} waitlisted</p>
                         )}
                       </div>
-                      {myRsvp && myRsvp.status !== 'Cancelled' ? (
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                            Status: {myRsvp.status}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              runAction(() => onRsvpEvent(ev.id, true), 'RSVP cancelled.')
-                            }
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            Leave
-                          </button>
-                        </div>
-                      ) : (
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         <button
                           type="button"
+                          title={t('downloadIcs')}
                           onClick={() => {
-                            if (!currentMember) {
-                              onOpenAuth();
-                              return;
-                            }
-                            runAction(
-                              () => onRsvpEvent(ev.id, false),
-                              isFull ? 'Added to event waitlist!' : 'RSVP confirmed!'
+                            const startDate = new Date(ev.starts_at);
+                            const endDate = new Date(
+                              startDate.getTime() + (ev.duration_minutes || 75) * 60_000
                             );
+                            downloadIcsEvent({
+                              uid: `event-${ev.id}`,
+                              title: `${ev.club_name}: ${ev.title}`,
+                              description: ev.description,
+                              location: ev.location,
+                              startDate,
+                              endDate,
+                              filename: `event-${ev.id.slice(0, 8)}.ics`,
+                            });
                           }}
-                          className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
-                          {currentMember ? (isFull ? 'Join Waitlist' : 'RSVP Going') : 'Sign In to RSVP'}
+                          <Calendar className="h-3.5 w-3.5 text-emerald-700" /> .ics
                         </button>
-                      )}
+                        {myRsvp && myRsvp.status !== 'Cancelled' ? (
+                          <>
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                              Status: {myRsvp.status}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                runAction(() => onRsvpEvent(ev.id, true), 'RSVP cancelled.')
+                              }
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              {l('Leave', 'छोड़ें')}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!currentMember) {
+                                onOpenAuth();
+                                return;
+                              }
+                              runAction(
+                                () => onRsvpEvent(ev.id, false),
+                                isFull ? 'Added to event waitlist!' : 'RSVP confirmed!'
+                              );
+                            }}
+                            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                          >
+                            {currentMember
+                              ? isFull
+                                ? l('Join Waitlist', 'प्रतीक्षा सूची')
+                                : l('RSVP Going', 'उपस्थिति दर्ज करें')
+                              : l('Sign In to RSVP', 'लॉगिन करें')}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 

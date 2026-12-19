@@ -71,7 +71,7 @@ export interface PatronNotification {
 
 export type StudySpaceType = 'SilentDesk' | 'GroupPod' | 'MediaCarrel';
 export type StudySlot = 'Morning' | 'Afternoon' | 'Evening';
-export type SpaceBookingStatus = 'Confirmed' | 'CheckedIn' | 'Cancelled' | 'Completed';
+export type SpaceBookingStatus = 'Confirmed' | 'CheckedIn' | 'Cancelled' | 'Completed' | 'Maintenance';
 
 export interface StudySpace {
   id: string;
@@ -80,6 +80,7 @@ export interface StudySpace {
   space_type: StudySpaceType;
   floor: number;
   wing: string;
+  branch?: string;
   capacity: number;
   amenities: string[];
   is_active: boolean;
@@ -95,6 +96,8 @@ export interface SpaceBooking {
   slot: StudySlot;
   status: SpaceBookingStatus;
   purpose: string;
+  series_id?: string | null;
+  is_maintenance?: boolean;
   checked_in_at: string | null;
   created_at: string;
   updated_at: string;
@@ -198,6 +201,24 @@ export interface StocktakeAudit {
   created_at: string;
 }
 
+export type CopyConditionEventType = 'Checkout' | 'Return' | 'Audit' | 'DamageClaim';
+export type ConditionSeverity = 'None' | 'Minor' | 'Moderate' | 'Severe';
+
+export interface CopyConditionLog {
+  id: string;
+  copy_id: string;
+  loan_id: string | null;
+  recorded_by: string | null;
+  recorder_name: string;
+  event_type: CopyConditionEventType;
+  condition: Copy['condition'];
+  severity: ConditionSeverity;
+  photo_url: string;
+  damage_fee: number;
+  notes: string;
+  created_at: string;
+}
+
 export interface AuditLogEntry {
   id: number;
   actor_id: string | null;
@@ -229,6 +250,7 @@ export interface LibraryDatabase {
   book_donations?: BookDonation[];
   patron_book_notes?: PatronBookNote[];
   stocktake_audits?: StocktakeAudit[];
+  copy_condition_logs?: CopyConditionLog[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];
