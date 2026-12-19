@@ -1,31 +1,53 @@
 import type {
+  AnonymousCirculationStat,
   AuditLogEntry,
+  AuthorityTerm,
   Book,
   BookDonation,
+  BookRelation,
+  BookRelationType,
   BookReview,
   BookSuggestion,
+  CdlLoan,
+  ChallengeEntry,
   ClubDiscussion,
   ConditionSeverity,
   Copy,
   CopyCondition,
   CopyConditionEventType,
   CopyConditionLog,
+  Course,
+  CourseReserveItem,
   DonationStatus,
+  EquipmentItem,
+  EquipmentLoan,
   EventRsvp,
   EventRsvpCount,
+  ExhibitItem,
   Fine,
+  FiscalBudget,
+  IllRequest,
+  IllStatus,
   LibraryDatabase,
   LibraryEvent,
   LibraryEventType,
+  LibraryExhibit,
   LibrarySettings,
   Loan,
   Member,
   MemberRole,
   PatronBookNote,
   PatronNotification,
+  PurchaseOrder,
+  ReadingChallenge,
   ReadingListItem,
   ReadingShelf,
+  RepositoryDocType,
+  RepositoryItem,
   Reservation,
+  SerialFrequency,
+  SerialIssue,
+  SerialSubscription,
   SpaceBooking,
   SpaceSlotAvailability,
   StocktakeAudit,
@@ -33,6 +55,7 @@ import type {
   StudySpace,
   SuggestionStatus,
   SuggestionUpvote,
+  Vendor,
 } from '../schemas/index.ts';
 import type { BulkBookImportItem } from './bulkTransfer.ts';
 import {
@@ -42,6 +65,7 @@ import {
   cancelHold,
   checkoutCopy,
   computeLibraryKPIs,
+  fuseReciprocalRank,
   generateUuid,
   placeHold,
   rankCatalogSemantically,
@@ -98,6 +122,25 @@ export interface LibrarySnapshot {
   patron_book_notes: PatronBookNote[];
   stocktake_audits: StocktakeAudit[];
   copy_condition_logs: CopyConditionLog[];
+  authority_terms?: AuthorityTerm[];
+  book_relations?: BookRelation[];
+  library_exhibits?: LibraryExhibit[];
+  exhibit_items?: ExhibitItem[];
+  reading_challenges?: ReadingChallenge[];
+  challenge_entries?: ChallengeEntry[];
+  cdl_loans?: CdlLoan[];
+  anonymous_circulation_stats?: AnonymousCirculationStat[];
+  equipment_items?: EquipmentItem[];
+  equipment_loans?: EquipmentLoan[];
+  courses?: Course[];
+  course_reserve_items?: CourseReserveItem[];
+  vendors?: Vendor[];
+  fiscal_budgets?: FiscalBudget[];
+  purchase_orders?: PurchaseOrder[];
+  serial_subscriptions?: SerialSubscription[];
+  serial_issues?: SerialIssue[];
+  repository_items?: RepositoryItem[];
+  ill_requests?: IllRequest[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -247,7 +290,12 @@ export interface LibraryService {
   // Patron Profile, Reading Shelves, Reviews, Suggestions & Notifications
   toggleReadingList(bookId: string): Promise<boolean>;
   setReadingListShelf(bookId: string, shelf: ReadingShelf | null): Promise<ReadingShelf | null>;
-  saveBookReview(bookId: string, rating: number, reviewText: string): Promise<BookReview>;
+  saveBookReview(
+    bookId: string,
+    rating: number,
+    reviewText: string,
+    extras?: { moodTags?: string[]; pace?: 'Slow' | 'Medium' | 'Fast' | null; contentWarning?: string }
+  ): Promise<BookReview>;
   deleteBookReview(reviewId: string): Promise<void>;
   submitBookSuggestion(input: { isbn: string; title: string; authors: string; notes: string }): Promise<BookSuggestion>;
   toggleSuggestionUpvote(suggestionId: string): Promise<boolean>;
@@ -263,6 +311,8 @@ export interface LibraryService {
     phone: string;
     notify_email: boolean;
     reading_goal_yearly?: number;
+    auto_purge_loan_history?: boolean;
+    public_profile_enabled?: boolean;
   }): Promise<Member>;
 
   // Member Management & Admin Settings
@@ -366,6 +416,90 @@ export interface LibraryService {
     notes: string;
   }): Promise<CopyConditionLog>;
   submitFineUpiReference(fineId: string, upiReference: string): Promise<Fine>;
+
+  // Phase 1-3 Features (0011 + 0012): CDL, Challenges, Exhibits, KG, Privacy, Kiosk, Equipment, Academic, Acquisitions, Serials, ILL
+  acquireCdlSeat(bookId: string): Promise<CdlLoan>;
+  releaseCdlSeat(bookId: string): Promise<void>;
+  toggleChallengeEntry(challengeId: string, promptId: string, bookId?: string | null): Promise<ChallengeEntry | null>;
+  createLibraryExhibit(input: {
+    slug: string;
+    title: string;
+    subtitle: string;
+    description: string;
+    accentColor: string;
+    bookIds: string[];
+  }): Promise<LibraryExhibit>;
+  saveBookRelation(input: {
+    sourceBookId: string;
+    targetBookId: string;
+    relationType: BookRelationType;
+    notes: string;
+  }): Promise<BookRelation>;
+  saveAuthorityTerm(input: {
+    termType: 'Author' | 'Subject' | 'Title';
+    variantTerm: string;
+    authorizedTerm: string;
+    seeAlso: string[];
+  }): Promise<AuthorityTerm>;
+  releaseStaleSpaceBookings(): Promise<number>;
+  kioskCheckout(memberCode: string, copyBarcode: string): Promise<Loan>;
+  checkoutEquipment(equipmentId: string, memberId?: string): Promise<EquipmentLoan>;
+  returnEquipment(equipmentId: string): Promise<EquipmentLoan>;
+  createCourseWithReserve(input: {
+    courseCode: string;
+    courseTitle: string;
+    department: string;
+    instructorName: string;
+    term: string;
+    bookId: string;
+    loanWindowHours: number;
+    priority: 'Required' | 'Recommended';
+    notes: string;
+  }): Promise<Course>;
+  createPurchaseOrder(input: {
+    vendorId: string;
+    budgetId: string;
+    title: string;
+    quantity: number;
+    unitPrice: number;
+  }): Promise<PurchaseOrder>;
+  receivePurchaseOrder(poId: string): Promise<PurchaseOrder>;
+  createSerialSubscription(input: {
+    issn: string;
+    title: string;
+    vendorId?: string | null;
+    frequency: SerialFrequency;
+    branch: string;
+    volume: number;
+    issueNumber: number;
+  }): Promise<SerialSubscription>;
+  receiveSerialIssue(issueId: string): Promise<SerialIssue>;
+  submitRepositoryItem(input: {
+    title: string;
+    itemType: RepositoryDocType;
+    authors: string[];
+    orcidIds?: string[];
+    department: string;
+    publicationYear: number;
+    abstract: string;
+    doi?: string;
+    license: string;
+    fileUrl: string;
+  }): Promise<RepositoryItem>;
+  reviewRepositoryItem(itemId: string, status: 'Published' | 'Rejected'): Promise<RepositoryItem>;
+  submitIllRequest(input: {
+    partnerLibrary: string;
+    direction: 'IntraBranchTransit' | 'ExternalILL';
+    title: string;
+    author: string;
+    isbnOrIssn: string;
+    notes?: string;
+  }): Promise<IllRequest>;
+  updateIllStatus(
+    illId: string,
+    status: IllStatus,
+    staffNotes?: string
+  ): Promise<IllRequest>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -660,6 +794,47 @@ export class DemoLibraryService implements LibraryService {
         : actor
           ? this.db.notifications.filter((n) => n.member_id === actor.id)
           : [],
+      authority_terms: this.db.authority_terms ?? [],
+      book_relations: this.db.book_relations ?? [],
+      library_exhibits: isStaff
+        ? (this.db.library_exhibits ?? [])
+        : (this.db.library_exhibits ?? []).filter((e) => e.is_published),
+      exhibit_items: this.db.exhibit_items ?? [],
+      reading_challenges: this.db.reading_challenges ?? [],
+      challenge_entries: isStaff
+        ? (this.db.challenge_entries ?? [])
+        : actor
+          ? (this.db.challenge_entries ?? []).filter((ce) => ce.member_id === actor.id)
+          : [],
+      cdl_loans: isStaff
+        ? (this.db.cdl_loans ?? [])
+        : actor
+          ? (this.db.cdl_loans ?? []).filter((c) => c.member_id === actor.id)
+          : [],
+      anonymous_circulation_stats: this.db.anonymous_circulation_stats ?? [],
+      equipment_items: this.db.equipment_items ?? [],
+      equipment_loans: isStaff
+        ? (this.db.equipment_loans ?? [])
+        : actor
+          ? (this.db.equipment_loans ?? []).filter((el) => el.member_id === actor.id)
+          : [],
+      courses: this.db.courses ?? [],
+      course_reserve_items: this.db.course_reserve_items ?? [],
+      vendors: isStaff ? (this.db.vendors ?? []) : [],
+      fiscal_budgets: isStaff ? (this.db.fiscal_budgets ?? []) : [],
+      purchase_orders: isStaff ? (this.db.purchase_orders ?? []) : [],
+      serial_subscriptions: this.db.serial_subscriptions ?? [],
+      serial_issues: this.db.serial_issues ?? [],
+      repository_items: isStaff
+        ? (this.db.repository_items ?? [])
+        : (this.db.repository_items ?? []).filter(
+            (r) => r.status === 'Published' || (actor && r.submitted_by === actor.id)
+          ),
+      ill_requests: isStaff
+        ? (this.db.ill_requests ?? [])
+        : actor
+          ? (this.db.ill_requests ?? []).filter((i) => i.member_id === actor.id)
+          : [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -873,8 +1048,61 @@ export class DemoLibraryService implements LibraryService {
   async returnCopy(copyId: string): Promise<{ loan: Loan; assignedHold: Reservation | null }> {
     const actor = this.requireStaff();
     const res = returnCopy(this.db, { copyId, actorId: actor.id });
-    this.writeDb(res.db);
-    return { loan: res.loan, assignedHold: res.assignedHold };
+    let nextDb = res.db;
+    let finalLoan = res.loan;
+
+    // Mirror SQL 0012 privacy auto-purge trigger + aggregate stat rollup
+    const borrower = finalLoan.member_id
+      ? nextDb.members.find((m) => m.id === finalLoan.member_id)
+      : undefined;
+    const book = nextDb.books.find((b) => b.id === finalLoan.book_id);
+    const copy = nextDb.copies.find((c) => c.id === finalLoan.copy_id);
+    const stats = [...(nextDb.anonymous_circulation_stats ?? [])];
+    const month = new Date().toISOString().slice(0, 7);
+    const subjectGenre = book?.genres[0] ?? 'General';
+    const branch = copy?.branch ?? 'Main Granthalaya';
+    const existingStatIdx = stats.findIndex(
+      (s) =>
+        s.genre === subjectGenre &&
+        s.branch === branch &&
+        s.stat_month === month
+    );
+    if (existingStatIdx >= 0) {
+      stats[existingStatIdx] = {
+        ...stats[existingStatIdx]!,
+        borrow_count: stats[existingStatIdx]!.borrow_count + 1,
+        updated_at: new Date().toISOString(),
+      };
+    } else if (book) {
+      stats.push({
+        id: generateUuid(),
+        stat_month: month,
+        genre: subjectGenre,
+        format: book.format,
+        branch,
+        borrow_count: 1,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    const hasUnpaidFine = nextDb.fines.some(
+      (f) => f.loan_id === finalLoan.id && f.status === 'Unpaid'
+    );
+    if (borrower?.auto_purge_loan_history && !hasUnpaidFine) {
+      finalLoan = {
+        ...finalLoan,
+        member_id: null,
+        is_anonymized: true,
+        request_notes: '',
+      };
+      nextDb = {
+        ...nextDb,
+        loans: nextDb.loans.map((l) => (l.id === finalLoan.id ? finalLoan : l)),
+      };
+    }
+
+    this.writeDb({ ...nextDb, anonymous_circulation_stats: stats });
+    return { loan: finalLoan, assignedHold: res.assignedHold };
   }
 
   async renewLoan(loanId: string): Promise<Loan> {
@@ -1018,7 +1246,12 @@ export class DemoLibraryService implements LibraryService {
     return true;
   }
 
-  async saveBookReview(bookId: string, rating: number, reviewText: string): Promise<BookReview> {
+  async saveBookReview(
+    bookId: string,
+    rating: number,
+    reviewText: string,
+    extras?: { moodTags?: string[]; pace?: 'Slow' | 'Medium' | 'Fast' | null; contentWarning?: string }
+  ): Promise<BookReview> {
     const actor = this.currentMemberSync();
     if (!actor) throw new Error('Sign in to rate or review books.');
     const clampedRating = Math.max(1, Math.min(5, Math.round(rating)));
@@ -1033,6 +1266,12 @@ export class DemoLibraryService implements LibraryService {
           reviewer_name: actor.full_name,
           rating: clampedRating,
           review_text: reviewText.trim().slice(0, 2000),
+          mood_tags: extras?.moodTags ?? existing.mood_tags ?? [],
+          pace: extras?.pace !== undefined ? extras.pace : existing.pace ?? null,
+          content_warning:
+            extras?.contentWarning !== undefined
+              ? extras.contentWarning.trim()
+              : existing.content_warning ?? '',
           updated_at: now,
         }
       : {
@@ -1042,6 +1281,9 @@ export class DemoLibraryService implements LibraryService {
           reviewer_name: actor.full_name,
           rating: clampedRating,
           review_text: reviewText.trim().slice(0, 2000),
+          mood_tags: extras?.moodTags ?? [],
+          pace: extras?.pace ?? null,
+          content_warning: extras?.contentWarning?.trim() ?? '',
           created_at: now,
           updated_at: now,
         };
@@ -1173,6 +1415,8 @@ export class DemoLibraryService implements LibraryService {
     phone: string;
     notify_email: boolean;
     reading_goal_yearly?: number;
+    auto_purge_loan_history?: boolean;
+    public_profile_enabled?: boolean;
   }): Promise<Member> {
     const actor = this.currentMemberSync();
     if (!actor) throw new Error('Authentication required.');
@@ -1182,6 +1426,10 @@ export class DemoLibraryService implements LibraryService {
       phone: updates.phone.trim(),
       notify_email: updates.notify_email,
       reading_goal_yearly: updates.reading_goal_yearly ?? actor.reading_goal_yearly ?? 12,
+      auto_purge_loan_history:
+        updates.auto_purge_loan_history ?? actor.auto_purge_loan_history ?? false,
+      public_profile_enabled:
+        updates.public_profile_enabled ?? actor.public_profile_enabled ?? false,
       updated_at: new Date().toISOString(),
     };
     this.writeDb({
@@ -1771,7 +2019,7 @@ export class DemoLibraryService implements LibraryService {
 
     let nextFines = this.db.fines;
     let nextNotifs = this.db.notifications;
-    if (log.damage_fee > 0 && loan) {
+    if (log.damage_fee > 0 && loan && loan.member_id) {
       const existingFine = this.db.fines.find((f) => f.loan_id === loan.id);
       if (existingFine) {
         nextFines = this.db.fines.map((f) =>
@@ -1854,6 +2102,578 @@ export class DemoLibraryService implements LibraryService {
     this.writeDb({
       ...this.db,
       fines: this.db.fines.map((f) => (f.id === fineId ? updated : f)),
+    });
+    return updated;
+  }
+
+  async acquireCdlSeat(bookId: string): Promise<CdlLoan> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to borrow a Controlled Digital Lending seat.');
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const currentCdl = (this.db.cdl_loans ?? []).map((c) =>
+      c.status === 'Active' && new Date(c.expires_at).getTime() <= nowMs
+        ? { ...c, status: 'Expired' as const, returned_at: c.returned_at ?? nowIso }
+        : c
+    );
+
+    const existing = currentCdl.find(
+      (c) => c.book_id === bookId && c.member_id === actor.id && c.status === 'Active'
+    );
+    if (existing) return existing;
+
+    const totalOwned = Math.max(
+      1,
+      this.db.copies.filter((c) => c.book_id === bookId && c.status !== 'Lost' && c.status !== 'Maintenance').length
+    );
+    const activeDigital = currentCdl.filter(
+      (c) => c.book_id === bookId && c.status === 'Active'
+    ).length;
+    const activePhysical = this.db.loans.filter(
+      (l) => l.book_id === bookId && (l.status === 'Active' || l.status === 'Overdue')
+    ).length;
+
+    if (activeDigital + activePhysical >= totalOwned) {
+      throw new Error(
+        `Controlled Digital Lending limit reached (${activeDigital + activePhysical}/${totalOwned} owned seats currently in use). Join the waitlist or try later.`
+      );
+    }
+
+    const loan: CdlLoan = {
+      id: generateUuid(),
+      book_id: bookId,
+      member_id: actor.id,
+      status: 'Active',
+      checked_out_at: nowIso,
+      expires_at: new Date(nowMs + 24 * 3600_000).toISOString(),
+      returned_at: null,
+    };
+    this.writeDb({
+      ...this.db,
+      cdl_loans: [loan, ...currentCdl],
+    });
+    return loan;
+  }
+
+  async releaseCdlSeat(bookId: string): Promise<void> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const nowIso = new Date().toISOString();
+    this.writeDb({
+      ...this.db,
+      cdl_loans: (this.db.cdl_loans ?? []).map((c) =>
+        c.book_id === bookId && c.status === 'Active' && (c.member_id === actor.id || actor.role !== 'patron')
+          ? { ...c, status: 'Returned' as const, returned_at: nowIso }
+          : c
+      ),
+    });
+  }
+
+  async toggleChallengeEntry(
+    challengeId: string,
+    promptId: string,
+    bookId: string | null = null
+  ): Promise<ChallengeEntry | null> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to track Reading Bingo progress.');
+    const entries = this.db.challenge_entries ?? [];
+    const existing = entries.find(
+      (e) => e.challenge_id === challengeId && e.member_id === actor.id && e.prompt_id === promptId
+    );
+    if (existing) {
+      this.writeDb({
+        ...this.db,
+        challenge_entries: entries.filter((e) => e.id !== existing.id),
+      });
+      return null;
+    }
+    const created: ChallengeEntry = {
+      id: generateUuid(),
+      challenge_id: challengeId,
+      member_id: actor.id,
+      prompt_id: promptId,
+      book_id: bookId,
+      completed_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      challenge_entries: [...entries, created],
+    });
+    return created;
+  }
+
+  async createLibraryExhibit(input: {
+    slug: string;
+    title: string;
+    subtitle: string;
+    description: string;
+    accentColor: string;
+    bookIds: string[];
+  }): Promise<LibraryExhibit> {
+    const actor = this.requireStaff();
+    const now = new Date().toISOString();
+    const exhibit: LibraryExhibit = {
+      id: generateUuid(),
+      slug: input.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-') || `exhibit-${Date.now()}`,
+      title: input.title.trim(),
+      subtitle: input.subtitle.trim(),
+      curator_name: actor.full_name,
+      description: input.description.trim(),
+      accent_color: input.accentColor || '#0d3b2b',
+      is_published: true,
+      created_by: actor.id,
+      created_at: now,
+      updated_at: now,
+    };
+    const items: ExhibitItem[] = input.bookIds.map((bid, idx) => ({
+      id: generateUuid(),
+      exhibit_id: exhibit.id,
+      book_id: bid,
+      curator_note: `Curated highlight #${idx + 1}`,
+      display_order: idx + 1,
+      created_at: now,
+    }));
+    this.writeDb({
+      ...this.db,
+      library_exhibits: [exhibit, ...(this.db.library_exhibits ?? [])],
+      exhibit_items: [...(this.db.exhibit_items ?? []), ...items],
+    });
+    return exhibit;
+  }
+
+  async saveBookRelation(input: {
+    sourceBookId: string;
+    targetBookId: string;
+    relationType: BookRelationType;
+    notes: string;
+  }): Promise<BookRelation> {
+    this.requireStaff();
+    if (input.sourceBookId === input.targetBookId) {
+      throw new Error('Cannot link a book to itself in the knowledge graph.');
+    }
+    const rel: BookRelation = {
+      id: generateUuid(),
+      source_book_id: input.sourceBookId,
+      target_book_id: input.targetBookId,
+      relation_type: input.relationType,
+      weight: 0.9,
+      notes: input.notes.trim(),
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      book_relations: [rel, ...(this.db.book_relations ?? [])],
+    });
+    return rel;
+  }
+
+  async saveAuthorityTerm(input: {
+    termType: 'Author' | 'Subject' | 'Title';
+    variantTerm: string;
+    authorizedTerm: string;
+    seeAlso: string[];
+  }): Promise<AuthorityTerm> {
+    this.requireStaff();
+    const term: AuthorityTerm = {
+      id: generateUuid(),
+      term_type: input.termType,
+      variant_term: input.variantTerm.trim(),
+      authorized_term: input.authorizedTerm.trim(),
+      see_also: input.seeAlso.map((v) => v.trim()).filter(Boolean),
+      wikidata_id: '',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      authority_terms: [term, ...(this.db.authority_terms ?? [])],
+    });
+    return term;
+  }
+
+  async releaseStaleSpaceBookings(): Promise<number> {
+    const now = new Date();
+    const today = todayISODate();
+    const hour = now.getHours();
+    let count = 0;
+    const next = (this.db.space_bookings ?? []).map((b) => {
+      if (b.status !== 'Confirmed' || b.checked_in_at) return b;
+      const staleDate = b.booking_date < today;
+      const staleTodaySlot =
+        b.booking_date === today &&
+        ((b.slot === 'Morning' && hour >= 10) ||
+          (b.slot === 'Afternoon' && hour >= 15) ||
+          (b.slot === 'Evening' && hour >= 19));
+      if (staleDate || staleTodaySlot) {
+        count += 1;
+        return { ...b, status: 'Cancelled' as const, updated_at: now.toISOString() };
+      }
+      return b;
+    });
+    if (count > 0) {
+      this.writeDb({ ...this.db, space_bookings: next });
+    }
+    return count;
+  }
+
+  async kioskCheckout(memberCode: string, copyBarcode: string): Promise<Loan> {
+    const cleanMember = memberCode.trim().toUpperCase();
+    const cleanBarcode = copyBarcode.trim().toUpperCase();
+    const member = this.db.members.find((m) => m.member_code.toUpperCase() === cleanMember);
+    if (!member) throw new Error(`Member card "${memberCode}" not found.`);
+    const copy = this.db.copies.find(
+      (c) =>
+        c.barcode.toUpperCase() === cleanBarcode || c.copy_code.toUpperCase() === cleanBarcode
+    );
+    if (!copy) throw new Error(`Copy barcode "${copyBarcode}" not found.`);
+    const res = checkoutCopy(this.db, {
+      copyId: copy.id,
+      memberId: member.id,
+      issuedBy: member.id,
+    });
+    this.writeDb(res.db);
+    return res.loan;
+  }
+
+  async checkoutEquipment(equipmentId: string, memberId?: string): Promise<EquipmentLoan> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const targetMemberId = memberId ?? actor.id;
+    if (targetMemberId !== actor.id && actor.role === 'patron') {
+      throw new Error('Staff role required to issue equipment to another patron.');
+    }
+    const items = this.db.equipment_items ?? [];
+    const item = items.find((e) => e.id === equipmentId);
+    if (!item || item.status !== 'Available') {
+      throw new Error('Selected equipment item is not available.');
+    }
+    const now = new Date();
+    const loan: EquipmentLoan = {
+      id: generateUuid(),
+      equipment_id: equipmentId,
+      member_id: targetMemberId,
+      checked_out_by: actor.id,
+      checked_out_at: now.toISOString(),
+      due_at: new Date(now.getTime() + item.max_loan_hours * 3600_000).toISOString(),
+      returned_at: null,
+      status: 'Active',
+      notes: '',
+    };
+    this.writeDb({
+      ...this.db,
+      equipment_items: items.map((e) =>
+        e.id === equipmentId ? { ...e, status: 'CheckedOut' as const } : e
+      ),
+      equipment_loans: [loan, ...(this.db.equipment_loans ?? [])],
+    });
+    return loan;
+  }
+
+  async returnEquipment(equipmentId: string): Promise<EquipmentLoan> {
+    this.requireStaff();
+    const loans = this.db.equipment_loans ?? [];
+    const target = loans.find(
+      (l) => (l.equipment_id === equipmentId || l.id === equipmentId) && l.status === 'Active'
+    );
+    if (!target) {
+      throw new Error('Equipment loan already returned or missing.');
+    }
+    const returned: EquipmentLoan = {
+      ...target,
+      returned_at: new Date().toISOString(),
+      status: 'Returned',
+    };
+    this.writeDb({
+      ...this.db,
+      equipment_loans: loans.map((l) => (l.id === target.id ? returned : l)),
+      equipment_items: (this.db.equipment_items ?? []).map((e) =>
+        e.id === target.equipment_id ? { ...e, status: 'Available' as const } : e
+      ),
+    });
+    return returned;
+  }
+
+  async createCourseWithReserve(input: {
+    courseCode: string;
+    courseTitle: string;
+    department: string;
+    instructorName: string;
+    term: string;
+    bookId: string;
+    loanWindowHours: number;
+    priority: 'Required' | 'Recommended';
+    notes: string;
+  }): Promise<Course> {
+    this.requireStaff();
+    const now = new Date().toISOString();
+    const courses = this.db.courses ?? [];
+    let course = courses.find(
+      (c) => c.course_code.toUpperCase() === input.courseCode.trim().toUpperCase()
+    );
+    let nextCourses = courses;
+    if (!course) {
+      course = {
+        id: generateUuid(),
+        course_code: input.courseCode.trim().toUpperCase(),
+        course_title: input.courseTitle.trim(),
+        instructor_name: input.instructorName.trim() || 'Faculty Instructor',
+        department: input.department.trim() || 'General Studies',
+        term: input.term.trim() || '2026-27 Monsoon',
+        is_active: true,
+        created_at: now,
+      };
+      nextCourses = [course, ...courses];
+    }
+    const reserve: CourseReserveItem = {
+      id: generateUuid(),
+      course_id: course.id,
+      book_id: input.bookId,
+      loan_window_hours: input.loanWindowHours,
+      priority: input.priority,
+      notes: input.notes.trim(),
+      created_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      courses: nextCourses,
+      course_reserve_items: [reserve, ...(this.db.course_reserve_items ?? [])],
+    });
+    return course;
+  }
+
+  async createPurchaseOrder(input: {
+    vendorId: string;
+    budgetId: string;
+    title: string;
+    quantity: number;
+    unitPrice: number;
+  }): Promise<PurchaseOrder> {
+    const actor = this.requireStaff();
+    const now = new Date().toISOString();
+    const qty = Math.max(1, Math.round(input.quantity));
+    const total = qty * Math.max(0, input.unitPrice);
+    const budgets = this.db.fiscal_budgets ?? [];
+    const budget = budgets.find((b) => b.id === input.budgetId);
+    if (!budget) throw new Error('Select a valid fiscal budget.');
+    if (budget.allocated_amount - budget.encumbered_amount - budget.spent_amount < total) {
+      throw new Error('Insufficient remaining funds in selected budget fund.');
+    }
+    const po: PurchaseOrder = {
+      id: generateUuid(),
+      po_number: `PO-${new Date().getFullYear()}-${String((this.db.purchase_orders?.length ?? 0) + 201)}`,
+      vendor_id: input.vendorId,
+      budget_id: input.budgetId,
+      suggestion_id: null,
+      title: input.title.trim(),
+      isbn: '',
+      quantity: qty,
+      unit_price: input.unitPrice,
+      total_cost: total,
+      status: 'Ordered',
+      ordered_by: actor.id,
+      received_at: null,
+      created_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      purchase_orders: [po, ...(this.db.purchase_orders ?? [])],
+      fiscal_budgets: budgets.map((b) =>
+        b.id === budget.id ? { ...b, encumbered_amount: b.encumbered_amount + total } : b
+      ),
+    });
+    return po;
+  }
+
+  async receivePurchaseOrder(poId: string): Promise<PurchaseOrder> {
+    this.requireStaff();
+    const pos = this.db.purchase_orders ?? [];
+    const po = pos.find((p) => p.id === poId);
+    if (!po || po.status === 'Received') {
+      throw new Error('Purchase order is missing or already received.');
+    }
+    const updated: PurchaseOrder = {
+      ...po,
+      status: 'Received',
+      received_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      purchase_orders: pos.map((p) => (p.id === poId ? updated : p)),
+      fiscal_budgets: (this.db.fiscal_budgets ?? []).map((b) =>
+        b.id === po.budget_id
+          ? {
+              ...b,
+              encumbered_amount: Math.max(0, b.encumbered_amount - po.total_cost),
+              spent_amount: b.spent_amount + po.total_cost,
+            }
+          : b
+      ),
+    });
+    return updated;
+  }
+
+  async createSerialSubscription(input: {
+    issn: string;
+    title: string;
+    vendorId?: string | null;
+    frequency: SerialFrequency;
+    branch: string;
+    volume: number;
+    issueNumber: number;
+  }): Promise<SerialSubscription> {
+    this.requireStaff();
+    const now = new Date().toISOString();
+    const sub: SerialSubscription = {
+      id: generateUuid(),
+      issn: input.issn.trim(),
+      title: input.title.trim(),
+      vendor_id: input.vendorId ?? null,
+      frequency: input.frequency,
+      branch: input.branch.trim() || 'Main Granthalaya',
+      volume: input.volume,
+      issue_number: input.issueNumber,
+      next_expected_date: todayISODate(),
+      status: 'Active',
+      created_at: now,
+    };
+    const issue: SerialIssue = {
+      id: generateUuid(),
+      subscription_id: sub.id,
+      volume: input.volume,
+      issue_number: input.issueNumber,
+      expected_date: todayISODate(),
+      received_date: null,
+      status: 'Expected',
+      notes: 'Periodicals Rack P-01',
+      created_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      serial_subscriptions: [sub, ...(this.db.serial_subscriptions ?? [])],
+      serial_issues: [issue, ...(this.db.serial_issues ?? [])],
+    });
+    return sub;
+  }
+
+  async receiveSerialIssue(issueId: string): Promise<SerialIssue> {
+    this.requireStaff();
+    const issues = this.db.serial_issues ?? [];
+    const target = issues.find((i) => i.id === issueId);
+    if (!target) throw new Error('Serial issue not found.');
+    const updated: SerialIssue = {
+      ...target,
+      received_date: todayISODate(),
+      status: 'Received',
+    };
+    this.writeDb({
+      ...this.db,
+      serial_issues: issues.map((i) => (i.id === issueId ? updated : i)),
+    });
+    return updated;
+  }
+
+  async submitRepositoryItem(input: {
+    title: string;
+    itemType: RepositoryDocType;
+    authors: string[];
+    orcidIds?: string[];
+    department: string;
+    publicationYear: number;
+    abstract: string;
+    doi?: string;
+    license: string;
+    fileUrl: string;
+  }): Promise<RepositoryItem> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to submit to the Institutional Repository.');
+    const isStaff = actor.role === 'librarian' || actor.role === 'admin';
+    const item: RepositoryItem = {
+      id: generateUuid(),
+      title: input.title.trim(),
+      item_type: input.itemType,
+      authors: input.authors.filter(Boolean),
+      orcid_ids: (input.orcidIds ?? []).filter(Boolean),
+      department: input.department.trim(),
+      publication_year: input.publicationYear,
+      abstract: input.abstract.trim(),
+      doi: input.doi?.trim() ?? '',
+      license: input.license || 'CC-BY-4.0',
+      file_url: input.fileUrl.trim(),
+      submitted_by: actor.id,
+      status: isStaff ? 'Published' : 'PendingReview',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      repository_items: [item, ...(this.db.repository_items ?? [])],
+    });
+    return item;
+  }
+
+  async reviewRepositoryItem(
+    itemId: string,
+    status: 'Published' | 'Rejected'
+  ): Promise<RepositoryItem> {
+    this.requireStaff();
+    const items = this.db.repository_items ?? [];
+    const target = items.find((i) => i.id === itemId);
+    if (!target) throw new Error('Repository item not found.');
+    const updated: RepositoryItem = { ...target, status };
+    this.writeDb({
+      ...this.db,
+      repository_items: items.map((i) => (i.id === itemId ? updated : i)),
+    });
+    return updated;
+  }
+
+  async submitIllRequest(input: {
+    partnerLibrary: string;
+    direction: 'IntraBranchTransit' | 'ExternalILL';
+    title: string;
+    author: string;
+    isbnOrIssn: string;
+    notes?: string;
+  }): Promise<IllRequest> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to file an Interlibrary Loan request.');
+    const now = new Date().toISOString();
+    const req: IllRequest = {
+      id: generateUuid(),
+      member_id: actor.id,
+      source_branch_or_library: input.partnerLibrary.trim() || 'DELNET Consortium Desk',
+      direction: input.direction,
+      book_title: input.title.trim(),
+      author: input.author.trim(),
+      isbn_issn: input.isbnOrIssn.trim(),
+      status: 'Requested',
+      staff_notes: input.notes?.trim() ?? '',
+      created_at: now,
+      updated_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      ill_requests: [req, ...(this.db.ill_requests ?? [])],
+    });
+    return req;
+  }
+
+  async updateIllStatus(
+    illId: string,
+    status: IllStatus,
+    staffNotes = ''
+  ): Promise<IllRequest> {
+    this.requireStaff();
+    const list = this.db.ill_requests ?? [];
+    const target = list.find((i) => i.id === illId);
+    if (!target) throw new Error('ILL request not found.');
+    const updated: IllRequest = {
+      ...target,
+      status,
+      staff_notes: staffNotes.trim() || target.staff_notes,
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      ill_requests: list.map((i) => (i.id === illId ? updated : i)),
     });
     return updated;
   }
@@ -2029,11 +2849,30 @@ export class SupabaseLibraryService implements LibraryService {
       conditionLogsRes,
       notifRes,
       auditRes,
+      authorityRes,
+      relationsRes,
+      exhibitsRes,
+      exhibitItemsRes,
+      challengesRes,
+      challengeEntriesRes,
+      cdlLoansRes,
+      anonStatsRes,
+      equipmentItemsRes,
+      equipmentLoansRes,
+      coursesRes,
+      courseReservesRes,
+      vendorsRes,
+      budgetsRes,
+      posRes,
+      serialSubsRes,
+      serialIssuesRes,
+      repoRes,
+      illRes,
     ] = await Promise.all([
       sb
         .from('books')
         .select(
-          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,created_at,updated_at'
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,created_at,updated_at'
         )
         .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
@@ -2078,6 +2917,25 @@ export class SupabaseLibraryService implements LibraryService {
       member ? sb.from('copy_condition_logs').select('*').order('created_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
       isAdmin ? sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
+      sb.from('authority_terms').select('*').order('authorized_term', { ascending: true }),
+      sb.from('book_relations').select('*'),
+      sb.from('library_exhibits').select('*').order('created_at', { ascending: false }),
+      sb.from('exhibit_items').select('*').order('display_order', { ascending: true }),
+      sb.from('reading_challenges').select('*').order('year', { ascending: false }),
+      member ? sb.from('challenge_entries').select('*') : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('cdl_loans').select('*').order('checked_out_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      sb.from('anonymous_circulation_stats').select('*').order('stat_month', { ascending: false }).limit(100),
+      sb.from('equipment_items').select('*').order('asset_code', { ascending: true }),
+      member ? sb.from('equipment_loans').select('*').order('checked_out_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      sb.from('courses').select('*').order('course_code', { ascending: true }),
+      sb.from('course_reserve_items').select('*'),
+      isStaff ? sb.from('vendors').select('*').order('name', { ascending: true }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('fiscal_budgets').select('*').order('department', { ascending: true }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('purchase_orders').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('serial_subscriptions').select('*').order('title', { ascending: true }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('serial_issues').select('*').order('expected_date', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      sb.from('repository_items').select('*').order('created_at', { ascending: false }),
+      member ? sb.from('ill_requests').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -2129,6 +2987,27 @@ export class SupabaseLibraryService implements LibraryService {
       copy_condition_logs: conditionLogsRes.error
         ? []
         : ((conditionLogsRes.data ?? []) as CopyConditionLog[]),
+      authority_terms: authorityRes.error ? [] : ((authorityRes.data ?? []) as AuthorityTerm[]),
+      book_relations: relationsRes.error ? [] : ((relationsRes.data ?? []) as BookRelation[]),
+      library_exhibits: exhibitsRes.error ? [] : ((exhibitsRes.data ?? []) as LibraryExhibit[]),
+      exhibit_items: exhibitItemsRes.error ? [] : ((exhibitItemsRes.data ?? []) as ExhibitItem[]),
+      reading_challenges: challengesRes.error ? [] : ((challengesRes.data ?? []) as ReadingChallenge[]),
+      challenge_entries: challengeEntriesRes.error ? [] : ((challengeEntriesRes.data ?? []) as ChallengeEntry[]),
+      cdl_loans: cdlLoansRes.error ? [] : ((cdlLoansRes.data ?? []) as CdlLoan[]),
+      anonymous_circulation_stats: anonStatsRes.error
+        ? []
+        : ((anonStatsRes.data ?? []) as AnonymousCirculationStat[]),
+      equipment_items: equipmentItemsRes.error ? [] : ((equipmentItemsRes.data ?? []) as EquipmentItem[]),
+      equipment_loans: equipmentLoansRes.error ? [] : ((equipmentLoansRes.data ?? []) as EquipmentLoan[]),
+      courses: coursesRes.error ? [] : ((coursesRes.data ?? []) as Course[]),
+      course_reserve_items: courseReservesRes.error ? [] : ((courseReservesRes.data ?? []) as CourseReserveItem[]),
+      vendors: vendorsRes.error ? [] : ((vendorsRes.data ?? []) as Vendor[]),
+      fiscal_budgets: budgetsRes.error ? [] : ((budgetsRes.data ?? []) as FiscalBudget[]),
+      purchase_orders: posRes.error ? [] : ((posRes.data ?? []) as PurchaseOrder[]),
+      serial_subscriptions: serialSubsRes.error ? [] : ((serialSubsRes.data ?? []) as SerialSubscription[]),
+      serial_issues: serialIssuesRes.error ? [] : ((serialIssuesRes.data ?? []) as SerialIssue[]),
+      repository_items: repoRes.error ? [] : ((repoRes.data ?? []) as RepositoryItem[]),
+      ill_requests: illRes.error ? [] : ((illRes.data ?? []) as IllRequest[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -2425,7 +3304,12 @@ export class SupabaseLibraryService implements LibraryService {
     return true;
   }
 
-  async saveBookReview(bookId: string, rating: number, reviewText: string): Promise<BookReview> {
+  async saveBookReview(
+    bookId: string,
+    rating: number,
+    reviewText: string,
+    extras?: { moodTags?: string[]; pace?: 'Slow' | 'Medium' | 'Fast' | null; contentWarning?: string }
+  ): Promise<BookReview> {
     const sb = this.client();
     const member = await this.getCurrentMember();
     if (!member) throw new Error('Sign in required to submit a review.');
@@ -2439,6 +3323,11 @@ export class SupabaseLibraryService implements LibraryService {
           member_id: member.id,
           rating: clampedRating,
           review_text: reviewText.trim().slice(0, 2000),
+          ...(extras?.moodTags ? { mood_tags: extras.moodTags } : {}),
+          ...(extras?.pace !== undefined ? { pace: extras.pace } : {}),
+          ...(extras?.contentWarning !== undefined
+            ? { content_warning: extras.contentWarning.trim() }
+            : {}),
         },
         { onConflict: 'book_id,member_id' }
       )
@@ -2546,6 +3435,8 @@ export class SupabaseLibraryService implements LibraryService {
     phone: string;
     notify_email: boolean;
     reading_goal_yearly?: number;
+    auto_purge_loan_history?: boolean;
+    public_profile_enabled?: boolean;
   }): Promise<Member> {
     const sb = this.client();
     const member = await this.getCurrentMember();
@@ -2612,8 +3503,8 @@ export class SupabaseLibraryService implements LibraryService {
       (reviewsRes.data ?? []) as Array<{ book_id: string; rating: number }>
     );
 
-    if (filters.semanticMode && filters.query.trim()) {
-      // Query Supabase gte-small Edge Function for 384-dim neural vector (falls back seamlessly to 64-dim concept match)
+    if ((filters.semanticMode || filters.hybridMode) && filters.query.trim()) {
+      // Query Supabase gte-small Edge Function for 384-dim neural vector (falls back seamlessly to concept match + RRF)
       const neuralQueryVec = await sb.functions
         .invoke<{ embedding?: number[] }>('embed-book', {
           body: { input: filters.query.trim() },
@@ -2625,8 +3516,17 @@ export class SupabaseLibraryService implements LibraryService {
         )
         .catch(() => null);
 
-      const [neuralRes, { data: semRows, error: semErr }, { data: allRows, error: allErr }] =
+      const [hybridRes, neuralRes, { data: semRows, error: semErr }, { data: allRows, error: allErr }] =
         await Promise.all([
+          filters.hybridMode
+            ? (sb as unknown as {
+                rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: Array<{ book_id: string; rrf_score: number }> | null; error: { message: string } | null }>;
+              }).rpc('match_books_hybrid_rrf', {
+                p_query: filters.query.trim(),
+                p_query_embedding: neuralQueryVec,
+                p_limit: 50,
+              })
+            : Promise.resolve({ data: null, error: null }),
           neuralQueryVec
             ? (sb as unknown as {
                 rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: Array<{ book_id: string; semantic_score: number }> | null; error: { message: string } | null }>;
@@ -2663,7 +3563,26 @@ export class SupabaseLibraryService implements LibraryService {
             item.copies.some((c) => (c.branch || 'Main Granthalaya') === filters.branch)
           );
         }
+        if (filters.mood && filters.mood !== 'all') {
+          enrichedAll = enrichedAll.filter((item) =>
+            (item.book.mood_tags ?? []).includes(filters.mood!)
+          );
+        }
+        if (filters.pace && filters.pace !== 'all') {
+          enrichedAll = enrichedAll.filter((item) => item.book.pace === filters.pace);
+        }
+        if (filters.examTrack && filters.examTrack !== 'all') {
+          enrichedAll = enrichedAll.filter((item) =>
+            (item.book.exam_tracks ?? []).includes(filters.examTrack!)
+          );
+        }
 
+        const rrfMap = new Map(
+          (!hybridRes.error && Array.isArray(hybridRes.data) ? hybridRes.data : []).map((r) => [
+            r.book_id,
+            Number(r.rrf_score),
+          ])
+        );
         const semMap = new Map(
           (!semErr && Array.isArray(semRows) ? semRows : []).map((s) => [s.book_id, Number(s.semantic_score)])
         );
@@ -2674,24 +3593,38 @@ export class SupabaseLibraryService implements LibraryService {
           ])
         );
         const hits = rankCatalogSemantically(filters.query.trim(), enrichedAll, 50, 0.02);
+        const clientRrf = fuseReciprocalRank(
+          enrichedAll
+            .filter((e) => e.book.title.toLowerCase().includes(filters.query.trim().toLowerCase()))
+            .map((e) => e.book.id),
+          hits.map((h) => h.summary.book.id)
+        );
         const merged = hits
-          .map((h) => ({
-            ...h.summary,
-            semanticScore: Math.max(
-              h.score,
-              semMap.get(h.summary.book.id) ?? 0,
-              (neuralMap.get(h.summary.book.id) ?? 0) * 1.15
-            ),
-            matchedConcepts: h.matchedConcepts,
-          }))
-          .sort((a, b) => (b.semanticScore ?? 0) - (a.semanticScore ?? 0));
+          .map((h) => {
+            const rrfVal = rrfMap.get(h.summary.book.id) ?? clientRrf.get(h.summary.book.id);
+            return {
+              ...h.summary,
+              rrfScore: rrfVal ? Math.round(rrfVal * 1000) / 1000 : undefined,
+              semanticScore: Math.max(
+                h.score,
+                semMap.get(h.summary.book.id) ?? 0,
+                (neuralMap.get(h.summary.book.id) ?? 0) * 1.15
+              ),
+              matchedConcepts: h.matchedConcepts,
+            };
+          })
+          .sort((a, b) =>
+            filters.hybridMode
+              ? (b.rrfScore ?? b.semanticScore ?? 0) - (a.rrfScore ?? a.semanticScore ?? 0)
+              : (b.semanticScore ?? 0) - (a.semanticScore ?? 0)
+          );
 
         const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
         return {
           items: merged.slice(offset, offset + pageSize),
           totalMatches: merged.length,
           durationMs: Math.max(0.1, Math.round((end - start) * 10) / 10),
-          serverBacked: !semErr || Boolean(neuralMap.size),
+          serverBacked: !semErr || Boolean(neuralMap.size) || Boolean(rrfMap.size),
         };
       }
     }
@@ -3021,6 +3954,442 @@ export class SupabaseLibraryService implements LibraryService {
       p_fine_id: fineId,
       p_upi_reference: upiReference.trim(),
     });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async acquireCdlSeat(bookId: string): Promise<CdlLoan> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: CdlLoan; error: { message: string } | null }>;
+    }).rpc('acquire_cdl_seat', { p_book_id: bookId });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async releaseCdlSeat(bookId: string): Promise<void> {
+    const sb = this.client();
+    const { error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ error: { message: string } | null }>;
+    }).rpc('release_cdl_seat', { p_book_id: bookId });
+    if (error) throw new Error(error.message);
+  }
+
+  async toggleChallengeEntry(
+    challengeId: string,
+    promptId: string,
+    bookId: string | null = null
+  ): Promise<ChallengeEntry | null> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in required.');
+    const { data: existing } = await sb
+      .from('challenge_entries')
+      .select('id')
+      .eq('challenge_id', challengeId)
+      .eq('member_id', member.id)
+      .eq('prompt_id', promptId)
+      .maybeSingle();
+
+    if (existing) {
+      const { error } = await sb
+        .from('challenge_entries')
+        .delete()
+        .eq('id', (existing as { id: string }).id);
+      if (error) throw new Error(error.message);
+      return null;
+    }
+
+    const { data, error } = await (sb.from('challenge_entries') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: ChallengeEntry; error: { message: string } | null }> } };
+    })
+      .insert({
+        challenge_id: challengeId,
+        member_id: member.id,
+        prompt_id: promptId,
+        book_id: bookId,
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async createLibraryExhibit(input: {
+    slug: string;
+    title: string;
+    subtitle: string;
+    description: string;
+    accentColor: string;
+    bookIds: string[];
+  }): Promise<LibraryExhibit> {
+    const sb = this.client();
+    const actor = await this.getCurrentMember();
+    const { data, error } = await (sb.from('library_exhibits') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: LibraryExhibit; error: { message: string } | null }> } };
+    })
+      .insert({
+        slug: input.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-') || `exhibit-${Date.now()}`,
+        title: input.title.trim(),
+        subtitle: input.subtitle.trim(),
+        curator_name: actor?.full_name ?? 'Nalanda Curator',
+        description: input.description.trim(),
+        accent_color: input.accentColor || '#0d3b2b',
+        is_published: true,
+        created_by: actor?.id ?? null,
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+
+    if (input.bookIds.length > 0) {
+      await (sb.from('exhibit_items') as unknown as {
+        insert: (v: unknown[]) => Promise<{ error: { message: string } | null }>;
+      }).insert(
+        input.bookIds.map((bid, idx) => ({
+          exhibit_id: data.id,
+          book_id: bid,
+          display_order: idx + 1,
+          curator_note: `Curated highlight #${idx + 1}`,
+        }))
+      );
+    }
+    return data;
+  }
+
+  async saveBookRelation(input: {
+    sourceBookId: string;
+    targetBookId: string;
+    relationType: BookRelationType;
+    notes: string;
+  }): Promise<BookRelation> {
+    const sb = this.client();
+    const { data, error } = await (sb.from('book_relations') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: BookRelation; error: { message: string } | null }> } };
+    })
+      .insert({
+        source_book_id: input.sourceBookId,
+        target_book_id: input.targetBookId,
+        relation_type: input.relationType,
+        weight: 0.9,
+        notes: input.notes.trim(),
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async saveAuthorityTerm(input: {
+    termType: 'Author' | 'Subject' | 'Title';
+    variantTerm: string;
+    authorizedTerm: string;
+    seeAlso: string[];
+  }): Promise<AuthorityTerm> {
+    const sb = this.client();
+    const { data, error } = await (sb.from('authority_terms') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: AuthorityTerm; error: { message: string } | null }> } };
+    })
+      .insert({
+        term_type: input.termType,
+        variant_term: input.variantTerm.trim(),
+        authorized_term: input.authorizedTerm.trim(),
+        see_also: input.seeAlso.map((v) => v.trim()).filter(Boolean),
+        wikidata_id: '',
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async releaseStaleSpaceBookings(): Promise<number> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string) => Promise<{ data: number; error: { message: string } | null }>;
+    }).rpc('release_stale_space_bookings');
+    if (error) throw new Error(error.message);
+    return Number(data ?? 0);
+  }
+
+  async kioskCheckout(memberCode: string, copyBarcode: string): Promise<Loan> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: Loan; error: { message: string } | null }>;
+    }).rpc('kiosk_checkout_by_codes', {
+      p_member_code: memberCode.trim(),
+      p_barcode: copyBarcode.trim(),
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async checkoutEquipment(equipmentId: string, memberId?: string): Promise<EquipmentLoan> {
+    const sb = this.client();
+    const member = await this.getCurrentMember();
+    if (!member) throw new Error('Sign in required.');
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: EquipmentLoan; error: { message: string } | null }>;
+    }).rpc('checkout_equipment', {
+      p_equipment_id: equipmentId,
+      p_member_id: memberId ?? member.id,
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async returnEquipment(equipmentId: string): Promise<EquipmentLoan> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: EquipmentLoan; error: { message: string } | null }>;
+    }).rpc('return_equipment', { p_equipment_id: equipmentId });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async createCourseWithReserve(input: {
+    courseCode: string;
+    courseTitle: string;
+    department: string;
+    instructorName: string;
+    term: string;
+    bookId: string;
+    loanWindowHours: number;
+    priority: 'Required' | 'Recommended';
+    notes: string;
+  }): Promise<Course> {
+    const sb = this.client();
+    const cleanCode = input.courseCode.trim().toUpperCase();
+    const { data: existing } = await sb
+      .from('courses')
+      .select('*')
+      .eq('course_code', cleanCode)
+      .maybeSingle();
+
+    let course = existing as Course | null;
+    if (!course) {
+      const { data, error } = await (sb.from('courses') as unknown as {
+        insert: (v: unknown) => { select: () => { single: () => Promise<{ data: Course; error: { message: string } | null }> } };
+      })
+        .insert({
+          course_code: cleanCode,
+          course_title: input.courseTitle.trim(),
+          instructor_name: input.instructorName.trim() || 'Faculty Instructor',
+          department: input.department.trim() || 'General Studies',
+          term: input.term.trim() || '2026-27 Monsoon',
+          is_active: true,
+        })
+        .select()
+        .single();
+      if (error) throw new Error(error.message);
+      course = data;
+    }
+
+    const { error: resErr } = await (sb.from('course_reserve_items') as unknown as {
+      insert: (v: unknown) => Promise<{ error: { message: string } | null }>;
+    }).insert({
+      course_id: course.id,
+      book_id: input.bookId,
+      loan_window_hours: input.loanWindowHours,
+      priority: input.priority,
+      notes: input.notes.trim(),
+    });
+    if (resErr) throw new Error(resErr.message);
+    return course;
+  }
+
+  async createPurchaseOrder(input: {
+    vendorId: string;
+    budgetId: string;
+    title: string;
+    quantity: number;
+    unitPrice: number;
+  }): Promise<PurchaseOrder> {
+    const sb = this.client();
+    const actor = await this.getCurrentMember();
+    const poNumber = `PO-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+    const { data, error } = await (sb.from('purchase_orders') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: PurchaseOrder; error: { message: string } | null }> } };
+    })
+      .insert({
+        po_number: poNumber,
+        vendor_id: input.vendorId,
+        budget_id: input.budgetId,
+        title: input.title.trim(),
+        isbn: '',
+        quantity: input.quantity,
+        unit_price: input.unitPrice,
+        status: 'Ordered',
+        ordered_by: actor?.id ?? null,
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async receivePurchaseOrder(poId: string): Promise<PurchaseOrder> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: PurchaseOrder; error: { message: string } | null }>;
+    }).rpc('receive_purchase_order', { p_po_id: poId });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async createSerialSubscription(input: {
+    issn: string;
+    title: string;
+    vendorId?: string | null;
+    frequency: SerialFrequency;
+    branch: string;
+    volume: number;
+    issueNumber: number;
+  }): Promise<SerialSubscription> {
+    const sb = this.client();
+    const { data, error } = await (sb.from('serial_subscriptions') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: SerialSubscription; error: { message: string } | null }> } };
+    })
+      .insert({
+        issn: input.issn.trim(),
+        title: input.title.trim(),
+        vendor_id: input.vendorId ?? null,
+        frequency: input.frequency,
+        branch: input.branch.trim() || 'Main Granthalaya',
+        volume: input.volume,
+        issue_number: input.issueNumber,
+        next_expected_date: todayISODate(),
+        status: 'Active',
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+
+    await (sb.from('serial_issues') as unknown as {
+      insert: (v: unknown) => Promise<{ error: { message: string } | null }>;
+    }).insert({
+      subscription_id: data.id,
+      volume: input.volume,
+      issue_number: input.issueNumber,
+      expected_date: todayISODate(),
+      status: 'Expected',
+      notes: 'Periodicals Display',
+    });
+    return data;
+  }
+
+  async receiveSerialIssue(issueId: string): Promise<SerialIssue> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: SerialIssue; error: { message: string } | null }>;
+    }).rpc('receive_serial_issue', {
+      p_issue_id: issueId,
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async submitRepositoryItem(input: {
+    title: string;
+    itemType: RepositoryDocType;
+    authors: string[];
+    orcidIds?: string[];
+    department: string;
+    publicationYear: number;
+    abstract: string;
+    doi?: string;
+    license: string;
+    fileUrl: string;
+  }): Promise<RepositoryItem> {
+    const sb = this.client();
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required.');
+    const isStaff = actor.role === 'librarian' || actor.role === 'admin';
+    const { data, error } = await (sb.from('repository_items') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: RepositoryItem; error: { message: string } | null }> } };
+    })
+      .insert({
+        title: input.title.trim(),
+        item_type: input.itemType,
+        authors: input.authors.filter(Boolean),
+        orcid_ids: (input.orcidIds ?? []).filter(Boolean),
+        department: input.department.trim(),
+        publication_year: input.publicationYear,
+        abstract: input.abstract.trim(),
+        doi: input.doi?.trim() ?? '',
+        license: input.license || 'CC-BY-4.0',
+        file_url: input.fileUrl.trim(),
+        submitted_by: actor.id,
+        status: isStaff ? 'Published' : 'PendingReview',
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async reviewRepositoryItem(
+    itemId: string,
+    status: 'Published' | 'Rejected'
+  ): Promise<RepositoryItem> {
+    const sb = this.client();
+    const { data, error } = await (sb.from('repository_items') as unknown as {
+      update: (v: unknown) => { eq: (c: string, val: string) => { select: () => { single: () => Promise<{ data: RepositoryItem; error: { message: string } | null }> } } };
+    })
+      .update({ status })
+      .eq('id', itemId)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async submitIllRequest(input: {
+    partnerLibrary: string;
+    direction: 'IntraBranchTransit' | 'ExternalILL';
+    title: string;
+    author: string;
+    isbnOrIssn: string;
+    notes?: string;
+  }): Promise<IllRequest> {
+    const sb = this.client();
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required.');
+    const { data, error } = await (sb.from('ill_requests') as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: IllRequest; error: { message: string } | null }> } };
+    })
+      .insert({
+        member_id: actor.id,
+        source_branch_or_library: input.partnerLibrary.trim() || 'DELNET Consortium Desk',
+        direction: input.direction,
+        book_title: input.title.trim(),
+        author: input.author.trim(),
+        isbn_issn: input.isbnOrIssn.trim(),
+        status: 'Requested',
+        staff_notes: input.notes?.trim() ?? '',
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async updateIllStatus(
+    illId: string,
+    status: IllStatus,
+    staffNotes = ''
+  ): Promise<IllRequest> {
+    const sb = this.client();
+    const { data, error } = await (sb.from('ill_requests') as unknown as {
+      update: (v: unknown) => { eq: (c: string, val: string) => { select: () => { single: () => Promise<{ data: IllRequest; error: { message: string } | null }> } } };
+    })
+      .update({
+        status,
+        ...(staffNotes.trim() ? { staff_notes: staffNotes.trim() } : {}),
+      })
+      .eq('id', illId)
+      .select()
+      .single();
     if (error) throw new Error(error.message);
     return data;
   }

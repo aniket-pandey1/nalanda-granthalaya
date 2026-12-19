@@ -7,9 +7,13 @@ import {
   Clock,
   Compass,
   Copy as CopyIcon,
+  Download,
   Edit3,
   ExternalLink,
+  Eye,
+  GitBranch,
   Layers,
+  Lock,
   MapPin,
   Share2,
   Star,
@@ -17,20 +21,38 @@ import {
   X,
 } from 'lucide-react';
 import type { EnrichedBook } from '../domain/catalogQuery.ts';
-import type { BookReview, Member, PatronBookNote, ReadingShelf } from '../schemas/index.ts';
+import type {
+  BookReview,
+  CdlLoan,
+  Member,
+  PatronBookNote,
+  ReadingShelf,
+} from '../schemas/index.ts';
 import { StatusBadge, copyStatusTone } from './StatusBadge.tsx';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import { formatCitation } from '../services/barcodePrint.ts';
+import { triggerFileDownload } from '../services/bulkTransfer.ts';
+import {
+  buildCoinsTitleAttr,
+  exportBookToBibTeX,
+  exportBookToBibframeJsonLd,
+  exportBookToCslJson,
+  exportBookToMarcXml,
+  exportBookToRis,
+} from '../services/bibliographicFormats.ts';
+import { buildConsortiaLookupLinks } from '../services/scholarlyEnrichment.ts';
 import { DigitalReaderModal } from './DigitalReaderModal.tsx';
 import { ShelfMapModal } from './ShelfMapModal.tsx';
 
 interface BookDetailModalProps {
   item: EnrichedBook | null;
   relatedTitles: EnrichedBook[];
+  workSiblings?: EnrichedBook[];
   reviews: BookReview[];
   currentMember: Member | null;
   currentShelf: ReadingShelf | null;
   patronNote?: PatronBookNote | null;
+  activeCdlLoan?: CdlLoan | null;
   hasActiveLoan: boolean;
   hasPendingRequest: boolean;
   hasActiveHold: boolean;
@@ -44,10 +66,18 @@ interface BookDetailModalProps {
     quotesNotes: string;
     bookmarks?: number[];
   }) => Promise<void>;
-  onSaveReview: (bookId: string, rating: number, reviewText: string) => Promise<void>;
+  onSaveReview: (
+    bookId: string,
+    rating: number,
+    reviewText: string,
+    extras?: { moodTags?: string[]; pace?: 'Slow' | 'Medium' | 'Fast' | null; contentWarning?: string }
+  ) => Promise<void>;
   onDeleteReview: (reviewId: string) => Promise<void>;
   onSubmitBorrowRequest: (bookId: string, notes: string) => Promise<void>;
   onPlaceHold: (bookId: string) => Promise<void>;
+  onAcquireCdlSeat?: (bookId: string) => Promise<void>;
+  onReleaseCdlSeat?: (cdlLoanId: string) => Promise<void>;
+  onOpenKnowledgeGraph?: (item: EnrichedBook) => void;
   onEditBook?: (item: EnrichedBook) => void;
   onOpenAuth: () => void;
 }
@@ -68,10 +98,12 @@ function safeExternalUrl(raw: string): string | null {
 export function BookDetailModal({
   item,
   relatedTitles,
+  workSiblings = [],
   reviews,
   currentMember,
   currentShelf,
   patronNote = null,
+  activeCdlLoan = null,
   hasActiveLoan,
   hasPendingRequest,
   hasActiveHold,
@@ -83,6 +115,9 @@ export function BookDetailModal({
   onDeleteReview,
   onSubmitBorrowRequest,
   onPlaceHold,
+  onAcquireCdlSeat,
+  onReleaseCdlSeat,
+  onOpenKnowledgeGraph,
   onEditBook,
   onOpenAuth,
 }: BookDetailModalProps) {
@@ -92,6 +127,7 @@ export function BookDetailModal({
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
   const [readerOpen, setReaderOpen] = useState(false);
   const [mapLocation, setMapLocation] = useState<string | null>(null);
+  const [showContentWarnings, setShowContentWarnings] = useState(false);
 
   const ownReview =
     currentMember && item
@@ -100,17 +136,24 @@ export function BookDetailModal({
 
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewText, setReviewText] = useState('');
+  const [reviewMoodInput, setReviewMoodInput] = useState('');
+  const [reviewPace, setReviewPace] = useState<'Slow' | 'Medium' | 'Fast' | ''>('');
+  const [reviewWarningInput, setReviewWarningInput] = useState('');
 
   useEffect(() => {
     setFeedback(null);
     setCopiedNotice(null);
     setNotes('');
+    setShowContentWarnings(false);
   }, [item?.book.id]);
 
   useEffect(() => {
     setReviewRating(ownReview?.rating ?? 5);
     setReviewText(ownReview?.review_text ?? '');
-  }, [ownReview?.id, ownReview?.rating, ownReview?.review_text, item?.book.id]);
+    setReviewMoodInput((ownReview?.mood_tags ?? []).join(', '));
+    setReviewPace(ownReview?.pace ?? '');
+    setReviewWarningInput(ownReview?.content_warning ?? '');
+  }, [ownReview?.id, ownReview?.rating, ownReview?.review_text, ownReview?.mood_tags, ownReview?.pace, ownReview?.content_warning, item?.book.id]);
 
   useEffect(() => {
     if (!item) return;
@@ -194,6 +237,19 @@ export function BookDetailModal({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenKnowledgeGraph && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenKnowledgeGraph(item);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-xs font-semibold text-purple-900 hover:bg-purple-100"
+              >
+                <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+                Knowledge Graph
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleCopyText(shareUrl, 'Book link')}
@@ -366,9 +422,74 @@ export function BookDetailModal({
                 {book.synopsis || 'No synopsis recorded for this title.'}
               </p>
 
-              {/* Academic Citations */}
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-semibold text-stone-600">Cite:</span>
+              {/* StoryGraph Moods, Pace, Exam Tracks, Accessibility & Spoiler-Protected Content Warnings */}
+              <div className="space-y-2 rounded-xl border border-stone-200 bg-white p-3 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {book.pace && <StatusBadge tone="amber">Pace: {book.pace}</StatusBadge>}
+                  {book.reading_level && (
+                    <StatusBadge tone="slate">{book.reading_level}</StatusBadge>
+                  )}
+                  {(book.mood_tags ?? []).map((mood) => (
+                    <span
+                      key={mood}
+                      className="rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-medium text-purple-900"
+                    >
+                      {mood}
+                    </span>
+                  ))}
+                  {(book.exam_tracks ?? []).map((track) => (
+                    <span
+                      key={track}
+                      className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-900"
+                    >
+                      Exam: {track}
+                    </span>
+                  ))}
+                </div>
+                {(book.accessibility_features ?? []).length > 0 && (
+                  <p className="text-[11px] text-stone-600">
+                    <strong className="text-stone-800">EPUB / Format Accessibility:</strong>{' '}
+                    {book.accessibility_features!.join(' · ')}
+                  </p>
+                )}
+                {(book.content_warnings ?? []).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowContentWarnings((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded border border-stone-200 bg-stone-50 px-2 py-0.5 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+                    >
+                      <Eye className="h-3 w-3" />
+                      {showContentWarnings ? 'Hide content warnings' : 'Reveal content warnings'}
+                    </button>
+                    {showContentWarnings && (
+                      <span className="text-[11px] font-medium text-rose-800">
+                        {book.content_warnings!.join(' · ')}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {workSiblings.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="font-semibold text-stone-700">FRBR Work Editions:</span>
+                    {workSiblings.map((sib) => (
+                      <button
+                        key={sib.book.id}
+                        type="button"
+                        onClick={() => onSelectRelated(sib)}
+                        className="rounded-md border border-stone-200 bg-stone-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900 hover:bg-emerald-50"
+                      >
+                        {sib.book.format} ({sib.book.pub_year}) · {sib.availableCopies}/{sib.totalCopies}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* COinS Metadata Span for Zotero / Mendeley & Scholarly/ILS Standards Exports */}
+              <span className="Z3988 hidden" title={buildCoinsTitleAttr(book)} aria-hidden="true" />
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="font-semibold text-stone-600">Cite &amp; Standards:</span>
                 {(['APA', 'MLA', 'BibTeX'] as const).map((style) => (
                   <button
                     key={style}
@@ -380,7 +501,91 @@ export function BookDetailModal({
                     {style}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      exportBookToRis(book),
+                      `${book.call_number.replace(/[^a-z0-9]/gi, '_')}.ris`,
+                      'application/x-research-info-systems'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  <Download className="h-3 w-3" /> .RIS
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      exportBookToBibTeX(book),
+                      `${book.call_number.replace(/[^a-z0-9]/gi, '_')}.bib`,
+                      'application/x-bibtex'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  <Download className="h-3 w-3" /> .BIB
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      exportBookToCslJson(book),
+                      `${book.id.slice(0, 8)}.csl.json`,
+                      'application/json'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  CSL-JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      exportBookToBibframeJsonLd(book),
+                      `${book.id.slice(0, 8)}.bibframe.jsonld`,
+                      'application/ld+json'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  BIBFRAME
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      exportBookToMarcXml(book),
+                      `${book.id.slice(0, 8)}.marc.xml`,
+                      'application/marcxml+xml'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  MARCXML
+                </button>
               </div>
+              {(() => {
+                const links = buildConsortiaLookupLinks(book.title, book.isbn_13);
+                return (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-600">
+                    <span className="font-semibold">Indian Consortia Lookups:</span>
+                    <a href={links.ndliUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-800 underline">
+                      NDLI Search
+                    </a>
+                    <span>·</span>
+                    <a href={links.indcatUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-800 underline">
+                      INFLIBNET IndCat
+                    </a>
+                    <span>·</span>
+                    <a href={links.shodhgangaUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-800 underline">
+                      Shodhganga Theses
+                    </a>
+                  </div>
+                );
+              })()}
 
               {/* Real-Time Circulation Status & Patron Action */}
               <div className="rounded-xl border border-stone-200 bg-[#faf8f5] p-4">
@@ -474,6 +679,44 @@ export function BookDetailModal({
                     {feedback.text}
                   </p>
                 )}
+
+                {book.is_cdl_restricted && currentMember && (onAcquireCdlSeat || onReleaseCdlSeat) && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs">
+                    <span className="flex items-center gap-1.5 font-medium text-indigo-950">
+                      <Lock className="h-3.5 w-3.5 text-indigo-700" />
+                      Controlled Digital Lending (1 owned copy : 1 concurrent reader seat)
+                    </span>
+                    {activeCdlLoan && onReleaseCdlSeat ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          handleAction(
+                            () => onReleaseCdlSeat(book.id),
+                            'CDL digital seat returned early!'
+                          )
+                        }
+                        className="rounded-lg bg-indigo-900 px-3 py-1 font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"
+                      >
+                        Return Seat Early (expires {new Date(activeCdlLoan.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
+                      </button>
+                    ) : onAcquireCdlSeat ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          handleAction(
+                            () => onAcquireCdlSeat(book.id),
+                            '2-hour Controlled Digital Lending seat checked out to you!'
+                          )
+                        }
+                        className="rounded-lg bg-indigo-800 px-3 py-1 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        Borrow Digital CDL Seat (2h)
+                      </button>
+                    ) : null}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -552,7 +795,15 @@ export function BookDetailModal({
                 onSubmit={(e) => {
                   e.preventDefault();
                   void handleAction(
-                    () => onSaveReview(book.id, reviewRating, reviewText),
+                    () =>
+                      onSaveReview(book.id, reviewRating, reviewText, {
+                        moodTags: reviewMoodInput
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                        pace: reviewPace || null,
+                        contentWarning: reviewWarningInput.trim(),
+                      }),
                     ownReview ? 'Review updated!' : 'Review published!'
                   );
                 }}
@@ -589,6 +840,37 @@ export function BookDetailModal({
                   placeholder="Share thoughts about this book for fellow readers..."
                   className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
                 />
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={reviewMoodInput}
+                    onChange={(e) => setReviewMoodInput(e.target.value)}
+                    placeholder="Mood tags (e.g. Inspiring, Reflective)"
+                    aria-label="Review mood tags"
+                    className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs"
+                  />
+                  <select
+                    value={reviewPace}
+                    onChange={(e) =>
+                      setReviewPace(e.target.value as 'Slow' | 'Medium' | 'Fast' | '')
+                    }
+                    aria-label="Review reading pace"
+                    className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs"
+                  >
+                    <option value="">Pace (optional)</option>
+                    <option value="Slow">Slow pace</option>
+                    <option value="Medium">Medium pace</option>
+                    <option value="Fast">Fast pace</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={reviewWarningInput}
+                    onChange={(e) => setReviewWarningInput(e.target.value)}
+                    placeholder="Content note (optional)"
+                    aria-label="Review content warning"
+                    className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs"
+                  />
+                </div>
                 <div className="flex justify-end">
                   <button
                     type="submit"

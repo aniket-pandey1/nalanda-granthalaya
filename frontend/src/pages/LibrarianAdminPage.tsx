@@ -28,6 +28,7 @@ import type { LibrarySnapshot } from '../services/libraryService.ts';
 import type {
   Book,
   BookDonation,
+  BookRelationType,
   BookSuggestion,
   ConditionSeverity,
   Copy,
@@ -38,6 +39,7 @@ import type {
   Fine,
   Member,
   MemberRole,
+  SerialFrequency,
   StudySlot,
   SuggestionStatus,
 } from '../schemas/index.ts';
@@ -56,6 +58,12 @@ import { useI18n } from '../i18n/translations.ts';
 const BarcodeScannerModal = lazy(() =>
   import('../components/BarcodeScannerModal.tsx').then((m) => ({
     default: m.BarcodeScannerModal,
+  }))
+);
+
+const AcquisitionsOperationsPanel = lazy(() =>
+  import('../components/AcquisitionsOperationsPanel.tsx').then((m) => ({
+    default: m.AcquisitionsOperationsPanel,
   }))
 );
 
@@ -114,6 +122,45 @@ interface LibrarianAdminPageProps {
     slot: StudySlot;
     reason: string;
   }) => Promise<void>;
+  onCreatePurchaseOrder?: (input: {
+    vendorId: string;
+    budgetId: string;
+    title: string;
+    quantity: number;
+    unitPrice: number;
+  }) => Promise<void>;
+  onReceivePurchaseOrder?: (poId: string) => Promise<void>;
+  onCreateSerialSubscription?: (input: {
+    issn: string;
+    title: string;
+    vendorId?: string | null;
+    frequency: SerialFrequency;
+    branch: string;
+    volume: number;
+    issueNumber: number;
+  }) => Promise<void>;
+  onReceiveSerialIssue?: (issueId: string) => Promise<void>;
+  onReturnEquipment?: (equipmentId: string) => Promise<void>;
+  onCreateExhibit?: (input: {
+    slug: string;
+    title: string;
+    subtitle: string;
+    description: string;
+    accentColor: string;
+    bookIds: string[];
+  }) => Promise<void>;
+  onSaveBookRelation?: (input: {
+    sourceBookId: string;
+    targetBookId: string;
+    relationType: BookRelationType;
+    notes: string;
+  }) => Promise<void>;
+  onSaveAuthorityTerm?: (input: {
+    termType: 'Author' | 'Subject' | 'Title';
+    variantTerm: string;
+    authorizedTerm: string;
+    seeAlso: string[];
+  }) => Promise<void>;
   onOpenAdminLogin?: () => void;
 }
 
@@ -140,11 +187,19 @@ export function LibrarianAdminPage({
   onSaveStocktakeAudit,
   onRecordCopyDamageClaim,
   onBlockSpaceMaintenance,
+  onCreatePurchaseOrder,
+  onReceivePurchaseOrder,
+  onCreateSerialSubscription,
+  onReceiveSerialIssue,
+  onReturnEquipment,
+  onCreateExhibit,
+  onSaveBookRelation,
+  onSaveAuthorityTerm,
   onOpenAdminLogin,
 }: LibrarianAdminPageProps) {
   const { t, l } = useI18n();
   const [subTab, setSubTab] = useState<
-    'desk' | 'inventory' | 'claims' | 'suggestions' | 'donations' | 'stocktake' | 'members' | 'fines'
+    'desk' | 'inventory' | 'ops' | 'claims' | 'suggestions' | 'donations' | 'stocktake' | 'members' | 'fines'
   >('desk');
   const [scannerTarget, setScannerTarget] = useState<
     'checkout-copy' | 'checkout-member' | 'return' | 'stocktake' | null
@@ -401,6 +456,7 @@ export function LibrarianAdminPage({
             [
               ['desk', l('Checkout & Requests', 'निर्गम व अनुरोध'), ArrowLeftRight],
               ['inventory', l('Catalog & Copies', 'कैटलॉग व प्रतियाँ'), Layers],
+              ['ops', t('acquisitionsHeading'), Sparkles],
               ['claims', t('conditionClaimsTab'), FileWarning],
               ['suggestions', l('Book Requests', 'पुस्तक सुझाव'), Lightbulb],
               ['donations', l('Donations', 'पुस्तक दान'), Gift],
@@ -446,6 +502,49 @@ export function LibrarianAdminPage({
         >
           {banner.text}
         </div>
+      )}
+
+      {subTab === 'ops' && (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-stone-500">Loading Operations Module…</div>}>
+          <AcquisitionsOperationsPanel
+            snapshot={snapshot}
+            onCreatePurchaseOrder={async (input) => {
+              if (onCreatePurchaseOrder) await onCreatePurchaseOrder(input);
+            }}
+            onReceivePurchaseOrder={async (poId) => {
+              if (onReceivePurchaseOrder) await onReceivePurchaseOrder(poId);
+            }}
+            onCreateSerialSubscription={async (input) => {
+              if (onCreateSerialSubscription) await onCreateSerialSubscription(input);
+            }}
+            onReceiveSerialIssue={async (id) => {
+              if (onReceiveSerialIssue) await onReceiveSerialIssue(id);
+            }}
+            onReturnEquipment={async (id) => {
+              if (onReturnEquipment) await onReturnEquipment(id);
+            }}
+            onCreateExhibit={async (input) => {
+              if (onCreateExhibit) await onCreateExhibit(input);
+            }}
+            onSaveBookRelation={async (input) => {
+              if (onSaveBookRelation) await onSaveBookRelation(input);
+            }}
+            onSaveAuthorityTerm={async (input) => {
+              if (onSaveAuthorityTerm) await onSaveAuthorityTerm(input);
+            }}
+            onReplayOfflineStocktake={async (payload) => {
+              if (!onSaveStocktakeAudit) return;
+              await onSaveStocktakeAudit({
+                wingFilter: String(payload.wingFilter ?? 'All'),
+                totalExpected: Number(payload.totalExpected ?? 0),
+                scannedBarcodes: (payload.scannedBarcodes as string[]) ?? [],
+                missingBarcodes: (payload.missingBarcodes as string[]) ?? [],
+                misplacedBarcodes: (payload.misplacedBarcodes as string[]) ?? [],
+                notes: String(payload.notes ?? 'Synced from offline outbox'),
+              });
+            }}
+          />
+        </Suspense>
       )}
 
       {subTab === 'desk' && (
@@ -602,7 +701,7 @@ export function LibrarianAdminPage({
                           l.copy_id === c.id &&
                           (l.status === 'Active' || l.status === 'Overdue')
                       );
-                      const borrower = activeLoan
+                      const borrower = activeLoan?.member_id
                         ? memberMap.get(activeLoan.member_id)
                         : undefined;
                       return (
@@ -653,12 +752,12 @@ export function LibrarianAdminPage({
                   </thead>
                   <tbody className="divide-y divide-stone-100">
                     {pendingRequests.map((req) => {
-                      const patron = memberMap.get(req.member_id);
+                      const patron = req.member_id ? memberMap.get(req.member_id) : undefined;
                       const book = bookMap.get(req.book_id);
                       return (
                         <tr key={req.id}>
                           <td className="px-3 py-2.5 font-medium text-stone-900">
-                            {patron?.full_name ?? req.member_id}{' '}
+                            {patron?.full_name ?? req.member_id ?? 'Anonymized'}{' '}
                             <span className="font-mono text-stone-500">
                               ({patron?.member_code})
                             </span>

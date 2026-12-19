@@ -8,26 +8,38 @@ import {
   ChevronLeft,
   ChevronRight,
   Filter,
+  GitBranch,
+  Layers,
   Lightbulb,
   RotateCcw,
+  Rss,
   Search,
   SlidersHorizontal,
   Sparkles,
   Star,
 } from 'lucide-react';
 import {
+  clusterCatalogByWork,
   DEFAULT_CATALOG_FILTERS,
   type CatalogFilterState,
   type EnrichedBook,
 } from '../domain/catalogQuery.ts';
 import { SEMANTIC_EXAMPLE_QUERIES } from '../domain/semanticSearch.ts';
-import type { BookFormat, Member } from '../schemas/index.ts';
+import type {
+  AuthorityTerm,
+  BookFormat,
+  ExhibitItem,
+  LibraryExhibit,
+  Member,
+} from '../schemas/index.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
+import { buildCoinsTitleAttr } from '../services/bibliographicFormats.ts';
 import { useI18n } from '../i18n/translations.ts';
 
 interface CatalogPageProps {
   items: EnrichedBook[];
+  allCatalog?: EnrichedBook[];
   totalMatches?: number;
   totalCatalogCount: number;
   searchDurationMs: number;
@@ -38,30 +50,43 @@ interface CatalogPageProps {
     languages: string[];
     formats: BookFormat[];
     branches: string[];
+    moods?: string[];
+    examTracks?: string[];
     yearBounds: { min: number; max: number };
   };
+  exhibits?: LibraryExhibit[];
+  exhibitItems?: ExhibitItem[];
+  matchedAuthorities?: AuthorityTerm[];
+  opdsFeedUrl?: string;
   currentMember: Member | null;
   bookmarkedBookIds: Set<string>;
   onFiltersChange: (next: CatalogFilterState) => void;
   onSelectBook: (item: EnrichedBook) => void;
   onToggleBookmark: (bookId: string) => void;
+  onOpenKnowledgeGraph?: (item?: EnrichedBook) => void;
   onAddBook?: () => void;
   onSuggestBook?: () => void;
 }
 
 export function CatalogPage({
   items,
+  allCatalog = items,
   totalMatches,
   totalCatalogCount,
   searchDurationMs,
   serverBacked = false,
   filters,
   facetOptions,
+  exhibits = [],
+  exhibitItems = [],
+  matchedAuthorities = [],
+  opdsFeedUrl,
   currentMember,
   bookmarkedBookIds,
   onFiltersChange,
   onSelectBook,
   onToggleBookmark,
+  onOpenKnowledgeGraph,
   onAddBook,
   onSuggestBook,
 }: CatalogPageProps) {
@@ -92,12 +117,16 @@ export function CatalogPage({
     filters.language !== 'all',
     filters.format !== 'all',
     (filters.branch ?? 'all') !== 'all',
+    (filters.mood ?? 'all') !== 'all',
+    (filters.pace ?? 'all') !== 'all',
+    (filters.examTrack ?? 'all') !== 'all',
     filters.yearMin !== null,
     filters.yearMax !== null,
     filters.includeArchived,
   ].filter(Boolean).length;
 
   const hasActiveFilters = filters.query !== '' || activeFacetCount > 0;
+  const workClusters = filters.groupByWork ? clusterCatalogByWork(items) : null;
   const showFacetDrawer = filtersExpanded || activeFacetCount > 0;
 
   return (
@@ -136,6 +165,27 @@ export function CatalogPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-end">
+              {opdsFeedUrl && (
+                <a
+                  href={opdsFeedUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+                >
+                  <Rss className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  {t('opdsFeedLabel')}
+                </a>
+              )}
+              {onOpenKnowledgeGraph && (
+                <button
+                  type="button"
+                  onClick={() => onOpenKnowledgeGraph()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+                >
+                  <GitBranch className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  {t('askCollectionLabel')}
+                </button>
+              )}
               {onSuggestBook && (
                 <button
                   type="button"
@@ -181,10 +231,35 @@ export function CatalogPage({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                aria-pressed={Boolean(filters.semanticMode)}
-                onClick={() => updateFilters({ semanticMode: !filters.semanticMode })}
+                aria-pressed={Boolean(filters.hybridMode)}
+                onClick={() =>
+                  updateFilters({
+                    hybridMode: !filters.hybridMode,
+                    semanticMode: !filters.hybridMode ? false : filters.semanticMode,
+                  })
+                }
                 title={t('semanticHint')}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                  filters.hybridMode
+                    ? 'border-indigo-800 bg-indigo-800 text-white shadow-xs'
+                    : 'border-indigo-200 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('hybridRrfLabel')}
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={Boolean(filters.semanticMode)}
+                onClick={() =>
+                  updateFilters({
+                    semanticMode: !filters.semanticMode,
+                    hybridMode: !filters.semanticMode ? false : filters.hybridMode,
+                  })
+                }
+                title={t('semanticHint')}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
                   filters.semanticMode
                     ? 'border-purple-700 bg-purple-700 text-white shadow-xs'
                     : 'border-purple-200 bg-purple-50/70 text-purple-900 hover:bg-purple-100'
@@ -192,6 +267,20 @@ export function CatalogPage({
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 {t('semanticModeLabel')}
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={Boolean(filters.groupByWork)}
+                onClick={() => updateFilters({ groupByWork: !filters.groupByWork })}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                  filters.groupByWork
+                    ? 'border-emerald-900 bg-emerald-900 text-white shadow-xs'
+                    : 'border-stone-300 bg-white text-stone-800 hover:bg-stone-50'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('frbrGroupLabel')}
               </button>
 
               <button
@@ -246,7 +335,7 @@ export function CatalogPage({
             </div>
           </div>
 
-          {filters.semanticMode && (
+          {(filters.semanticMode || filters.hybridMode) && (
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50/70 px-3 py-2 text-xs text-purple-900">
               <span className="font-semibold">
                 {l('Try natural language:', 'स्वाभाविक भाषा में पूछें:')}
@@ -260,6 +349,18 @@ export function CatalogPage({
                 >
                   &ldquo;{example}&rdquo;
                 </button>
+              ))}
+            </div>
+          )}
+
+          {matchedAuthorities.length > 0 && filters.query.trim().length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-950">
+              <span className="font-semibold">Authority Cross-Reference:</span>
+              {matchedAuthorities.map((auth) => (
+                <span key={auth.id} className="rounded-full bg-white px-2.5 py-0.5 font-medium shadow-2xs">
+                  {auth.authorized_term} ({auth.variant_term}
+                  {(auth.see_also ?? []).length > 0 ? `, ${(auth.see_also ?? []).slice(0, 2).join(', ')}` : ''})
+                </span>
               ))}
             </div>
           )}
@@ -487,6 +588,65 @@ export function CatalogPage({
                 </div>
               </div>
 
+              {(facetOptions.moods?.length || facetOptions.examTracks?.length) && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="facet-mood" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+                      StoryGraph Mood
+                    </label>
+                    <select
+                      id="facet-mood"
+                      value={filters.mood ?? 'all'}
+                      onChange={(e) => updateFilters({ mood: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                    >
+                      <option value="all">All Moods</option>
+                      {(facetOptions.moods ?? []).map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="facet-pace" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+                      Reading Pace
+                    </label>
+                    <select
+                      id="facet-pace"
+                      value={filters.pace ?? 'all'}
+                      onChange={(e) =>
+                        updateFilters({ pace: e.target.value as CatalogFilterState['pace'] })
+                      }
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                    >
+                      <option value="all">Any Pace</option>
+                      <option value="Fast">Fast</option>
+                      <option value="Medium">Medium</option>
+                      <option value="Slow">Slow</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="facet-exam" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+                      Exam Track / Curriculum
+                    </label>
+                    <select
+                      id="facet-exam"
+                      value={filters.examTrack ?? 'all'}
+                      onChange={(e) => updateFilters({ examTrack: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                    >
+                      <option value="all">All Tracks</option>
+                      {(facetOptions.examTracks ?? []).map((tItem) => (
+                        <option key={tItem} value={tItem}>
+                          {tItem}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
               {isStaff && (
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-700">
                   <input
@@ -504,6 +664,67 @@ export function CatalogPage({
           )}
         </div>
       </section>
+
+      {/* Curated Digital Exhibits Gallery (#20) */}
+      {exhibits.filter((e) => e.is_published).length > 0 && !hasActiveFilters && page === 1 && (
+        <section aria-label={t('curatedExhibitsHeading')} className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-serif-display text-lg font-bold text-stone-900">
+              {t('curatedExhibitsHeading')}
+            </h2>
+            <span className="text-xs text-stone-500">
+              Curated reading trails &amp; archival spotlights
+            </span>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {exhibits
+              .filter((e) => e.is_published)
+              .slice(0, 2)
+              .map((exhibit) => {
+                const links = exhibitItems
+                  .filter((ei) => ei.exhibit_id === exhibit.id)
+                  .sort((a, b) => a.display_order - b.display_order);
+                return (
+                  <div
+                    key={exhibit.id}
+                    className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xs"
+                  >
+                    <div
+                      className="px-5 py-3.5 text-white"
+                      style={{ backgroundColor: exhibit.accent_color || '#0d3b2b' }}
+                    >
+                      <p className="text-[11px] font-semibold uppercase tracking-wide opacity-80">
+                        Curated by {exhibit.curator_name}
+                      </p>
+                      <h3 className="font-serif-display text-lg font-bold">{exhibit.title}</h3>
+                      <p className="text-xs opacity-90">{exhibit.subtitle}</p>
+                    </div>
+                    <div className="space-y-2.5 p-4 text-xs">
+                      <p className="text-stone-600">{exhibit.description}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {links.map((lk) => {
+                          const targetBook = allCatalog.find((c) => c.book.id === lk.book_id);
+                          if (!targetBook) return null;
+                          return (
+                            <button
+                              key={lk.id}
+                              type="button"
+                              onClick={() => onSelectBook(targetBook)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-semibold text-stone-800 hover:border-emerald-700 hover:bg-emerald-50"
+                            >
+                              <BookOpen className="h-3 w-3 text-emerald-800" />
+                              {targetBook.book.title}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </section>
+      )}
 
       {/* Catalog Grid */}
       {items.length === 0 ? (
@@ -531,7 +752,13 @@ export function CatalogPage({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {items.map((item) => {
+          {(workClusters
+            ? workClusters.map((cluster) => ({
+                item: cluster.primary,
+                editionCount: cluster.manifestations.length,
+              }))
+            : items.map((item) => ({ item, editionCount: 1 }))
+          ).map(({ item, editionCount }) => {
             const { book } = item;
             const bookmarked = bookmarkedBookIds.has(book.id);
             const coverSrc =
@@ -548,6 +775,7 @@ export function CatalogPage({
                 key={book.id}
                 className="group flex flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-2xs transition duration-200 hover:-translate-y-1 hover:border-emerald-700/40 hover:shadow-xl hover:shadow-emerald-950/10"
               >
+                <span className="Z3988 hidden" title={buildCoinsTitleAttr(book)} aria-hidden="true" />
                 <div className="relative flex gap-4 p-4">
                   <button
                     type="button"
@@ -608,6 +836,12 @@ export function CatalogPage({
                     <div className="mt-3 flex flex-wrap items-center gap-1.5">
                       <StatusBadge tone="slate">{book.format}</StatusBadge>
                       <span className="text-[11px] font-medium text-stone-500">{book.pub_year}</span>
+                      {editionCount > 1 && (
+                        <StatusBadge tone="amber">{editionCount} Editions</StatusBadge>
+                      )}
+                      {item.rrfScore !== undefined && (
+                        <StatusBadge tone="sky">RRF {item.rrfScore}</StatusBadge>
+                      )}
                       {item.averageRating !== null && (
                         <span
                           title={`${item.averageRating} average rating across ${item.reviewCount} review(s)`}

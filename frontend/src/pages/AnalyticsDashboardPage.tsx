@@ -11,6 +11,11 @@ import {
 import type { LibrarySnapshot } from '../services/libraryService.ts';
 import type { LibraryKPIs } from '../domain/catalogQuery.ts';
 import {
+  buildKAnonymousCohorts,
+  computeCrewWeedingCandidates,
+  computeTurnoverDemandForecast,
+} from '../domain/collectionAnalytics.ts';
+import {
   LibrarySettingsSchema,
   type LibrarySettings,
   type Member,
@@ -428,6 +433,143 @@ export function AnalyticsDashboardPage({
               </ul>
             </section>
           </div>
+
+          {/* Collection Weeding (CREW/MUSTIE), Demand Forecasting & k-Anonymous Subject Privacy Cohorts (#22, #23, #25) */}
+          {(() => {
+            const crewCandidates = computeCrewWeedingCandidates(
+              snapshot.books,
+              snapshot.copies,
+              snapshot.loans
+            );
+            const demandRows = computeTurnoverDemandForecast(
+              snapshot.books,
+              snapshot.copies,
+              snapshot.loans,
+              snapshot.reservations
+            );
+            const privacyCohorts = buildKAnonymousCohorts(
+              snapshot.anonymous_circulation_stats ?? [],
+              5
+            );
+            return (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                    <h2 className="text-base font-semibold text-stone-900">
+                      CREW / MUSTIE Weeding &amp; Withdrawal Advisor
+                    </h2>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      Identifies low-circulation aged print stock and redundant holdings with open digital alternatives.
+                    </p>
+                    <div className="mt-3 max-h-60 overflow-y-auto">
+                      <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
+                        <thead className="bg-stone-50 font-semibold text-stone-700">
+                          <tr>
+                            <th className="px-2.5 py-1.5">Title</th>
+                            <th className="px-2.5 py-1.5">Age / Loans</th>
+                            <th className="px-2.5 py-1.5">Signal</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-stone-100">
+                          {crewCandidates.slice(0, 8).map((c) => (
+                            <tr key={c.book_id}>
+                              <td className="px-2.5 py-1.5 font-medium text-stone-900">
+                                {c.title}
+                              </td>
+                              <td className="px-2.5 py-1.5 font-mono text-stone-600">
+                                {new Date().getFullYear() - c.pub_year}y · {c.total_borrows}
+                              </td>
+                              <td className="px-2.5 py-1.5">
+                                <StatusBadge
+                                  tone={
+                                    c.mustie_flags.length >= 2
+                                      ? 'rose'
+                                      : c.mustie_flags.length === 1
+                                        ? 'amber'
+                                        : 'emerald'
+                                  }
+                                >
+                                  {c.mustie_flags[0] ?? 'Retain'}
+                                </StatusBadge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                    <h2 className="text-base font-semibold text-stone-900">
+                      Acquisition Demand &amp; Copy Turnover Forecast
+                    </h2>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      Ranks titles by Waitlist Hold-to-Copy Ratio and physical copy turnover rate.
+                    </p>
+                    <div className="mt-3 max-h-60 overflow-y-auto">
+                      <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
+                        <thead className="bg-stone-50 font-semibold text-stone-700">
+                          <tr>
+                            <th className="px-2.5 py-1.5">Title</th>
+                            <th className="px-2.5 py-1.5">Turnover / Hold Ratio</th>
+                            <th className="px-2.5 py-1.5">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-stone-100">
+                          {demandRows.slice(0, 8).map((d) => (
+                            <tr key={d.bookId}>
+                              <td className="px-2.5 py-1.5 font-medium text-stone-900">{d.title}</td>
+                              <td className="px-2.5 py-1.5 font-mono text-stone-600">
+                                {d.turnoverRatio}× / {d.holdToCopyRatio} holds/copy
+                              </td>
+                              <td className="px-2.5 py-1.5">
+                                <StatusBadge
+                                  tone={
+                                    d.recommendation === 'AcquireMoreCopies'
+                                      ? 'amber'
+                                      : d.recommendation === 'PromoteOrWeed'
+                                        ? 'slate'
+                                        : 'emerald'
+                                  }
+                                >
+                                  {d.recommendation === 'AcquireMoreCopies'
+                                    ? 'Buy Copy'
+                                    : d.recommendation === 'PromoteOrWeed'
+                                      ? 'Promote'
+                                      : 'Optimal'}
+                                </StatusBadge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </div>
+
+                <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                  <h2 className="text-base font-semibold text-stone-900">
+                    Privacy-Preserving Subject Demand Trends (k-Anonymity &ge; 5)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-stone-500">
+                    Aggregated monthly circulation cohorts without patron IDs; cells with fewer than 5 checkouts are suppressed to prevent inference attacks.
+                  </p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    {privacyCohorts.map((coh, idx) => (
+                      <div key={`${coh.cohort_label}-${idx}`} className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2 font-bold text-stone-900">
+                          <span>{coh.cohort_label}</span>
+                          <StatusBadge tone={coh.suppressed ? 'slate' : 'emerald'}>
+                            {coh.suppressed ? 'Suppressed (<5)' : `${coh.borrow_total} loans`}
+                          </StatusBadge>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            );
+          })()}
         </div>
       )}
 

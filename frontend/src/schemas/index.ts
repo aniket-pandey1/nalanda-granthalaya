@@ -31,6 +31,9 @@ export interface BookReview {
   reviewer_name: string;
   rating: number;
   review_text: string;
+  mood_tags?: string[];
+  pace?: 'Slow' | 'Medium' | 'Fast' | null;
+  content_warning?: string;
   created_at: string;
   updated_at: string;
 }
@@ -229,6 +232,288 @@ export interface AuditLogEntry {
   created_at: string;
 }
 
+export interface AuthorityTerm {
+  id: string;
+  term_type: 'Author' | 'Subject' | 'Title';
+  variant_term: string;
+  authorized_term: string;
+  see_also: string[];
+  wikidata_id: string;
+  created_at: string;
+}
+
+export type BookRelationType =
+  | 'prerequisite'
+  | 'sequel'
+  | 'cites'
+  | 'thematic_companion'
+  | 'translation_of';
+
+export interface BookRelation {
+  id: string;
+  source_book_id: string;
+  target_book_id: string;
+  relation_type: BookRelationType;
+  weight: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface LibraryExhibit {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  curator_name: string;
+  description: string;
+  accent_color: string;
+  is_published: boolean;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExhibitItem {
+  id: string;
+  exhibit_id: string;
+  book_id: string;
+  curator_note: string;
+  display_order: number;
+  created_at: string;
+}
+
+export interface ChallengePromptSlot {
+  id: string;
+  label: string;
+}
+
+export interface ReadingChallenge {
+  id: string;
+  title: string;
+  description: string;
+  year: number;
+  prompts: ChallengePromptSlot[];
+  is_active: boolean;
+  created_by?: string | null;
+  created_at: string;
+}
+
+export interface ChallengeEntry {
+  id: string;
+  challenge_id: string;
+  member_id: string;
+  prompt_id: string;
+  book_id: string | null;
+  completed_at: string;
+}
+
+export type CdlLoanStatus = 'Active' | 'Returned' | 'Expired';
+
+export interface CdlLoan {
+  id: string;
+  book_id: string;
+  member_id: string;
+  status: CdlLoanStatus;
+  checked_out_at: string;
+  expires_at: string;
+  returned_at: string | null;
+}
+
+export interface HybridSearchResult {
+  book_id: string;
+  rrf_score: number;
+  lexical_rank: number;
+  semantic_rank: number;
+}
+
+export interface AnonymousCirculationStat {
+  id: string;
+  stat_month: string;
+  genre: string;
+  format: string;
+  branch: string;
+  borrow_count: number;
+  updated_at: string;
+}
+
+export interface KAnonymousCohort {
+  cohort_label: string;
+  borrow_total: number;
+  suppressed: boolean;
+}
+
+export type EquipmentCategory = string;
+export type EquipmentStatus = 'Available' | 'CheckedOut' | 'Maintenance' | 'Lost';
+
+export interface EquipmentItem {
+  id: string;
+  asset_code: string;
+  name: string;
+  category: EquipmentCategory;
+  branch: string;
+  condition: Copy['condition'];
+  status: EquipmentStatus;
+  max_loan_hours: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface EquipmentLoan {
+  id: string;
+  equipment_id: string;
+  member_id: string;
+  checked_out_by: string | null;
+  checked_out_at: string;
+  due_at: string;
+  returned_at: string | null;
+  status: 'Active' | 'Returned';
+  notes: string;
+}
+
+export interface Course {
+  id: string;
+  course_code: string;
+  course_title: string;
+  instructor_name: string;
+  department: string;
+  term: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface CourseReserveItem {
+  id: string;
+  course_id: string;
+  book_id: string;
+  priority: 'Required' | 'Recommended';
+  loan_window_hours: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface Vendor {
+  id: string;
+  name: string;
+  contact_email: string;
+  currency: string;
+  discount_percent: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface FiscalBudget {
+  id: string;
+  fiscal_year: string;
+  department: string;
+  branch: string;
+  allocated_amount: number;
+  encumbered_amount: number;
+  spent_amount: number;
+  currency: string;
+  created_at: string;
+}
+
+export type PurchaseOrderStatus = 'Draft' | 'Ordered' | 'Received' | 'Cancelled';
+
+export interface PurchaseOrder {
+  id: string;
+  po_number: string;
+  vendor_id: string;
+  budget_id: string;
+  suggestion_id?: string | null;
+  title: string;
+  isbn: string;
+  quantity: number;
+  unit_price: number;
+  total_cost: number;
+  status: PurchaseOrderStatus;
+  ordered_by?: string | null;
+  received_at: string | null;
+  created_at: string;
+}
+
+export type SerialFrequency = 'Weekly' | 'Monthly' | 'Quarterly' | 'Annual';
+
+export interface SerialSubscription {
+  id: string;
+  title: string;
+  issn: string;
+  vendor_id?: string | null;
+  branch: string;
+  frequency: SerialFrequency;
+  volume: number;
+  issue_number: number;
+  next_expected_date: string;
+  status: 'Active' | 'Paused' | 'Cancelled';
+  created_at: string;
+}
+
+export interface SerialIssue {
+  id: string;
+  subscription_id: string;
+  volume: number;
+  issue_number: number;
+  expected_date: string;
+  received_date: string | null;
+  status: 'Expected' | 'Received' | 'ClaimedMissing';
+  notes: string;
+  created_at: string;
+}
+
+export type RepositoryDocType = 'Thesis' | 'Preprint' | 'Dataset' | 'ExamPaper' | 'Report';
+
+export interface RepositoryItem {
+  id: string;
+  title: string;
+  authors: string[];
+  orcid_ids: string[];
+  item_type: RepositoryDocType;
+  department: string;
+  publication_year: number;
+  abstract: string;
+  doi: string;
+  license: string;
+  file_url: string;
+  embargo_until?: string | null;
+  status: 'PendingReview' | 'Published' | 'Rejected';
+  submitted_by?: string | null;
+  created_at: string;
+}
+
+export type IllStatus =
+  | 'Requested'
+  | 'InTransit'
+  | 'ReadyForPickup'
+  | 'Returned'
+  | 'Cancelled';
+
+export interface IllRequest {
+  id: string;
+  member_id: string;
+  book_title: string;
+  author: string;
+  isbn_issn: string;
+  source_branch_or_library: string;
+  direction: 'IntraBranchTransit' | 'ExternalILL';
+  status: IllStatus;
+  staff_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CrewWeedingCandidate {
+  book_id: string;
+  title: string;
+  genre: string;
+  pub_year: number;
+  total_copies: number;
+  total_borrows: number;
+  last_checkout_date: string | null;
+  damaged_copies: number;
+  mustie_flags: string[];
+  turnover_ratio: number;
+}
+
 export interface LibraryDatabase {
   books: Book[];
   copies: Copy[];
@@ -251,6 +536,25 @@ export interface LibraryDatabase {
   patron_book_notes?: PatronBookNote[];
   stocktake_audits?: StocktakeAudit[];
   copy_condition_logs?: CopyConditionLog[];
+  authority_terms?: AuthorityTerm[];
+  book_relations?: BookRelation[];
+  library_exhibits?: LibraryExhibit[];
+  exhibit_items?: ExhibitItem[];
+  reading_challenges?: ReadingChallenge[];
+  challenge_entries?: ChallengeEntry[];
+  cdl_loans?: CdlLoan[];
+  anonymous_circulation_stats?: AnonymousCirculationStat[];
+  equipment_items?: EquipmentItem[];
+  equipment_loans?: EquipmentLoan[];
+  courses?: Course[];
+  course_reserve_items?: CourseReserveItem[];
+  vendors?: Vendor[];
+  fiscal_budgets?: FiscalBudget[];
+  purchase_orders?: PurchaseOrder[];
+  serial_subscriptions?: SerialSubscription[];
+  serial_issues?: SerialIssue[];
+  repository_items?: RepositoryItem[];
+  ill_requests?: IllRequest[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];

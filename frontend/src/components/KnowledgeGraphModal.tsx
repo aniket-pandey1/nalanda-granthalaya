@@ -1,0 +1,322 @@
+import React, { useMemo, useState } from 'react';
+import { BookOpen, GitBranch, MessageSquareText, Sparkles, X } from 'lucide-react';
+import type { EnrichedBook } from '../domain/catalogQuery.ts';
+import {
+  answerQuestionFromCollectionGraph,
+  buildBookNeighborhood,
+  formatRelationLabel,
+} from '../domain/knowledgeGraph.ts';
+import type { AuthorityTerm, BookRelation } from '../schemas/index.ts';
+
+interface KnowledgeGraphModalProps {
+  initialBook?: EnrichedBook | null;
+  catalog: EnrichedBook[];
+  relations: BookRelation[];
+  authorityTerms: AuthorityTerm[];
+  onSelectBook: (item: EnrichedBook) => void;
+  onClose: () => void;
+}
+
+export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
+  initialBook = null,
+  catalog,
+  relations,
+  authorityTerms,
+  onSelectBook,
+  onClose,
+}) => {
+  const [selectedBookId, setSelectedBookId] = useState<string>(
+    initialBook?.book.id ?? catalog[0]?.book.id ?? ''
+  );
+  const [question, setQuestion] = useState<string>(
+    initialBook
+      ? `What relates to ${initialBook.book.title}?`
+      : 'Which books help with UPSC or GATE CS distributed systems?'
+  );
+  const [submittedQuery, setSubmittedQuery] = useState<string>('');
+
+  const neighborhood = useMemo(
+    () =>
+      selectedBookId
+        ? buildBookNeighborhood(selectedBookId, catalog, relations, authorityTerms)
+        : null,
+    [selectedBookId, catalog, relations, authorityTerms]
+  );
+
+  const ragResult = useMemo(
+    () =>
+      submittedQuery.trim()
+        ? answerQuestionFromCollectionGraph(submittedQuery, catalog, relations, authorityTerms)
+        : null,
+    [submittedQuery, catalog, relations, authorityTerms]
+  );
+
+  const radialLayout = useMemo(() => {
+    if (!neighborhood) return [];
+    const neighbors = neighborhood.nodes.filter((n) => n.id !== neighborhood.center.id).slice(0, 12);
+    const total = Math.max(1, neighbors.length);
+    return neighbors.map((node, i) => {
+      const angle = (i / total) * Math.PI * 2 - Math.PI / 2;
+      return {
+        node,
+        x: 240 + Math.cos(angle) * 155,
+        y: 165 + Math.sin(angle) * 115,
+      };
+    });
+  }, [neighborhood]);
+
+  const kindColor = (kind: string) => {
+    switch (kind) {
+      case 'book':
+        return { fill: '#ecfdf5', stroke: '#065f46', text: '#064e3b' };
+      case 'author':
+        return { fill: '#fef3c7', stroke: '#92400e', text: '#78350f' };
+      case 'authority':
+        return { fill: '#f3e8ff', stroke: '#6b21a8', text: '#581c87' };
+      case 'exam':
+        return { fill: '#e0f2fe', stroke: '#075985', text: '#0c4a6e' };
+      default:
+        return { fill: '#f5f5f4', stroke: '#57534e', text: '#292524' };
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-4 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Catalog Knowledge Graph & Grounded Q&A"
+    >
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-5 py-4">
+          <div>
+            <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-800">
+              <GitBranch className="h-3.5 w-3.5" /> Catalog Knowledge Graph &amp; Grounded Q&amp;A
+            </p>
+            <h2 className="text-lg font-bold text-stone-900">
+              Explore Editions, Authority Aliases &amp; Subject Connections
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close knowledge graph"
+            className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-200"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="grid flex-1 gap-5 overflow-y-auto p-5 lg:grid-cols-12">
+          {/* Interactive SVG Graph Explorer */}
+          <div className="space-y-3 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-stone-700">
+                Center Title:
+                <select
+                  value={selectedBookId}
+                  onChange={(e) => setSelectedBookId(e.target.value)}
+                  className="ml-2 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-900"
+                >
+                  {catalog
+                    .filter((e) => !e.book.is_archived)
+                    .map((item) => (
+                      <option key={item.book.id} value={item.book.id}>
+                        {item.book.title} ({item.book.format})
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <span className="text-[11px] text-stone-500">
+                {neighborhood ? `${neighborhood.nodes.length} nodes · ${neighborhood.edges.length} edges` : ''}
+              </span>
+            </div>
+
+            {neighborhood && (
+              <div className="overflow-hidden rounded-xl border border-stone-200 bg-[#faf8f5] p-2">
+                <svg viewBox="0 0 480 330" className="w-full" role="img" aria-label={`Knowledge graph for ${neighborhood.center.label}`}>
+                  {radialLayout.map(({ node, x, y }) => (
+                    <line
+                      key={`edge-${node.id}`}
+                      x1={240}
+                      y1={165}
+                      x2={x}
+                      y2={y}
+                      stroke="#a8a29e"
+                      strokeWidth={1.4}
+                      strokeDasharray={node.kind === 'authority' ? '4 3' : undefined}
+                    />
+                  ))}
+                  {radialLayout.map(({ node, x, y }) => {
+                    const colors = kindColor(node.kind);
+                    const shortLabel = node.label.length > 20 ? `${node.label.slice(0, 18)}…` : node.label;
+                    return (
+                      <g
+                        key={node.id}
+                        transform={`translate(${x},${y})`}
+                        onClick={() => {
+                          if (node.book) setSelectedBookId(node.book.book.id);
+                        }}
+                        className={node.book ? 'cursor-pointer' : ''}
+                      >
+                        <rect
+                          x={-58}
+                          y={-18}
+                          width={116}
+                          height={36}
+                          rx={9}
+                          fill={colors.fill}
+                          stroke={colors.stroke}
+                          strokeWidth={1.5}
+                        />
+                        <text
+                          textAnchor="middle"
+                          y={-3}
+                          fontSize={8}
+                          fontWeight="700"
+                          fill={colors.stroke}
+                        >
+                          {node.kind.toUpperCase()}
+                        </text>
+                        <text textAnchor="middle" y={9} fontSize={9.5} fontWeight="600" fill={colors.text}>
+                          {shortLabel}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <g transform="translate(240,165)">
+                    <rect
+                      x={-72}
+                      y={-26}
+                      width={144}
+                      height={52}
+                      rx={12}
+                      fill="#064e3b"
+                      stroke="#f59e0b"
+                      strokeWidth={2}
+                    />
+                    <text textAnchor="middle" y={-6} fontSize={8.5} fontWeight="700" fill="#fde68a">
+                      SELECTED WORK
+                    </text>
+                    <text textAnchor="middle" y={10} fontSize={10.5} fontWeight="700" fill="#ffffff">
+                      {neighborhood.center.label.length > 22
+                        ? `${neighborhood.center.label.slice(0, 20)}…`
+                        : neighborhood.center.label}
+                    </text>
+                  </g>
+                </svg>
+              </div>
+            )}
+
+            {neighborhood && neighborhood.edges.length > 0 && (
+              <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-stone-200 bg-white p-3 text-xs">
+                {neighborhood.edges.slice(0, 8).map((edge, idx) => {
+                  const targetNode = neighborhood.nodes.find((n) => n.id === edge.to);
+                  const srcNode = neighborhood.nodes.find((n) => n.id === edge.from);
+                  return (
+                    <div key={`${edge.from}-${edge.to}-${idx}`} className="flex items-center justify-between gap-2 border-b border-stone-100 pb-1 last:border-b-0">
+                      <span>
+                        <strong className="text-stone-800">{srcNode?.label}</strong>{' '}
+                        <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                          {formatRelationLabel(edge.relation)}
+                        </span>{' '}
+                        <strong className="text-stone-800">{targetNode?.label}</strong>
+                      </span>
+                      <span className="shrink-0 text-[11px] text-stone-500">{edge.note}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Grounded KG-RAG "Ask the Collection" */}
+          <div className="flex flex-col justify-between space-y-3 rounded-xl border border-purple-200 bg-purple-50/40 p-4 lg:col-span-5">
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-purple-900">
+                <MessageSquareText className="h-4 w-4" /> Ask the Collection (KG-Grounded)
+              </div>
+              <p className="text-xs text-stone-600">
+                Answers strictly using verified holdings, controlled aliases (e.g. Kautilya/Chanakya), exam tracks, and graph citations.
+              </p>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSubmittedQuery(question);
+                }}
+                className="space-y-2"
+              >
+                <textarea
+                  rows={2}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder="Ask about topics, exam prep (UPSC/GATE), or author connections..."
+                  className="w-full rounded-lg border border-purple-200 bg-white p-2.5 text-xs text-stone-900"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Kautilya governance ethics',
+                    'GATE CS distributed algorithms',
+                    'UPSC Indian history partition',
+                  ].map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => {
+                        setQuestion(q);
+                        setSubmittedQuery(q);
+                      }}
+                      className="rounded-full border border-purple-200 bg-white px-2.5 py-0.5 text-[11px] text-purple-900 hover:bg-purple-100"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-purple-800 px-3 py-2 text-xs font-semibold text-white hover:bg-purple-700"
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> Query Collection Graph
+                </button>
+              </form>
+
+              {ragResult && (
+                <div className="space-y-2.5 rounded-xl border border-purple-200 bg-white p-3 text-xs">
+                  <p className="leading-relaxed text-stone-800">{ragResult.answer}</p>
+                  {ragResult.citations.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      <p className="font-semibold text-stone-700">Verified Citations:</p>
+                      {ragResult.citations.map((cit) => {
+                        const found = catalog.find((c) => c.book.id === cit.bookId);
+                        return (
+                          <button
+                            key={cit.bookId}
+                            type="button"
+                            onClick={() => {
+                              if (found) {
+                                onClose();
+                                onSelectBook(found);
+                              }
+                            }}
+                            className="flex w-full items-center justify-between rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-left hover:border-emerald-700"
+                          >
+                            <span className="min-w-0 truncate">
+                              <strong className="text-stone-900">{cit.title}</strong> ·{' '}
+                              <span className="text-stone-500">{cit.callNumber}</span>
+                            </span>
+                            <BookOpen className="ml-2 h-3.5 w-3.5 shrink-0 text-emerald-800" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

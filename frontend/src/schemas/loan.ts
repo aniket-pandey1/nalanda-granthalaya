@@ -12,7 +12,7 @@ export const LoanSchema = z.object({
   id: z.string().uuid(),
   copy_id: z.string().uuid().nullable().default(null),
   book_id: z.string().uuid(),
-  member_id: z.string().uuid(),
+  member_id: z.string().uuid().nullable().default(null),
   issued_by: z.string().uuid().nullable().default(null),
   checkout_date: z.string().nullable().default(null),
   due_date: z.string().nullable().default(null),
@@ -20,6 +20,7 @@ export const LoanSchema = z.object({
   renewal_count: z.number().int().nonnegative().default(0),
   status: LoanStatusSchema,
   request_notes: z.string().default(''),
+  is_anonymized: z.boolean().optional(),
   created_at: z.string().min(10).optional(),
 });
 

@@ -26,6 +26,7 @@ import type { LibrarySnapshot } from '../services/libraryService.ts';
 import type { Book, Member, ReadingShelf } from '../schemas/index.ts';
 import { checkRenewEligibility, getMemberUnpaidFineTotal } from '../domain/eligibility.ts';
 import { computeReadingAchievements } from '../domain/readingBadges.ts';
+import { buildPersonalStoryGraph } from '../domain/collectionAnalytics.ts';
 import {
   buildPersonalizedRecommendations,
   computeReadingCertificateStats,
@@ -44,7 +45,7 @@ import {
   getBrowserAlertsOptIn,
   notifyBrowserIfOptedIn,
 } from '../services/calendarExport.ts';
-import { useI18n } from '../i18n/translations.ts';
+import { UI_LANGUAGE_OPTIONS, useI18n } from '../i18n/translations.ts';
 
 interface PatronPortalPageProps {
   snapshot: LibrarySnapshot;
@@ -69,7 +70,10 @@ interface PatronPortalPageProps {
     phone: string;
     notify_email: boolean;
     reading_goal_yearly?: number;
+    auto_purge_loan_history?: boolean;
+    public_profile_enabled?: boolean;
   }) => Promise<void>;
+  onToggleChallengeSlot?: (challengeId: string, promptId: string, bookId?: string | null) => Promise<void>;
   onSubmitSuggestion: (input: {
     isbn: string;
     title: string;
@@ -98,14 +102,17 @@ export function PatronPortalPage({
   onMarkNotificationRead,
   onSubmitFineUpiReference,
   onUpdateProfile,
+  onToggleChallengeSlot,
   onSubmitSuggestion,
   onToggleSuggestionUpvote,
 }: PatronPortalPageProps) {
-  const { t, l } = useI18n();
+  const { t, l, lang, setLang } = useI18n();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [notifyEmail, setNotifyEmail] = useState(true);
   const [readingGoal, setReadingGoal] = useState(12);
+  const [autoPurge, setAutoPurge] = useState(false);
+  const [publicProfile, setPublicProfile] = useState(false);
   const [shelfFilter, setShelfFilter] = useState<'all' | ReadingShelf>('all');
   const [goodreadsPreview, setGoodreadsPreview] = useState<GoodreadsImportPreview | null>(null);
   const [readerBook, setReaderBook] = useState<Book | null>(null);
@@ -133,6 +140,8 @@ export function PatronPortalPage({
       setPhone(currentMember.phone);
       setNotifyEmail(currentMember.notify_email);
       setReadingGoal(currentMember.reading_goal_yearly ?? 12);
+      setAutoPurge(Boolean(currentMember.auto_purge_loan_history));
+      setPublicProfile(Boolean(currentMember.public_profile_enabled));
     }
   }, [currentMember]);
 
@@ -813,6 +822,8 @@ export function PatronPortalPage({
                     phone,
                     notify_email: notifyEmail,
                     reading_goal_yearly: readingGoal,
+                    auto_purge_loan_history: autoPurge,
+                    public_profile_enabled: publicProfile,
                   }),
                 'Profile preferences saved.'
               );
@@ -870,6 +881,81 @@ export function PatronPortalPage({
                 'देय तिथि अनुस्मारक, होल्ड अलर्ट व अतिदेय सूचनाएँ प्राप्त करें'
               )}
             </label>
+            <div className="space-y-2 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3">
+              <label className="flex items-start gap-2 text-xs text-stone-800">
+                <input
+                  type="checkbox"
+                  checked={autoPurge}
+                  onChange={(e) => setAutoPurge(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-stone-300"
+                />
+                <span>
+                  <strong>{t('privacyModeLabel')}</strong> —{' '}
+                  {l(
+                    'Cryptographically anonymize your member identity on returned loans once fines are settled.',
+                    'पुस्तक लौटाने के बाद आपकी ऋण पहचान स्वतः गुमनाम कर दी जाती है।'
+                  )}
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-xs text-stone-800">
+                <input
+                  type="checkbox"
+                  checked={publicProfile}
+                  onChange={(e) => setPublicProfile(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-stone-300"
+                />
+                <span>
+                  {l(
+                    'Enable federated RSS / ActivityPub reading shelf sharing link',
+                    'सार्वजनिक RSS / ActivityPub पठन सूची लिंक सक्षम करें'
+                  )}
+                </span>
+              </label>
+              {publicProfile && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] text-stone-600">
+                  <span className="font-mono truncate">
+                    activitypub:@{currentMember.member_code.toLowerCase()}@nalanda.library
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const items = snapshot.reading_lists
+                        .filter((r) => r.member_id === currentMember.id)
+                        .map((r) => {
+                          const b = snapshot.books.find((x) => x.id === r.book_id);
+                          return `<item><title>${b?.title ?? r.book_id}</title><description>Shelf: ${r.shelf ?? 'saved'}</description></item>`;
+                        })
+                        .join('');
+                      triggerFileDownload(
+                        `<?xml version="1.0"?><rss version="2.0"><channel><title>${currentMember.full_name} Reading Shelf</title>${items}</channel></rss>`,
+                        `shelf-${currentMember.member_code.toLowerCase()}.rss.xml`,
+                        'application/rss+xml'
+                      );
+                    }}
+                    className="rounded bg-stone-100 px-2 py-0.5 font-semibold text-stone-800 hover:bg-stone-200"
+                  >
+                    Export RSS Shelf
+                  </button>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-[11px] font-semibold text-stone-700">Interface Script:</span>
+                {UI_LANGUAGE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => setLang(opt.code)}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                      lang === opt.code
+                        ? 'bg-emerald-900 text-white'
+                        : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    {opt.native}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="submit"
@@ -989,6 +1075,131 @@ export function PatronPortalPage({
                 ))}
               </div>
             </section>
+
+            {/* StoryGraph Personal Charts & Reading Bingo (#18, #19, #38) */}
+            {(() => {
+              const story = buildPersonalStoryGraph(
+                currentMember.id,
+                snapshot.books,
+                snapshot.loans,
+                snapshot.book_reviews ?? []
+              );
+              const activeChallenge = (snapshot.reading_challenges ?? []).find((c) => c.is_active) ?? null;
+              const myCompletedSlots = new Set(
+                (snapshot.challenge_entries ?? [])
+                  .filter(
+                    (e) =>
+                      e.member_id === currentMember.id &&
+                      (!activeChallenge || e.challenge_id === activeChallenge.id)
+                  )
+                  .map((e) => e.prompt_id)
+              );
+
+              return (
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-6">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+                      <Sparkles className="h-4 w-4 text-purple-700" aria-hidden="true" />
+                      {l('StoryGraph Personal Reading Profile', 'व्यक्तिगत पठन विश्लेषण (StoryGraph)')}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-stone-600">
+                      Genres, formats, reading moods, and pace across your library history ({story.totalLoans} checkouts).
+                    </p>
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2 text-xs">
+                      <div className="space-y-2">
+                        <p className="font-semibold text-stone-700">Top Moods &amp; Tone</p>
+                        {story.moodBreakdown.length === 0 ? (
+                          <p className="text-stone-400">Borrow or review titles to populate mood charts.</p>
+                        ) : (
+                          story.moodBreakdown.map((m) => (
+                            <div key={m.label}>
+                              <div className="flex justify-between text-[11px]">
+                                <span>{m.label}</span>
+                                <span className="font-mono text-stone-500">{m.pct}%</span>
+                              </div>
+                              <div className="mt-0.5 h-2 rounded-full bg-purple-100">
+                                <div className="h-2 rounded-full bg-purple-700" style={{ width: `${m.pct}%` }} />
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      <div className="space-y-2">
+                        <p className="font-semibold text-stone-700">Genre &amp; Pace Mix</p>
+                        {story.genreBreakdown.length === 0 ? (
+                          <p className="text-stone-400">No completed genres logged yet.</p>
+                        ) : (
+                          story.genreBreakdown.map((g) => (
+                            <div key={g.label}>
+                              <div className="flex justify-between text-[11px]">
+                                <span>{g.label}</span>
+                                <span className="font-mono text-stone-500">{g.count}</span>
+                              </div>
+                              <div className="mt-0.5 h-2 rounded-full bg-emerald-100">
+                                <div className="h-2 rounded-full bg-emerald-800" style={{ width: `${g.pct}%` }} />
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-6">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+                          <Target className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+                          {activeChallenge?.title ?? t('readingBingoHeading')}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-stone-600">
+                          {activeChallenge?.description ?? 'Click tiles to mark completed reading prompts.'}
+                        </p>
+                      </div>
+                      {activeChallenge && (
+                        <StatusBadge tone="emerald">
+                          {myCompletedSlots.size}/{activeChallenge.prompts.length} Done
+                        </StatusBadge>
+                      )}
+                    </div>
+                    {activeChallenge ? (
+                      <div className="mt-3 grid grid-cols-3 gap-2">
+                        {activeChallenge.prompts.map((p) => {
+                          const done = myCompletedSlots.has(p.id);
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              disabled={!onToggleChallengeSlot || busyId === `bingo-${p.id}`}
+                              onClick={() => {
+                                if (!onToggleChallengeSlot) return;
+                                void runAction(
+                                  `bingo-${p.id}`,
+                                  () => onToggleChallengeSlot(activeChallenge.id, p.id),
+                                  done
+                                    ? `Unmarked prompt ${p.id}.`
+                                    : `Bingo tile ${p.id} marked complete!`
+                                );
+                              }}
+                              className={`rounded-xl border p-2.5 text-left text-[11px] transition ${
+                                done
+                                  ? 'border-emerald-700 bg-emerald-800 text-white shadow-xs'
+                                  : 'border-stone-200 bg-stone-50 text-stone-800 hover:border-emerald-500'
+                              }`}
+                            >
+                              <p className="font-mono text-[10px] uppercase opacity-75">{p.id}</p>
+                              <p className="mt-0.5 font-semibold leading-snug">{p.label}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-xs text-stone-500">No active reading bingo challenge right now.</p>
+                    )}
+                  </section>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               {/* Goodreads CSV Importer (#6) */}

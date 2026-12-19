@@ -48,6 +48,12 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     await page.getByRole('button', { name: /Spaces & Clubs/i }).first().click();
     await expect(page.getByRole('heading', { name: /Reading Rooms & Study Pods/i })).toBeVisible();
 
+    // Navigate to Self-Kiosk & Academic Commons
+    await page.getByRole('button', { name: /Self-Kiosk/i }).first().click();
+    await expect(page.getByRole('heading', { name: /Self-Checkout Touch Kiosk/i })).toBeVisible();
+    await page.getByRole('button', { name: /Academic Commons/i }).first().click();
+    await expect(page.getByRole('heading', { name: /Academic Commons, Course Reserves & Theses/i })).toBeVisible();
+
     // Navigate to Auth & Password Reset entry point
     await page.getByRole('button', { name: /User Login/i }).first().click();
     await expect(page.getByRole('button', { name: /Forgot Password/i })).toBeVisible();

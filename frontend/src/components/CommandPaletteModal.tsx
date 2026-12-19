@@ -63,12 +63,23 @@ export function CommandPaletteModal({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      setHighlightedIdx(0);
-      setTimeout(() => inputRef.current?.focus(), 20);
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    setQuery('');
+    setHighlightedIdx(0);
+    inputRef.current?.focus();
+    const timer = setTimeout(() => inputRef.current?.focus(), 20);
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [isOpen, onClose]);
 
   const isStaff =
     currentMember?.role === 'librarian' || currentMember?.role === 'admin';

@@ -89,7 +89,7 @@ export function runDailyOverdueScan(
         book?.replacement_cost
       );
 
-      if (amount > 0) {
+      if (amount > 0 && loan.member_id) {
         const existingFineIdx = updatedFines.findIndex(
           (f) => f.loan_id === loan.id
         );
@@ -123,19 +123,22 @@ export function runDailyOverdueScan(
         }
       }
 
-      generatedNotifications.push({
-        id: generateUuid(),
-        member_id: loan.member_id,
-        type: 'overdue',
-        title: 'Overdue Library Item',
-        message: `"${bookTitle}" (${copy?.copy_code ?? loan.copy_id}) is overdue by ${daysOverdue} day(s). Accrued fine: ${workingDb.library_settings.currency} ${amount.toFixed(2)}.`,
-        is_read: false,
-        created_at: nowIso,
-      });
+      if (loan.member_id) {
+        generatedNotifications.push({
+          id: generateUuid(),
+          member_id: loan.member_id,
+          type: 'overdue',
+          title: 'Overdue Library Item',
+          message: `"${bookTitle}" (${copy?.copy_code ?? loan.copy_id}) is overdue by ${daysOverdue} day(s). Accrued fine: ${workingDb.library_settings.currency} ${amount.toFixed(2)}.`,
+          is_read: false,
+          created_at: nowIso,
+        });
+      }
     } else {
       updatedLoans.push(loan);
       const daysUntilDue = diffDays(dueDate, scanDate);
       if (
+        loan.member_id &&
         daysUntilDue >= 0 &&
         daysUntilDue <= workingDb.library_settings.reminder_days_before_due
       ) {

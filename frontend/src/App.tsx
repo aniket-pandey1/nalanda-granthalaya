@@ -3,12 +3,14 @@ import {
   BarChart3,
   BookMarked,
   Database,
+  GraduationCap,
   Languages,
   Library,
   LogIn,
   LogOut,
   Menu,
   Moon,
+  ScanBarcode,
   Search,
   Shield,
   Sun,
@@ -25,6 +27,7 @@ import {
   type LibraryKPIs,
 } from './domain/catalogQuery.ts';
 import type {
+  AuthorityTerm,
   Book,
   BookDonation,
   BookSuggestion,
@@ -38,7 +41,7 @@ import {
   type LibraryService,
   type LibrarySnapshot,
 } from './services/libraryService.ts';
-import { getSupabaseClient, isSupabaseConfigured } from './services/supabaseClient.ts';
+import { getRuntimeSupabaseConfig, getSupabaseClient, isSupabaseConfigured } from './services/supabaseClient.ts';
 import { CatalogPage } from './pages/CatalogPage.tsx';
 import type { AuthPortal, UserAuthMode } from './pages/AuthPage.tsx';
 import type { BookFormPrefill } from './components/BookFormModal.tsx';
@@ -92,7 +95,25 @@ const AnalyticsDashboardPage = lazy(() =>
   }))
 );
 
-type NavTab = 'catalog' | 'patron' | 'community' | 'desk' | 'analytics' | 'auth';
+const KioskPage = lazy(() =>
+  import('./pages/KioskPage.tsx').then((m) => ({
+    default: m.KioskPage,
+  }))
+);
+
+const AcademicCommonsPage = lazy(() =>
+  import('./pages/AcademicCommonsPage.tsx').then((m) => ({
+    default: m.AcademicCommonsPage,
+  }))
+);
+
+const KnowledgeGraphModal = lazy(() =>
+  import('./components/KnowledgeGraphModal.tsx').then((m) => ({
+    default: m.KnowledgeGraphModal,
+  }))
+);
+
+type NavTab = 'catalog' | 'patron' | 'community' | 'kiosk' | 'academic' | 'desk' | 'analytics' | 'auth';
 
 const THEME_STORAGE_KEY = 'nalanda_theme_v1';
 
@@ -128,6 +149,12 @@ function parseHashRoute(hashStr: string): RouteState | null {
     case 'spaces':
     case 'clubs':
       return { tab: 'community', portal: 'user', userMode: 'signin', bookId: null };
+    case 'kiosk':
+      return { tab: 'kiosk', portal: 'user', userMode: 'signin', bookId: null };
+    case 'academic':
+    case 'reserves':
+    case 'theses':
+      return { tab: 'academic', portal: 'user', userMode: 'signin', bookId: null };
     case 'desk':
       return { tab: 'desk', portal: 'admin', userMode: 'signin', bookId: null };
     case 'analytics':
@@ -161,6 +188,8 @@ function buildHashForRoute(
   if (tab === 'catalog') return '#catalog';
   if (tab === 'patron') return '#my-library';
   if (tab === 'community') return '#community';
+  if (tab === 'kiosk') return '#kiosk';
+  if (tab === 'academic') return '#academic';
   if (tab === 'desk') return '#desk';
   if (tab === 'analytics') return '#analytics';
   if (portal === 'admin') return '#admin-login';
@@ -221,6 +250,9 @@ function AppContent() {
   const [bookFormPrefill, setBookFormPrefill] = useState<BookFormPrefill | null>(null);
   const [pendingSuggestionId, setPendingSuggestionId] = useState<string | null>(null);
   const [pendingDonationId, setPendingDonationId] = useState<string | null>(null);
+  const [knowledgeGraphTarget, setKnowledgeGraphTarget] = useState<EnrichedBook | null | undefined>(
+    undefined
+  );
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -431,6 +463,8 @@ function AppContent() {
       book_reviews: snapshot.book_reviews,
       book_suggestions: snapshot.book_suggestions,
       suggestion_upvotes: snapshot.suggestion_upvotes,
+      authority_terms: snapshot.authority_terms,
+      book_relations: snapshot.book_relations,
       notifications: snapshot.notifications,
       library_settings: snapshot.library_settings,
       audit_logs: snapshot.audit_logs,
@@ -607,6 +641,8 @@ function AppContent() {
                 ['catalog', t('navCatalog'), BookMarked, true],
                 ['patron', t('navPatron'), UserCircle2, true],
                 ['community', t('navCommunity'), Users, true],
+                ['kiosk', t('navKiosk'), ScanBarcode, true],
+                ['academic', t('navAcademic'), GraduationCap, true],
                 ['desk', t('navDesk'), Shield, isStaff],
                 ['analytics', t('navAnalytics'), BarChart3, isStaff],
               ] as const
@@ -762,6 +798,8 @@ function AppContent() {
                 ['catalog', t('navCatalog'), true],
                 ['patron', t('navPatron'), true],
                 ['community', t('navCommunity'), true],
+                ['kiosk', t('navKiosk'), true],
+                ['academic', t('navAcademic'), true],
                 ['desk', t('navDesk'), isStaff],
                 ['analytics', t('navAnalytics'), isStaff],
               ] as const
@@ -846,6 +884,7 @@ function AppContent() {
             {activeTab === 'catalog' && (
               <CatalogPage
                 items={searchResult.items}
+                allCatalog={localEngine?.getAll() ?? snapshot.enrichedCatalog}
                 totalMatches={searchResult.totalMatches}
                 totalCatalogCount={
                   snapshot.books.filter((b) => filters.includeArchived || !b.is_archived)
@@ -855,10 +894,23 @@ function AppContent() {
                 serverBacked={searchResult.serverBacked}
                 filters={filters}
                 facetOptions={facetOptions}
+                exhibits={snapshot.library_exhibits ?? []}
+                exhibitItems={snapshot.exhibit_items ?? []}
+                matchedAuthorities={
+                  'matchedAuthorities' in searchResult
+                    ? (searchResult as { matchedAuthorities?: AuthorityTerm[] }).matchedAuthorities
+                    : []
+                }
+                opdsFeedUrl={
+                  getRuntimeSupabaseConfig()?.url
+                    ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/opds`
+                    : undefined
+                }
                 currentMember={currentMember}
                 bookmarkedBookIds={bookmarkedIds}
                 onFiltersChange={setFilters}
                 onSelectBook={(item) => selectCatalogBook(item.book.id)}
+                onOpenKnowledgeGraph={(item) => setKnowledgeGraphTarget(item ?? null)}
                 onToggleBookmark={async (bookId) => {
                   if (!currentMember) {
                     openAuthPage('user', 'signin');
@@ -992,6 +1044,10 @@ function AppContent() {
                     await service.updateOwnProfile(updates);
                     await refreshAll();
                   }}
+                  onToggleChallengeSlot={async (challengeId, promptSlot, bookId) => {
+                    await service.toggleChallengeEntry(challengeId, promptSlot, bookId);
+                    await refreshAll();
+                  }}
                   onSubmitSuggestion={async (input) => {
                     await service.submitBookSuggestion(input);
                     await refreshAll();
@@ -1037,6 +1093,11 @@ function AppContent() {
                   onCheckInSpace={async (spaceCode, bookingId) => {
                     await service.checkInStudySpace(spaceCode, bookingId);
                     await refreshAll();
+                  }}
+                  onReleaseStaleBookings={async () => {
+                    const count = await service.releaseStaleSpaceBookings();
+                    await refreshAll();
+                    return count;
                   }}
                   onCreateEvent={async (input) => {
                     await service.createLibraryEvent(input);
@@ -1148,6 +1209,104 @@ function AppContent() {
                     await service.blockStudySpaceMaintenance(input);
                     await refreshAll();
                   }}
+                  onCreatePurchaseOrder={async (input) => {
+                    await service.createPurchaseOrder(input);
+                    await refreshAll();
+                  }}
+                  onReceivePurchaseOrder={async (poId) => {
+                    await service.receivePurchaseOrder(poId);
+                    await refreshAll();
+                  }}
+                  onCreateSerialSubscription={async (input) => {
+                    await service.createSerialSubscription(input);
+                    await refreshAll();
+                  }}
+                  onReceiveSerialIssue={async (issueId) => {
+                    await service.receiveSerialIssue(issueId);
+                    await refreshAll();
+                  }}
+                  onReturnEquipment={async (equipmentId) => {
+                    await service.returnEquipment(equipmentId);
+                    await refreshAll();
+                  }}
+                  onCreateExhibit={async (input) => {
+                    await service.createLibraryExhibit(input);
+                    await refreshAll();
+                  }}
+                  onSaveBookRelation={async (input) => {
+                    await service.saveBookRelation(input);
+                    await refreshAll();
+                  }}
+                  onSaveAuthorityTerm={async (input) => {
+                    await service.saveAuthorityTerm(input);
+                    await refreshAll();
+                  }}
+                />
+              </Suspense>
+            )}
+
+            {activeTab === 'kiosk' && (
+              <Suspense
+                fallback={
+                  <div className="h-64 animate-pulse rounded-2xl border border-stone-200 bg-white" />
+                }
+              >
+                <KioskPage
+                  snapshot={snapshot}
+                  currentMember={currentMember}
+                  onKioskCheckout={async (memberCode, copyBarcode) => {
+                    const loan = await service.kioskCheckout(memberCode, copyBarcode);
+                    await refreshAll();
+                    return loan;
+                  }}
+                  onCheckoutEquipment={async (equipmentId) => {
+                    await service.checkoutEquipment(equipmentId);
+                    await refreshAll();
+                  }}
+                  onOpenAuth={() => openAuthPage('user', 'signin')}
+                />
+              </Suspense>
+            )}
+
+            {activeTab === 'academic' && (
+              <Suspense
+                fallback={
+                  <div className="h-64 animate-pulse rounded-2xl border border-stone-200 bg-white" />
+                }
+              >
+                <AcademicCommonsPage
+                  snapshot={snapshot}
+                  currentMember={currentMember}
+                  oaiPmhEndpointUrl={
+                    getRuntimeSupabaseConfig()?.url
+                      ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/oai-pmh`
+                      : undefined
+                  }
+                  onSelectBook={(bookId) => {
+                    navigateTo('catalog');
+                    setTimeout(() => selectCatalogBook(bookId), 50);
+                  }}
+                  onCreateCourseReserve={async (input) => {
+                    await service.createCourseWithReserve(input);
+                    await refreshAll();
+                  }}
+                  onSubmitRepositoryItem={async (input) => {
+                    await service.submitRepositoryItem(input);
+                    await refreshAll();
+                  }}
+                  onReviewRepositoryItem={async (id, status) => {
+                    await service.reviewRepositoryItem(id, status);
+                    await refreshAll();
+                  }}
+                  onSubmitIllRequest={async (input) => {
+                    await service.submitIllRequest(input);
+                    await refreshAll();
+                  }}
+                  onUpdateIllStatus={async (id, status) => {
+                    await service.updateIllStatus(id, status);
+                    await refreshAll();
+                  }}
+                  onOpenAuth={() => openAuthPage('user', 'signin')}
                 />
               </Suspense>
             )}
@@ -1248,6 +1407,15 @@ function AppContent() {
         <BookDetailModal
           item={selectedEnrichedBook}
           relatedTitles={relatedTitles}
+          workSiblings={
+            selectedEnrichedBook?.book.work_group_id
+              ? (localEngine?.getAll() ?? []).filter(
+                  (e) =>
+                    e.book.id !== selectedEnrichedBook.book.id &&
+                    e.book.work_group_id === selectedEnrichedBook.book.work_group_id
+                )
+              : []
+          }
           reviews={snapshot?.book_reviews ?? []}
           currentMember={currentMember}
           currentShelf={
@@ -1257,6 +1425,16 @@ function AppContent() {
             selectedEnrichedBook && currentMember
               ? (snapshot?.patron_book_notes ?? []).find(
                   (n) => n.book_id === selectedEnrichedBook.book.id && n.member_id === currentMember.id
+                ) ?? null
+              : null
+          }
+          activeCdlLoan={
+            selectedEnrichedBook && currentMember
+              ? (snapshot?.cdl_loans ?? []).find(
+                  (c) =>
+                    c.book_id === selectedEnrichedBook.book.id &&
+                    c.member_id === currentMember.id &&
+                    c.status === 'Active'
                 ) ?? null
               : null
           }
@@ -1329,8 +1507,8 @@ function AppContent() {
             await service.savePatronBookNote(input);
             await refreshAll();
           }}
-          onSaveReview={async (bookId, rating, reviewText) => {
-            await service.saveBookReview(bookId, rating, reviewText);
+          onSaveReview={async (bookId, rating, reviewText, extras) => {
+            await service.saveBookReview(bookId, rating, reviewText, extras);
             await refreshAll();
           }}
           onDeleteReview={async (reviewId) => {
@@ -1345,6 +1523,15 @@ function AppContent() {
             await service.placeHold(bookId);
             await refreshAll();
           }}
+          onAcquireCdlSeat={async (bookId) => {
+            await service.acquireCdlSeat(bookId);
+            await refreshAll();
+          }}
+          onReleaseCdlSeat={async (bookId) => {
+            await service.releaseCdlSeat(bookId);
+            await refreshAll();
+          }}
+          onOpenKnowledgeGraph={(item) => setKnowledgeGraphTarget(item)}
           onEditBook={(item) => {
             setBookFormPrefill(null);
             setPendingSuggestionId(null);
@@ -1419,6 +1606,17 @@ function AppContent() {
           onToggleTheme={() => setDarkTheme((v) => !v)}
           onToggleLanguage={toggleLang}
         />
+
+        {knowledgeGraphTarget !== undefined && (
+          <KnowledgeGraphModal
+            initialBook={knowledgeGraphTarget}
+            catalog={localEngine?.getAll() ?? snapshot?.enrichedCatalog ?? []}
+            relations={snapshot?.book_relations ?? []}
+            authorityTerms={snapshot?.authority_terms ?? []}
+            onSelectBook={(item) => selectCatalogBook(item.book.id)}
+            onClose={() => setKnowledgeGraphTarget(undefined)}
+          />
+        )}
       </Suspense>
 
       {/* Footer */}
@@ -1442,6 +1640,12 @@ function AppContent() {
             </button>
             <button type="button" onClick={() => navigateTo('community')} className="hover:text-emerald-900">
               {t('navCommunity')}
+            </button>
+            <button type="button" onClick={() => navigateTo('kiosk')} className="hover:text-emerald-900">
+              {t('navKiosk')}
+            </button>
+            <button type="button" onClick={() => navigateTo('academic')} className="hover:text-emerald-900">
+              {t('navAcademic')}
             </button>
             <button type="button" onClick={() => openAuthPage('user', 'signin')} className="hover:text-emerald-900">
               {t('userLogin')}

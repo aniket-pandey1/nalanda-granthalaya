@@ -1,5 +1,6 @@
 import Fuse from 'fuse.js';
 import type {
+  AuthorityTerm,
   Book,
   BookFormat,
   Copy,
@@ -24,6 +25,7 @@ export interface EnrichedBook {
   reviewCount: number;
   semanticScore?: number;
   matchedConcepts?: string[];
+  rrfScore?: number;
 }
 
 export interface CatalogFilterState {
@@ -33,13 +35,103 @@ export interface CatalogFilterState {
   language: string;
   format: BookFormat | 'all';
   branch?: string;
+  mood?: string;
+  pace?: 'all' | 'Slow' | 'Medium' | 'Fast';
+  examTrack?: string;
   yearMin: number | null;
   yearMax: number | null;
   includeArchived: boolean;
   sortBy: 'relevance' | 'title' | 'newest' | 'popular';
   semanticMode?: boolean;
+  hybridMode?: boolean;
+  groupByWork?: boolean;
   page?: number;
   pageSize?: number;
+}
+
+export interface WorkCluster {
+  workGroupId: string;
+  primary: EnrichedBook;
+  manifestations: EnrichedBook[];
+  totalAvailableAcrossWork: number;
+}
+
+/**
+ * Reciprocal Rank Fusion (RRF): `score(d) = sum(1 / (k + rank(d)))`.
+ * Merges lexical BM25/Fuse rankings with dense vector semantic rankings without score-scale calibration.
+ */
+export function fuseReciprocalRank(
+  lexicalOrderIds: string[],
+  semanticOrderIds: string[],
+  k = 60
+): Map<string, number> {
+  const scores = new Map<string, number>();
+  lexicalOrderIds.forEach((id, idx) => {
+    scores.set(id, (scores.get(id) ?? 0) + 1 / (k + idx + 1));
+  });
+  semanticOrderIds.forEach((id, idx) => {
+    scores.set(id, (scores.get(id) ?? 0) + 1 / (k + idx + 1));
+  });
+  return scores;
+}
+
+/**
+ * Resolves controlled Authority synonyms ("Kautilya" -> "Chanakya", "Vishnugupta", etc.)
+ * and returns expanded search query strings plus matching controlled terms.
+ */
+export function expandQueryWithAuthority(
+  query: string,
+  authorityTerms: AuthorityTerm[]
+): { expandedTerms: string[]; matchedAuthorities: AuthorityTerm[] } {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return { expandedTerms: [], matchedAuthorities: [] };
+  const expanded = new Set<string>([clean]);
+  const matchedAuthorities: AuthorityTerm[] = [];
+
+  for (const term of authorityTerms) {
+    const allLabels = [term.authorized_term, term.variant_term, ...(term.see_also ?? [])];
+    const hit = allLabels.some((lbl) => {
+      const l = lbl.toLowerCase();
+      return l.includes(clean) || clean.includes(l);
+    });
+    if (hit) {
+      matchedAuthorities.push(term);
+      allLabels.forEach((l) => expanded.add(l.toLowerCase()));
+    }
+  }
+  return { expandedTerms: [...expanded], matchedAuthorities };
+}
+
+/**
+ * Groups manifestations/editions sharing `book.work_group_id` into FRBR Work clusters.
+ */
+export function clusterCatalogByWork(items: EnrichedBook[]): WorkCluster[] {
+  const grouped = new Map<string, EnrichedBook[]>();
+  const standaloneOrder: string[] = [];
+
+  for (const item of items) {
+    const wg = item.book.work_group_id?.trim() || item.book.id;
+    const arr = grouped.get(wg);
+    if (arr) {
+      arr.push(item);
+    } else {
+      grouped.set(wg, [item]);
+      standaloneOrder.push(wg);
+    }
+  }
+
+  return standaloneOrder.map((wg) => {
+    const manifestations = grouped.get(wg) ?? [];
+    const sorted = [...manifestations].sort(
+      (a, b) => b.availableCopies - a.availableCopies || b.book.pub_year - a.book.pub_year
+    );
+    return {
+      workGroupId: wg,
+      primary: sorted[0]!,
+      manifestations: sorted,
+      totalAvailableAcrossWork: sorted.reduce((acc, m) => acc + m.availableCopies, 0),
+    };
+  });
 }
 
 export const DEFAULT_CATALOG_FILTERS: CatalogFilterState = {
@@ -136,18 +228,23 @@ export function enrichCatalog(db: LibraryDatabase): EnrichedBook[] {
 
 export class CatalogSearchEngine {
   private readonly enriched: EnrichedBook[];
+  private readonly authorityTerms: AuthorityTerm[];
   private readonly fuse: Fuse<EnrichedBook>;
 
   constructor(db: LibraryDatabase) {
     this.enriched = enrichCatalog(db);
+    this.authorityTerms = db.authority_terms ?? [];
     this.fuse = new Fuse(this.enriched, {
       keys: [
-        { name: 'book.title', weight: 0.45 },
+        { name: 'book.title', weight: 0.42 },
         { name: 'book.authors', weight: 0.25 },
-        { name: 'book.isbn_13', weight: 0.15 },
+        { name: 'book.translit_search', weight: 0.2 },
+        { name: 'book.isbn_13', weight: 0.14 },
         { name: 'book.isbn_10', weight: 0.1 },
         { name: 'book.tags', weight: 0.12 },
         { name: 'book.genres', weight: 0.1 },
+        { name: 'book.exam_tracks', weight: 0.1 },
+        { name: 'book.mood_tags', weight: 0.08 },
         { name: 'book.synopsis', weight: 0.08 },
         { name: 'book.call_number', weight: 0.05 },
       ],
@@ -167,12 +264,16 @@ export class CatalogSearchEngine {
     const languages = new Set<string>();
     const formats = new Set<BookFormat>();
     const branches = new Set<string>();
+    const moods = new Set<string>();
+    const examTracks = new Set<string>();
     let minYear = Infinity;
     let maxYear = -Infinity;
 
     for (const item of this.enriched) {
       if (item.book.is_archived) continue;
       item.book.genres.forEach((g) => genres.add(g));
+      item.book.mood_tags?.forEach((m) => moods.add(m));
+      item.book.exam_tracks?.forEach((t) => examTracks.add(t));
       languages.add(item.book.language);
       formats.add(item.book.format);
       for (const copy of item.copies) {
@@ -194,6 +295,8 @@ export class CatalogSearchEngine {
       languages: [...languages].sort((a, b) => a.localeCompare(b)),
       formats: [...formats].sort((a, b) => a.localeCompare(b)),
       branches: [...branches].sort((a, b) => a.localeCompare(b)),
+      moods: [...moods].sort((a, b) => a.localeCompare(b)),
+      examTracks: [...examTracks].sort((a, b) => a.localeCompare(b)),
       yearBounds:
         Number.isFinite(minYear) && Number.isFinite(maxYear)
           ? { min: minYear, max: maxYear }
@@ -205,12 +308,64 @@ export class CatalogSearchEngine {
     items: EnrichedBook[];
     totalMatches: number;
     durationMs: number;
+    matchedAuthorities?: AuthorityTerm[];
   } {
     const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const trimmedQuery = filters.query.trim();
+    const { expandedTerms, matchedAuthorities } = expandQueryWithAuthority(
+      trimmedQuery,
+      this.authorityTerms
+    );
+
+    const runLexicalWithAliases = () => {
+      const bestById = new Map<string, { item: EnrichedBook; score: number }>();
+      const termsToQuery = expandedTerms.length > 0 ? expandedTerms.slice(0, 6) : [trimmedQuery];
+      for (const term of termsToQuery) {
+        for (const r of this.fuse.search(term)) {
+          const score = r.score ?? 1;
+          const prev = bestById.get(r.item.book.id);
+          if (!prev || score < prev.score) {
+            bestById.set(r.item.book.id, { item: r.item, score });
+          }
+        }
+      }
+      return [...bestById.values()].sort((a, b) => a.score - b.score);
+    };
 
     let results: Array<{ item: EnrichedBook; score: number }>;
-    if (trimmedQuery.length > 0 && filters.semanticMode) {
+    if (trimmedQuery.length > 0 && filters.hybridMode) {
+      const lexicalHits = runLexicalWithAliases();
+      const semanticHits = rankCatalogSemantically(
+        expandedTerms.join(' ') || trimmedQuery,
+        this.enriched,
+        100,
+        0.04
+      );
+      const rrfMap = fuseReciprocalRank(
+        lexicalHits.map((h) => h.item.book.id),
+        semanticHits.map((h) => h.summary.book.id)
+      );
+      const semanticLookup = new Map(semanticHits.map((s) => [s.summary.book.id, s]));
+      const byId = new Map<string, EnrichedBook>();
+      for (const h of lexicalHits) byId.set(h.item.book.id, h.item);
+      for (const s of semanticHits) byId.set(s.summary.book.id, s.summary);
+
+      results = [...rrfMap.entries()]
+        .map(([id, rrf]) => {
+          const base = byId.get(id)!;
+          const sem = semanticLookup.get(id);
+          return {
+            item: {
+              ...base,
+              rrfScore: Math.round(rrf * 1000) / 1000,
+              semanticScore: sem?.score,
+              matchedConcepts: sem?.matchedConcepts,
+            },
+            score: 1 - rrf,
+          };
+        })
+        .sort((a, b) => a.score - b.score);
+    } else if (trimmedQuery.length > 0 && filters.semanticMode) {
       const semanticHits = rankCatalogSemantically(trimmedQuery, this.enriched, 100, 0.04);
       results = semanticHits.map((hit) => ({
         item: {
@@ -218,14 +373,10 @@ export class CatalogSearchEngine {
           semanticScore: hit.score,
           matchedConcepts: hit.matchedConcepts,
         },
-        // Invert similarity so existing ascending score sort keeps best semantic match first
         score: 1 - hit.score,
       }));
     } else if (trimmedQuery.length > 0) {
-      results = this.fuse.search(trimmedQuery).map((r) => ({
-        item: r.item,
-        score: r.score ?? 1,
-      }));
+      results = runLexicalWithAliases();
     } else {
       results = this.enriched.map((item) => ({ item, score: 0 }));
     }
@@ -246,6 +397,19 @@ export class CatalogSearchEngine {
         return false;
       }
       if (filters.availability === 'waitlist' && item.availableCopies > 0) {
+        return false;
+      }
+      if (filters.mood && filters.mood !== 'all' && !(book.mood_tags ?? []).includes(filters.mood)) {
+        return false;
+      }
+      if (filters.pace && filters.pace !== 'all' && book.pace !== filters.pace) {
+        return false;
+      }
+      if (
+        filters.examTrack &&
+        filters.examTrack !== 'all' &&
+        !(book.exam_tracks ?? []).includes(filters.examTrack)
+      ) {
         return false;
       }
       if (filters.branch && filters.branch !== 'all') {
@@ -303,6 +467,7 @@ export class CatalogSearchEngine {
       items: pagedItems,
       totalMatches,
       durationMs: Math.max(0.1, Math.round((end - start) * 10) / 10),
+      matchedAuthorities,
     };
   }
 

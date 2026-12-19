@@ -1,26 +1,45 @@
 import type {
+  AnonymousCirculationStat,
   AuditLogEntry,
+  AuthorityTerm,
   Book,
   BookDonation,
+  BookRelation,
   BookReview,
   BookSuggestion,
+  CdlLoan,
+  ChallengeEntry,
   ClubDiscussion,
   Copy,
   CopyConditionLog,
+  Course,
+  CourseReserveItem,
+  EquipmentItem,
+  EquipmentLoan,
   EventRsvp,
+  ExhibitItem,
   Fine,
+  FiscalBudget,
+  IllRequest,
   LibraryEvent,
+  LibraryExhibit,
   LibrarySettings,
   Loan,
   Member,
   PatronBookNote,
   PatronNotification,
+  PurchaseOrder,
+  ReadingChallenge,
   ReadingListItem,
+  RepositoryItem,
   Reservation,
+  SerialIssue,
+  SerialSubscription,
   SpaceBooking,
   StocktakeAudit,
   StudySpace,
   SuggestionUpvote,
+  Vendor,
 } from '../schemas/index.ts';
 
 export interface Database {
@@ -142,6 +161,101 @@ export interface Database {
         Row: AuditLogEntry;
         Insert: never;
         Update: never;
+      };
+      authority_terms: {
+        Row: AuthorityTerm;
+        Insert: Omit<AuthorityTerm, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<AuthorityTerm, 'id' | 'created_at'>>;
+      };
+      book_relations: {
+        Row: BookRelation;
+        Insert: Omit<BookRelation, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<BookRelation, 'id' | 'created_at'>>;
+      };
+      library_exhibits: {
+        Row: LibraryExhibit;
+        Insert: Omit<LibraryExhibit, 'id' | 'created_at' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<LibraryExhibit, 'id' | 'created_at'>>;
+      };
+      exhibit_items: {
+        Row: ExhibitItem;
+        Insert: Omit<ExhibitItem, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ExhibitItem, 'id' | 'created_at'>>;
+      };
+      reading_challenges: {
+        Row: ReadingChallenge;
+        Insert: Omit<ReadingChallenge, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ReadingChallenge, 'id' | 'created_at'>>;
+      };
+      challenge_entries: {
+        Row: ChallengeEntry;
+        Insert: Omit<ChallengeEntry, 'id' | 'completed_at'> & { id?: string };
+        Update: Partial<Pick<ChallengeEntry, 'book_id'>>;
+      };
+      cdl_loans: {
+        Row: CdlLoan;
+        Insert: Omit<CdlLoan, 'id' | 'checked_out_at'> & { id?: string };
+        Update: Partial<Pick<CdlLoan, 'status' | 'expires_at' | 'returned_at'>>;
+      };
+      anonymous_circulation_stats: {
+        Row: AnonymousCirculationStat;
+        Insert: never;
+        Update: never;
+      };
+      equipment_items: {
+        Row: EquipmentItem;
+        Insert: Omit<EquipmentItem, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<EquipmentItem, 'id' | 'created_at'>>;
+      };
+      equipment_loans: {
+        Row: EquipmentLoan;
+        Insert: Omit<EquipmentLoan, 'id' | 'checked_out_at'> & { id?: string };
+        Update: Partial<Pick<EquipmentLoan, 'returned_at' | 'status'>>;
+      };
+      courses: {
+        Row: Course;
+        Insert: Omit<Course, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<Course, 'id' | 'created_at'>>;
+      };
+      course_reserve_items: {
+        Row: CourseReserveItem;
+        Insert: Omit<CourseReserveItem, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<CourseReserveItem, 'id' | 'created_at'>>;
+      };
+      vendors: {
+        Row: Vendor;
+        Insert: Omit<Vendor, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<Vendor, 'id' | 'created_at'>>;
+      };
+      fiscal_budgets: {
+        Row: FiscalBudget;
+        Insert: Omit<FiscalBudget, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<FiscalBudget, 'id' | 'created_at'>>;
+      };
+      purchase_orders: {
+        Row: PurchaseOrder;
+        Insert: Omit<PurchaseOrder, 'id' | 'total_cost' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<PurchaseOrder, 'id' | 'total_cost' | 'created_at'>>;
+      };
+      serial_subscriptions: {
+        Row: SerialSubscription;
+        Insert: Omit<SerialSubscription, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<SerialSubscription, 'id' | 'created_at'>>;
+      };
+      serial_issues: {
+        Row: SerialIssue;
+        Insert: Omit<SerialIssue, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<SerialIssue, 'id' | 'created_at'>>;
+      };
+      repository_items: {
+        Row: RepositoryItem;
+        Insert: Omit<RepositoryItem, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<RepositoryItem, 'id' | 'created_at'>>;
+      };
+      ill_requests: {
+        Row: IllRequest;
+        Insert: Omit<IllRequest, 'id' | 'created_at' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<IllRequest, 'id' | 'created_at'>>;
       };
     };
   };

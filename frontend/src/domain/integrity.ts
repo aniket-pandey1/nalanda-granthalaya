@@ -112,7 +112,7 @@ export function validateDatabaseIntegrity(rawDb: unknown): IntegrityReport {
     if (!bookMap.has(l.book_id)) {
       issues.push({ level: 'error', table: 'loans', message: `Loan ${l.id} references missing book_id ${l.book_id}` });
     }
-    if (!memberMap.has(l.member_id)) {
+    if (!l.is_anonymized && l.member_id && !memberMap.has(l.member_id)) {
       issues.push({ level: 'error', table: 'loans', message: `Loan ${l.id} references missing member_id ${l.member_id}` });
     }
 

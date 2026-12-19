@@ -370,6 +370,10 @@ export function approveBorrowRequest(
     throw new CirculationError('No available copy remains to fulfill this request.');
   }
 
+  if (!pending.member_id) {
+    throw new CirculationError('Pending request has no associated patron.');
+  }
+
   const eligibility = checkBorrowEligibility(
     db,
     pending.member_id,
@@ -444,21 +448,26 @@ export function rejectBorrowRequest(
   };
 
   const book = db.books.find((b) => b.id === pending.book_id);
-  const notification: PatronNotification = {
-    id: generateUuid(),
-    member_id: pending.member_id,
-    type: 'request_update',
-    title: 'Borrow Request Declined',
-    message: `Your borrow request for "${book?.title ?? pending.book_id}" was declined. ${input.reason}`.trim(),
-    is_read: false,
-    created_at: nowIso,
-  };
+  const notifications = pending.member_id
+    ? [
+        {
+          id: generateUuid(),
+          member_id: pending.member_id,
+          type: 'request_update' as const,
+          title: 'Borrow Request Declined',
+          message: `Your borrow request for "${book?.title ?? pending.book_id}" was declined. ${input.reason}`.trim(),
+          is_read: false,
+          created_at: nowIso,
+        },
+        ...db.notifications,
+      ]
+    : db.notifications;
 
   return {
     db: {
       ...db,
       loans: db.loans.map((l) => (l.id === pending.id ? rejectedLoan : l)),
-      notifications: [notification, ...db.notifications],
+      notifications,
       audit_logs: appendAudit(
         db,
         input.actorId,

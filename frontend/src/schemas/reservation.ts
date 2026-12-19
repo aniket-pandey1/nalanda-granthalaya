@@ -8,16 +8,21 @@ export const ReservationStatusSchema = z.enum([
   'Cancelled',
 ]);
 
+export const TransitStatusSchema = z.enum(['None', 'Requested', 'InTransit', 'AtPickupBranch']);
+
 export const ReservationSchema = z.object({
   id: z.string().uuid(),
   book_id: z.string().uuid(),
   member_id: z.string().uuid(),
   assigned_copy_id: z.string().uuid().nullable().default(null),
+  pickup_branch: z.string().trim().optional(),
+  transit_status: TransitStatusSchema.optional(),
   requested_at: z.string().min(10),
   expires_at: z.string().nullable().default(null),
   status: ReservationStatusSchema,
 });
 
+export type TransitStatus = z.infer<typeof TransitStatusSchema>;
 export type ReservationStatus = z.infer<typeof ReservationStatusSchema>;
 export type Reservation = z.infer<typeof ReservationSchema>;
 export const ReservationsCollectionSchema = z.array(ReservationSchema);

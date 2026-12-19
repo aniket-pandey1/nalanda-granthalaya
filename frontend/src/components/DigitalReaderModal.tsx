@@ -66,6 +66,67 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [audioSeconds, setAudioSeconds] = useState<number>(0);
+  const [sleepTimerMins, setSleepTimerMins] = useState<number>(0);
+
+  // Accessibility typography, Bionic Reading, TTS & IIIF (#11, #12, #16)
+  const [dyslexiaFont, setDyslexiaFont] = useState<boolean>(false);
+  const [bionicReading, setBionicReading] = useState<boolean>(false);
+  const [readerTheme, setReaderTheme] = useState<'warm' | 'light' | 'contrast'>('warm');
+  const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
+  const [ttsSpeaking, setTtsSpeaking] = useState<boolean>(false);
+  const [iiifZoom, setIiifZoom] = useState<number>(1);
+
+  useEffect(() => {
+    if (sleepTimerMins <= 0) return;
+    const id = window.setTimeout(() => {
+      audioRef.current?.pause();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setTtsSpeaking(false);
+      setSleepTimerMins(0);
+    }, sleepTimerMins * 60_000);
+    return () => window.clearTimeout(id);
+  }, [sleepTimerMins]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const renderBionicWords = (text: string) => {
+    if (!bionicReading) return text;
+    return text.split(/(\s+)/).map((token, idx) => {
+      if (/^\s+$/.test(token) || token.length < 2) return token;
+      const splitAt = Math.max(1, Math.ceil(token.length * 0.45));
+      return (
+        <React.Fragment key={idx}>
+          <strong className="font-bold">{token.slice(0, splitAt)}</strong>
+          {token.slice(splitAt)}
+        </React.Fragment>
+      );
+    });
+  };
+
+  const toggleSpeech = (text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (ttsSpeaking) {
+      window.speechSynthesis.cancel();
+      setTtsSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = book.language === 'Hindi' ? 'hi-IN' : 'en-IN';
+    utter.rate = playbackSpeed;
+    utter.onend = () => setTtsSpeaking(false);
+    utter.onerror = () => setTtsSpeaking(false);
+    setTtsSpeaking(true);
+    window.speechSynthesis.speak(utter);
+  };
 
   const lowerUrl = book.digital_url.trim().toLowerCase();
 
@@ -249,7 +310,76 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
 
         <div className="grid flex-1 overflow-y-auto lg:grid-cols-12">
           {/* Left Reading / Audio Pane */}
-          <div className="border-b border-slate-200 bg-amber-50/35 p-6 lg:col-span-7 lg:border-b-0 lg:border-r">
+          <div
+            className={`border-b border-slate-200 p-6 lg:col-span-7 lg:border-b-0 lg:border-r ${
+              readerTheme === 'contrast'
+                ? 'bg-slate-950 text-amber-100'
+                : readerTheme === 'light'
+                  ? 'bg-white text-slate-900'
+                  : 'bg-amber-50/35 text-slate-900'
+            }`}
+            style={{
+              fontFamily: dyslexiaFont
+                ? "'OpenDyslexic', 'Comic Sans MS', Verdana, sans-serif"
+                : undefined,
+              letterSpacing: dyslexiaFont ? '0.04em' : undefined,
+              lineHeight: dyslexiaFont ? '1.85' : undefined,
+            }}
+          >
+            {/* Accessibility Typography, Bionic Reading, TTS & Sleep Controls */}
+            <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white/95 p-2 text-[11px] text-slate-800 shadow-2xs">
+              <button
+                type="button"
+                aria-pressed={dyslexiaFont}
+                onClick={() => setDyslexiaFont((v) => !v)}
+                className={`rounded-lg px-2 py-1 font-semibold transition ${
+                  dyslexiaFont ? 'bg-emerald-800 text-white' : 'border border-slate-200 bg-white hover:bg-slate-100'
+                }`}
+              >
+                {t('dyslexiaFontLabel')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={bionicReading}
+                onClick={() => setBionicReading((v) => !v)}
+                className={`rounded-lg px-2 py-1 font-semibold transition ${
+                  bionicReading ? 'bg-indigo-700 text-white' : 'border border-slate-200 bg-white hover:bg-slate-100'
+                }`}
+              >
+                {t('bionicReadingLabel')}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setReaderTheme((th) => (th === 'warm' ? 'light' : th === 'light' ? 'contrast' : 'warm'))
+                }
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-semibold hover:bg-slate-100"
+              >
+                Theme: {readerTheme}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFontScale((s) => (s === 'sm' ? 'md' : s === 'md' ? 'lg' : 'sm'))}
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-semibold hover:bg-slate-100"
+              >
+                Size: {fontScale.toUpperCase()}
+              </button>
+              <button
+                type="button"
+                aria-pressed={ttsSpeaking}
+                onClick={() =>
+                  toggleSpeech(
+                    `${book.title}, by ${book.authors.join(', ')}. ${book.synopsis || ''}`
+                  )
+                }
+                className={`rounded-lg px-2 py-1 font-semibold transition ${
+                  ttsSpeaking ? 'bg-rose-700 text-white' : 'border border-slate-200 bg-white hover:bg-slate-100'
+                }`}
+              >
+                {ttsSpeaking ? 'Stop Audio TTS' : t('ttsReadAloudLabel')}
+              </button>
+            </div>
+
             {mediaMode === 'audio' ? (
               <div className="flex h-full flex-col justify-between rounded-xl border border-emerald-200 bg-white p-6 shadow-sm">
                 <div className="space-y-4">
@@ -285,10 +415,45 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                   />
 
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 p-3">
-                    <span className="text-xs font-semibold text-slate-700">
-                      {t('playbackSpeed')}:
-                    </span>
-                    <div className="flex gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (audioRef.current) {
+                            audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 15);
+                          }
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        -15s
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (audioRef.current) {
+                            audioRef.current.currentTime = audioRef.current.currentTime + 30;
+                          }
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        +30s
+                      </button>
+                      <select
+                        aria-label="Audiobook sleep timer"
+                        value={sleepTimerMins}
+                        onChange={(e) => setSleepTimerMins(Number(e.target.value))}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700"
+                      >
+                        <option value={0}>Sleep: Off</option>
+                        <option value={15}>Sleep: 15m</option>
+                        <option value={30}>Sleep: 30m</option>
+                        <option value={60}>Sleep: 60m</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-slate-700">
+                        {t('playbackSpeed')}:
+                      </span>
                       {[1, 1.25, 1.5, 2].map((spd) => (
                         <button
                           key={spd}
@@ -378,17 +543,66 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                     {book.authors.join(', ')} ({book.pub_year})
                   </p>
 
-                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm leading-relaxed text-slate-700">
-                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  <div
+                    className={`rounded-xl border p-4 leading-relaxed ${
+                      readerTheme === 'contrast'
+                        ? 'border-slate-700 bg-slate-900 text-amber-100'
+                        : 'border-slate-100 bg-slate-50 text-slate-700'
+                    } ${fontScale === 'lg' ? 'text-base' : fontScale === 'sm' ? 'text-xs' : 'text-sm'}`}
+                  >
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-70">
                       {l('Edition Companion & Chapter Excerpt', 'संस्करण सारांश व अंश')}
                     </p>
                     <p>
-                      {book.synopsis ||
-                        l(
-                          'Open this edition using the reader link above or log your chapter notes alongside physical reading.',
-                          'इस पुस्तक के पठन नोट्स और पृष्ठ प्रगति यहाँ दर्ज करें।'
-                        )}
+                      {renderBionicWords(
+                        book.synopsis ||
+                          l(
+                            'Open this edition using the reader link above or log your chapter notes alongside physical reading.',
+                            'इस पुस्तक के पठन नोट्स और पृष्ठ प्रगति यहाँ दर्ज करें।'
+                          )
+                      )}
                     </p>
+                    {book.iiif_manifest_url && (
+                      <div className="mt-4 rounded-lg border border-amber-200 bg-white p-3 text-slate-800">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-amber-900">
+                            IIIF Archival Folio Viewer ({Math.round(iiifZoom * 100)}%)
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setIiifZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
+                              className="rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold"
+                            >
+                              -
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIiifZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                              className="rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold"
+                            >
+                              +
+                            </button>
+                            <a
+                              href={book.iiif_manifest_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900"
+                            >
+                              Manifest JSON
+                            </a>
+                          </div>
+                        </div>
+                        <div className="mt-2 max-h-40 overflow-auto rounded border border-slate-200 bg-stone-50 p-2 text-center">
+                          <img
+                            src={book.cover_url}
+                            alt={`IIIF deep zoom plate for ${book.title}`}
+                            style={{ transform: `scale(${iiifZoom})`, transformOrigin: 'center top' }}
+                            className="mx-auto h-32 rounded object-contain transition-transform"
+                          />
+                        </div>
+                      </div>
+                    )}
                     {book.concept_tags && book.concept_tags.length > 0 && (
                       <div className="mt-3 flex flex-wrap gap-1.5">
                         {book.concept_tags.map((tag) => (

@@ -140,8 +140,10 @@ export function checkRenewEligibility(
     reasons.push(`Only active loans can be renewed (status: ${loan.status}).`);
   }
 
-  const member = db.members.find((m) => m.id === loan.member_id);
-  if (!member) {
+  const member = loan.member_id ? db.members.find((m) => m.id === loan.member_id) : undefined;
+  if (!loan.member_id) {
+    reasons.push('Loan record has been privacy-anonymized and cannot be renewed.');
+  } else if (!member) {
     reasons.push(`Member ${loan.member_id} does not exist.`);
   } else if (member.status !== 'Active') {
     reasons.push(`Member account ${member.member_code} is ${member.status}.`);
@@ -153,7 +155,7 @@ export function checkRenewEligibility(
     );
   }
 
-  const unpaidFines = getMemberUnpaidFineTotal(loan.member_id, db.fines);
+  const unpaidFines = loan.member_id ? getMemberUnpaidFineTotal(loan.member_id, db.fines) : 0;
   if (unpaidFines > db.library_settings.max_unpaid_fine_threshold) {
     reasons.push(
       `Unpaid fine balance (${db.library_settings.currency} ${unpaidFines.toFixed(2)}) exceeds renewal threshold.`

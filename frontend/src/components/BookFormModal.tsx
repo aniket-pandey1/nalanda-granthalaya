@@ -27,6 +27,8 @@ import {
   type IsbnLookupResult,
 } from '../services/isbnLookup.ts';
 import { uploadBookCover, uploadDigitalBookFile } from '../services/coverUpload.ts';
+import { searchLibraryOfCongressSru } from '../services/scholarlyEnrichment.ts';
+import { parseMarcXmlRecords } from '../services/bibliographicFormats.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import type { InitialCopiesSpec } from '../services/libraryService.ts';
 
@@ -91,6 +93,14 @@ export function BookFormModal({
   const [digitalUrl, setDigitalUrl] = useState('');
   const [synopsis, setSynopsis] = useState('');
   const [isArchived, setIsArchived] = useState(false);
+  const [moodTagsText, setMoodTagsText] = useState('');
+  const [pace, setPace] = useState<'Slow' | 'Medium' | 'Fast' | ''>('');
+  const [examTracksText, setExamTracksText] = useState('');
+  const [doi, setDoi] = useState('');
+  const [iiifManifestUrl, setIiifManifestUrl] = useState('');
+  const [workGroupId, setWorkGroupId] = useState('');
+  const [isCdlRestricted, setIsCdlRestricted] = useState(false);
+  const [marcXmlDraft, setMarcXmlDraft] = useState('');
 
   // Initial physical copy stock (only when creating a new title)
   const [initialCopyCount, setInitialCopyCount] = useState(1);
@@ -137,6 +147,13 @@ export function BookFormModal({
       setDigitalUrl(initialBook.digital_url ?? '');
       setSynopsis(initialBook.synopsis);
       setIsArchived(initialBook.is_archived);
+      setMoodTagsText((initialBook.mood_tags ?? []).join(', '));
+      setPace(initialBook.pace ?? '');
+      setExamTracksText((initialBook.exam_tracks ?? []).join(', '));
+      setDoi(initialBook.doi ?? '');
+      setIiifManifestUrl(initialBook.iiif_manifest_url ?? '');
+      setWorkGroupId(initialBook.work_group_id ?? '');
+      setIsCdlRestricted(Boolean(initialBook.is_cdl_restricted));
       setInitialCopyCount(0);
     } else {
       setIsbnQuery(initialPrefill?.isbn_13 ?? initialPrefill?.isbn_10 ?? '');
@@ -162,6 +179,13 @@ export function BookFormModal({
       setDigitalUrl('');
       setSynopsis(initialPrefill?.synopsis ?? '');
       setIsArchived(false);
+      setMoodTagsText('');
+      setPace('');
+      setExamTracksText('');
+      setDoi('');
+      setIiifManifestUrl('');
+      setWorkGroupId('');
+      setIsCdlRestricted(false);
       setInitialCopyCount(1);
       setInitialShelfLocation('Floor 1 · General · A1');
       setInitialBranch('Main Granthalaya');
@@ -315,6 +339,19 @@ export function BookFormModal({
       call_number: resolvedCall,
       replacement_cost: replacementCost.trim() ? Number(replacementCost) : null,
       is_archived: isArchived,
+      mood_tags: moodTagsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      pace: pace || null,
+      exam_tracks: examTracksText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      doi: doi.trim() || null,
+      iiif_manifest_url: iiifManifestUrl.trim() || null,
+      work_group_id: workGroupId.trim() || null,
+      is_cdl_restricted: isCdlRestricted,
       created_at: initialBook?.created_at ?? new Date().toISOString(),
     };
 
@@ -392,7 +429,71 @@ export function BookFormModal({
                 Search Title / Author
               </button>
             </div>
-            <span className="text-[11px] text-stone-500">Open Library + Google Books</span>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
+              <span>Open Library + Google Books + LOC SRU MARC</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const q = isbnQuery.trim() || keywordQuery.trim() || title.trim();
+                  if (!q) return;
+                  setLookupBusy(true);
+                  setLookupSourceNote(null);
+                  try {
+                    const recs = await searchLibraryOfCongressSru(q, 1);
+                    if (recs[0]) {
+                      const rec = recs[0];
+                      setTitle(rec.title);
+                      setAuthorsText(rec.authors.join(', '));
+                      if (rec.isbn_13) setIsbn13(rec.isbn_13);
+                      if (rec.publisher) setPublisher(rec.publisher);
+                      setPubYear(String(rec.pub_year));
+                      if (rec.call_number) setCallNumber(rec.call_number);
+                      if (rec.genres.length) setGenresText(rec.genres.join(', '));
+                      if (rec.synopsis) setSynopsis(rec.synopsis);
+                      setLookupSourceNote('Imported via Library of Congress HTTP SRU (MARCXML)!');
+                    } else {
+                      setLookupSourceNote('No LOC SRU MARCXML match found for query.');
+                    }
+                  } catch (err) {
+                    setLookupSourceNote(
+                      err instanceof Error ? err.message : 'LOC SRU lookup blocked/unavailable.'
+                    );
+                  } finally {
+                    setLookupBusy(false);
+                  }
+                }}
+                className="rounded border border-stone-300 bg-white px-2 py-0.5 font-semibold text-stone-700 hover:bg-stone-100"
+              >
+                Import LOC SRU
+              </button>
+              <label className="cursor-pointer rounded border border-stone-300 bg-white px-2 py-0.5 font-semibold text-stone-700 hover:bg-stone-100">
+                Paste/Load MARCXML
+                <input
+                  type="file"
+                  accept=".xml,.marcxml"
+                  className="sr-only"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const xml = await file.text();
+                    setMarcXmlDraft(xml);
+                    const recs = parseMarcXmlRecords(xml);
+                    if (recs[0]) {
+                      const rec = recs[0];
+                      setTitle(rec.title);
+                      setAuthorsText(rec.authors.join(', '));
+                      if (rec.isbn_13) setIsbn13(rec.isbn_13);
+                      if (rec.publisher) setPublisher(rec.publisher);
+                      setPubYear(String(rec.pub_year));
+                      if (rec.call_number) setCallNumber(rec.call_number);
+                      if (rec.genres.length) setGenresText(rec.genres.join(', '));
+                      if (rec.synopsis) setSynopsis(rec.synopsis);
+                      setLookupSourceNote(`Parsed MARCXML (${file.name}) cleanly.`);
+                    }
+                  }}
+                />
+              </label>
+            </div>
           </div>
 
           {lookupMode === 'isbn' ? (
@@ -749,7 +850,7 @@ export function BookFormModal({
 
           <div className="sm:col-span-2">
             <label htmlFor="book-synopsis" className="block text-xs font-medium text-stone-700">
-              Synopsis
+              Synopsis {marcXmlDraft ? '· MARCXML Loaded' : ''}
             </label>
             <textarea
               id="book-synopsis"
@@ -758,6 +859,75 @@ export function BookFormModal({
               onChange={(e) => setSynopsis(e.target.value)}
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
+          </div>
+
+          <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs sm:grid-cols-3">
+            <div>
+              <label className="block font-medium text-stone-700">Mood Tags (StoryGraph)</label>
+              <input
+                value={moodTagsText}
+                onChange={(e) => setMoodTagsText(e.target.value)}
+                placeholder="Inspiring, Analytical, Warm"
+                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-stone-700">Pace &amp; Exam Tracks</label>
+              <div className="mt-1 flex gap-1.5">
+                <select
+                  value={pace}
+                  onChange={(e) => setPace(e.target.value as 'Slow' | 'Medium' | 'Fast' | '')}
+                  className="rounded-lg border border-stone-300 bg-white px-2 py-1.5"
+                >
+                  <option value="">Pace</option>
+                  <option value="Fast">Fast</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Slow">Slow</option>
+                </select>
+                <input
+                  value={examTracksText}
+                  onChange={(e) => setExamTracksText(e.target.value)}
+                  placeholder="UPSC, GATE CS"
+                  className="w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-medium text-stone-700">FRBR Work ID / DOI / IIIF</label>
+              <input
+                value={doi}
+                onChange={(e) => setDoi(e.target.value)}
+                placeholder="DOI (optional)"
+                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-stone-700">Work Group Slug (FRBR)</label>
+              <input
+                value={workGroupId}
+                onChange={(e) => setWorkGroupId(e.target.value)}
+                placeholder="e.g. work-godaan"
+                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-stone-700">IIIF Manifest URL</label>
+              <input
+                value={iiifManifestUrl}
+                onChange={(e) => setIiifManifestUrl(e.target.value)}
+                placeholder="https://.../manifest.json"
+                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+              />
+            </div>
+            <label className="flex items-center gap-2 self-end pb-1 font-semibold text-indigo-900">
+              <input
+                type="checkbox"
+                checked={isCdlRestricted}
+                onChange={(e) => setIsCdlRestricted(e.target.checked)}
+                className="h-4 w-4 rounded border-stone-300"
+              />
+              Controlled Digital Lending (1:1 seat)
+            </label>
           </div>
 
           {!initialBook && (

@@ -6,3 +6,5 @@ export * from './integrity.ts';
 export * from './catalogQuery.ts';
 export * from './semanticSearch.ts';
 export * from './readingBadges.ts';
+export * from './knowledgeGraph.ts';
+export * from './collectionAnalytics.ts';

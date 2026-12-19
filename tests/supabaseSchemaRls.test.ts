@@ -117,5 +117,74 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     );
     expect(embedFn).toContain("Supabase.ai.Session('gte-small')");
     expect(embedFn).toContain('embedding_384');
+
+    // Migrations 0011 & 0012 + OPDS / OAI-PMH / SIP2 Edge Functions
+    const m11 = fs.readFileSync(
+      path.join(migrationsDir, '202612200011_discovery_kg_storygraph_cdl_exhibits.sql'),
+      'utf8',
+    );
+    expect(m11).toContain('CREATE OR REPLACE FUNCTION public.match_books_hybrid_rrf');
+    expect(m11).toContain('CREATE OR REPLACE FUNCTION public.acquire_cdl_seat');
+    expect(m11).toContain('DROP FUNCTION IF EXISTS public.search_books');
+    expect(m11).toContain('ENABLE ROW LEVEL SECURITY');
+    for (const tbl of [
+      'authority_terms',
+      'book_relations',
+      'library_exhibits',
+      'exhibit_items',
+      'reading_challenges',
+      'challenge_entries',
+      'cdl_loans',
+    ]) {
+      expect(m11).toContain(`'${tbl}'`);
+    }
+
+    const m12 = fs.readFileSync(
+      path.join(migrationsDir, '202612200012_academic_acquisitions_privacy_kiosk.sql'),
+      'utf8',
+    );
+    expect(m12).toContain('trg_loans_privacy_purge');
+    expect(m12).toContain('get_k_anonymous_subject_stats');
+    expect(m12).toContain('kiosk_checkout_by_codes');
+    expect(m12).toContain('get_crew_weeding_candidates');
+    expect(m12).toContain('ENABLE ROW LEVEL SECURITY');
+    for (const tbl of [
+      'anonymous_circulation_stats',
+      'equipment_items',
+      'equipment_loans',
+      'courses',
+      'course_reserve_items',
+      'vendors',
+      'fiscal_budgets',
+      'purchase_orders',
+      'serial_subscriptions',
+      'serial_issues',
+      'repository_items',
+      'ill_requests',
+    ]) {
+      expect(m12).toContain(`'${tbl}'`);
+    }
+
+    for (const fnName of ['opds', 'oai-pmh', 'sip2-bridge']) {
+      const code = fs.readFileSync(
+        path.resolve(process.cwd(), `supabase/functions/${fnName}/index.ts`),
+        'utf8',
+      );
+      expect(code).toContain('Deno.serve');
+    }
+
+    // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
+    const m13 = fs.readFileSync(
+      path.join(migrationsDir, '202612200013_fix_anon_select_policies.sql'),
+      'utf8',
+    );
+    expect(m13).toContain('library_exhibits_anon_select');
+    expect(m13).toContain('reading_challenges_anon_select');
+    expect(m13).toContain('repository_items_anon_select');
+
+    for (const file of fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql'))) {
+      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+      expect(sql).not.toMatch(/CREATE POLICY\s+\S+\s+ON\s+[^;]*\bTO\s+anon\b[^;]*\bprivate\./i);
+    }
   });
 });
