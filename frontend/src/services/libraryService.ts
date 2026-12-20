@@ -13,6 +13,7 @@ import type {
   BookSuggestion,
   CdlLoan,
   ChallengeEntry,
+  CirculationOverride,
   ClubDiscussion,
   CoarNotification,
   ConditionSeverity,
@@ -35,9 +36,11 @@ import type {
   ExhibitItem,
   Fine,
   FiscalBudget,
+  FulfillmentMode,
   HomeboundDelivery,
   IllRequest,
   IllStatus,
+  ItemRecall,
   KbartHolding,
   LibrarianAppointment,
   LibraryDatabase,
@@ -54,6 +57,7 @@ import type {
   NoticeTemplate,
   OralHistory,
   PatronBookNote,
+  PatronConsentRecord,
   PatronNotification,
   PremisEvent,
   PreservationObject,
@@ -61,6 +65,7 @@ import type {
   ReadingChallenge,
   ReadingListItem,
   ReadingLog,
+  ReadingRoomCall,
   ReadingShelf,
   ReferenceTicket,
   RepositoryAccessRequest,
@@ -93,6 +98,7 @@ import {
   cancelHold,
   checkoutCopy,
   computeLibraryKPIs,
+  computeRecalledDueDate,
   fuseReciprocalRank,
   generateUuid,
   placeHold,
@@ -104,6 +110,7 @@ import {
   runDailyOverdueScan,
   submitBorrowRequest,
   triageReferenceQuestion,
+  validateOverrideReasonCode,
   waiveFine,
   type CatalogFilterState,
   type EnrichedBook,
@@ -196,6 +203,10 @@ export interface LibrarySnapshot {
   acquisition_claims?: AcquisitionClaim[];
   repository_access_requests?: RepositoryAccessRequest[];
   ai_provenance_telemetry?: AiProvenanceTelemetry[];
+  item_recalls?: ItemRecall[];
+  reading_room_calls?: ReadingRoomCall[];
+  circulation_overrides?: CirculationOverride[];
+  patron_consent_records?: PatronConsentRecord[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -780,6 +791,50 @@ export interface LibraryService {
     queryTopic: string;
     verificationGrade?: string;
   }): Promise<void>;
+  stageReservationFulfillment(
+    reservationId: string,
+    mode: FulfillmentMode,
+    lockerCode?: string,
+    curbsideBay?: string
+  ): Promise<Reservation>;
+  markCurbsideArrived(reservationId: string, bay?: string): Promise<Reservation>;
+  issueItemRecall(loanId: string, reason: string): Promise<ItemRecall>;
+  createReadingRoomCall(input: {
+    bookId?: string | null;
+    archivalNodeId?: string | null;
+    callNumber: string;
+    purpose: string;
+    scheduledDate: string;
+  }): Promise<ReadingRoomCall>;
+  updateReadingRoomCallStatus(
+    id: string,
+    status: ReadingRoomCall['status'],
+    tableAssignment?: string
+  ): Promise<ReadingRoomCall>;
+  recordCirculationOverride(input: {
+    memberId?: string | null;
+    bookId?: string | null;
+    copyId?: string | null;
+    overrideCode: CirculationOverride['override_code'];
+    reason: string;
+  }): Promise<CirculationOverride>;
+  publishRepositoryVersion(input: {
+    parentItemId: string;
+    newTitle?: string;
+    abstract: string;
+    versionNotes: string;
+    doi?: string;
+  }): Promise<RepositoryItem>;
+  updateRepositoryRetractionStatus(
+    id: string,
+    status: NonNullable<RepositoryItem['retraction_status']>,
+    noticeUrl: string
+  ): Promise<RepositoryItem>;
+  savePatronConsent(
+    purpose: PatronConsentRecord['purpose'],
+    granted: boolean
+  ): Promise<PatronConsentRecord>;
+  executeDpdpErasure(): Promise<{ erasedLoans: number; erasedNotes: number }>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -1179,6 +1234,22 @@ export class DemoLibraryService implements LibraryService {
           ? (this.db.repository_access_requests ?? []).filter((r) => r.requester_id === actor.id)
           : [],
       ai_provenance_telemetry: this.db.ai_provenance_telemetry ?? [],
+      item_recalls: isStaff
+        ? (this.db.item_recalls ?? [])
+        : actor
+          ? (this.db.item_recalls ?? []).filter(
+              (r) => r.requested_by === actor.id || this.db.loans.some((l) => l.id === r.loan_id && l.member_id === actor.id)
+            )
+          : [],
+      reading_room_calls: isStaff
+        ? (this.db.reading_room_calls ?? [])
+        : actor
+          ? (this.db.reading_room_calls ?? []).filter((c) => c.member_id === actor.id)
+          : [],
+      circulation_overrides: isStaff ? (this.db.circulation_overrides ?? []) : [],
+      patron_consent_records: actor
+        ? (this.db.patron_consent_records ?? []).filter((c) => c.member_id === actor.id)
+        : [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -4087,6 +4158,293 @@ export class DemoLibraryService implements LibraryService {
       ai_provenance_telemetry: [row, ...(this.db.ai_provenance_telemetry ?? [])].slice(0, 100),
     });
   }
+
+  async stageReservationFulfillment(
+    reservationId: string,
+    mode: FulfillmentMode,
+    lockerCode?: string,
+    curbsideBay?: string
+  ): Promise<Reservation> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const target = this.db.reservations.find((r) => r.id === reservationId);
+    if (!target) throw new Error('Reservation not found.');
+    if (target.member_id !== actor.id && actor.role === 'patron') {
+      throw new Error('Only the hold patron or staff can update fulfillment routing.');
+    }
+    const assignedPin =
+      mode === 'SmartLocker'
+        ? target.pickup_pin || String(100000 + Math.floor(Math.random() * 899999))
+        : null;
+    const assignedLocker =
+      mode === 'SmartLocker' ? lockerCode?.trim() || target.locker_code || 'LKR-A04' : null;
+    const updated: Reservation = {
+      ...target,
+      fulfillment_mode: mode,
+      locker_code: assignedLocker,
+      pickup_pin: assignedPin,
+      curbside_bay: mode === 'Curbside' ? curbsideBay?.trim() || target.curbside_bay || 'Bay #1' : null,
+    };
+    this.writeDb({
+      ...this.db,
+      reservations: this.db.reservations.map((r) => (r.id === reservationId ? updated : r)),
+    });
+    return updated;
+  }
+
+  async markCurbsideArrived(reservationId: string, bay = 'Bay #1'): Promise<Reservation> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const target = this.db.reservations.find((r) => r.id === reservationId);
+    if (!target) throw new Error('Reservation not found.');
+    if (target.member_id !== actor.id && actor.role === 'patron') {
+      throw new Error('Not authorized to signal curbside arrival for this hold.');
+    }
+    const updated: Reservation = {
+      ...target,
+      fulfillment_mode: 'Curbside',
+      curbside_bay: bay.trim() || 'Bay #1',
+      curbside_arrived_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      reservations: this.db.reservations.map((r) => (r.id === reservationId ? updated : r)),
+    });
+    return updated;
+  }
+
+  async issueItemRecall(loanId: string, reason: string): Promise<ItemRecall> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to issue a recall.');
+    const loan = this.db.loans.find((l) => l.id === loanId);
+    if (!loan || (loan.status !== 'Active' && loan.status !== 'Overdue')) {
+      throw new Error('Only active or overdue loans can be recalled.');
+    }
+    const nowIso = new Date().toISOString();
+    const copy = this.db.copies.find((c) => c.id === loan.copy_id);
+    const shortenedDue = computeRecalledDueDate(
+      loan.due_date ?? todayISODate(),
+      todayISODate(),
+      3,
+      copy?.branch ?? 'Main Granthalaya',
+      this.db.library_holidays ?? []
+    );
+    const recall: ItemRecall = {
+      id: generateUuid(),
+      book_id: loan.book_id,
+      copy_id: loan.copy_id ?? '',
+      loan_id: loan.id,
+      requested_by: actor.id,
+      status: 'Active',
+      original_due_date: loan.due_date,
+      shortened_due_date: shortenedDue,
+      notes: reason.trim() || 'Academic demand recall requested.',
+      created_at: nowIso,
+    };
+    const nextLoans = this.db.loans.map((l) =>
+      l.id === loan.id
+        ? { ...l, recalled_at: nowIso, recall_due_date: shortenedDue, due_date: shortenedDue }
+        : l
+    );
+    this.writeDb({
+      ...this.db,
+      loans: nextLoans,
+      item_recalls: [recall, ...(this.db.item_recalls ?? [])],
+      audit_logs: appendAudit(this.db, actor.id, 'INSERT', 'item_recalls', recall.id, { new: recall }, nowIso),
+    });
+    return recall;
+  }
+
+  async createReadingRoomCall(input: {
+    bookId?: string | null;
+    archivalNodeId?: string | null;
+    callNumber: string;
+    purpose: string;
+    scheduledDate: string;
+  }): Promise<ReadingRoomCall> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to submit a Reading Room call slip.');
+    const row: ReadingRoomCall = {
+      id: generateUuid(),
+      member_id: actor.id,
+      member_name: actor.full_name,
+      book_id: input.bookId ?? null,
+      archival_node_id: input.archivalNodeId ?? null,
+      call_number: input.callNumber.trim(),
+      table_assignment: 'Pending Vault Pull',
+      status: 'Requested',
+      purpose: input.purpose.trim(),
+      scheduled_date: input.scheduledDate,
+      checked_in_at: null,
+      returned_at: null,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      reading_room_calls: [row, ...(this.db.reading_room_calls ?? [])],
+    });
+    return row;
+  }
+
+  async updateReadingRoomCallStatus(
+    id: string,
+    status: ReadingRoomCall['status'],
+    tableAssignment?: string
+  ): Promise<ReadingRoomCall> {
+    this.requireStaff();
+    const target = (this.db.reading_room_calls ?? []).find((c) => c.id === id);
+    if (!target) throw new Error('Reading room call slip not found.');
+    const nowIso = new Date().toISOString();
+    const updated: ReadingRoomCall = {
+      ...target,
+      status,
+      table_assignment: tableAssignment?.trim() || target.table_assignment,
+      checked_in_at: status === 'InReadingRoom' ? nowIso : target.checked_in_at,
+      returned_at: status === 'ReturnedToVault' ? nowIso : target.returned_at,
+    };
+    this.writeDb({
+      ...this.db,
+      reading_room_calls: (this.db.reading_room_calls ?? []).map((c) => (c.id === id ? updated : c)),
+    });
+    return updated;
+  }
+
+  async recordCirculationOverride(input: {
+    memberId?: string | null;
+    bookId?: string | null;
+    copyId?: string | null;
+    overrideCode: CirculationOverride['override_code'];
+    reason: string;
+  }): Promise<CirculationOverride> {
+    const staff = this.requireStaff();
+    const check = validateOverrideReasonCode(input.overrideCode, input.reason);
+    if (!check.valid) throw new Error(check.error);
+    const nowIso = new Date().toISOString();
+    const row: CirculationOverride = {
+      id: generateUuid(),
+      staff_id: staff.id,
+      member_id: input.memberId ?? null,
+      book_id: input.bookId ?? null,
+      copy_id: input.copyId ?? null,
+      override_code: input.overrideCode,
+      reason: input.reason.trim(),
+      metadata_json: { actor_code: staff.member_code },
+      created_at: nowIso,
+    };
+    this.writeDb({
+      ...this.db,
+      circulation_overrides: [row, ...(this.db.circulation_overrides ?? [])],
+      audit_logs: appendAudit(this.db, staff.id, 'INSERT', 'circulation_overrides', row.id, { new: row }, nowIso),
+    });
+    return row;
+  }
+
+  async publishRepositoryVersion(input: {
+    parentItemId: string;
+    newTitle?: string;
+    abstract: string;
+    versionNotes: string;
+    doi?: string;
+  }): Promise<RepositoryItem> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required to publish a repository version.');
+    const parent = (this.db.repository_items ?? []).find((r) => r.id === input.parentItemId);
+    if (!parent) throw new Error('Parent repository record not found.');
+    const nextVersion = (parent.version_number ?? 1) + 1;
+    const conceptDoi = parent.concept_doi || parent.doi;
+    const row: RepositoryItem = {
+      ...parent,
+      id: generateUuid(),
+      title: input.newTitle?.trim() || parent.title,
+      abstract: input.abstract.trim() || parent.abstract,
+      doi: input.doi?.trim() || `${conceptDoi}.v${nextVersion}`,
+      concept_doi: conceptDoi,
+      version_number: nextVersion,
+      parent_item_id: parent.id,
+      version_notes: input.versionNotes.trim() || `Published revision v${nextVersion}`,
+      submitted_by: actor.id,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      repository_items: [row, ...(this.db.repository_items ?? [])],
+    });
+    return row;
+  }
+
+  async updateRepositoryRetractionStatus(
+    id: string,
+    status: NonNullable<RepositoryItem['retraction_status']>,
+    noticeUrl: string
+  ): Promise<RepositoryItem> {
+    const target = (this.db.repository_items ?? []).find((r) => r.id === id);
+    if (!target) throw new Error('Repository item not found.');
+    const updated: RepositoryItem = {
+      ...target,
+      retraction_status: status,
+      retraction_notice_url: noticeUrl.trim(),
+    };
+    this.writeDb({
+      ...this.db,
+      repository_items: (this.db.repository_items ?? []).map((r) => (r.id === id ? updated : r)),
+    });
+    return updated;
+  }
+
+  async savePatronConsent(
+    purpose: PatronConsentRecord['purpose'],
+    granted: boolean
+  ): Promise<PatronConsentRecord> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to save consent preferences.');
+    const nowIso = new Date().toISOString();
+    const existing = (this.db.patron_consent_records ?? []).find(
+      (c) => c.member_id === actor.id && c.purpose === purpose
+    );
+    const row: PatronConsentRecord = {
+      id: existing?.id ?? generateUuid(),
+      member_id: actor.id,
+      purpose,
+      granted,
+      updated_at: nowIso,
+    };
+    const nextConsents = existing
+      ? (this.db.patron_consent_records ?? []).map((c) => (c.id === row.id ? row : c))
+      : [row, ...(this.db.patron_consent_records ?? [])];
+    this.writeDb({
+      ...this.db,
+      patron_consent_records: nextConsents,
+    });
+    return row;
+  }
+
+  async executeDpdpErasure(): Promise<{ erasedLoans: number; erasedNotes: number }> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required for DPDP §8(7) / GDPR Art. 17 erasure.');
+    let erasedLoans = 0;
+    const nextLoans = this.db.loans.map((l) => {
+      if (l.member_id === actor.id && l.status === 'Returned') {
+        erasedLoans += 1;
+        return { ...l, member_id: null, is_anonymized: true, request_notes: '' };
+      }
+      return l;
+    });
+    const beforeNotes = (this.db.patron_book_notes ?? []).length;
+    const nextNotes = (this.db.patron_book_notes ?? []).filter((n) => n.member_id !== actor.id);
+    const erasedNotes = beforeNotes - nextNotes.length;
+    const nextMembers = this.db.members.map((m) =>
+      m.id === actor.id ? { ...m, auto_purge_loan_history: true } : m
+    );
+    this.writeDb({
+      ...this.db,
+      loans: nextLoans,
+      patron_book_notes: nextNotes,
+      members: nextMembers,
+      reading_logs: (this.db.reading_logs ?? []).filter((rl) => rl.member_id !== actor.id),
+      saved_searches: (this.db.saved_searches ?? []).filter((ss) => ss.member_id !== actor.id),
+    });
+    return { erasedLoans, erasedNotes };
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -4304,6 +4662,10 @@ export class SupabaseLibraryService implements LibraryService {
       acqClaimsRes,
       repoAccessReqRes,
       aiTelemetryRes,
+      itemRecallsRes,
+      rrCallsRes,
+      circOverridesRes,
+      consentsRes,
     ] = await Promise.all([
       sb
         .from('books')
@@ -4398,6 +4760,10 @@ export class SupabaseLibraryService implements LibraryService {
       isStaff ? sb.from('acquisition_claims').select('*').order('claimed_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('repository_access_requests').select('*').order('created_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
       sb.from('ai_provenance_telemetry').select('*').order('created_at', { ascending: false }).limit(80),
+      member ? sb.from('item_recalls').select('*').order('created_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('reading_room_calls').select('*').order('created_at', { ascending: false }).limit(80) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('circulation_overrides').select('*').order('created_at', { ascending: false }).limit(80) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('patron_consent_records').select('*') : Promise.resolve({ data: [], error: null }),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -4496,6 +4862,10 @@ export class SupabaseLibraryService implements LibraryService {
       acquisition_claims: acqClaimsRes.error ? [] : ((acqClaimsRes.data ?? []) as AcquisitionClaim[]),
       repository_access_requests: repoAccessReqRes.error ? [] : ((repoAccessReqRes.data ?? []) as RepositoryAccessRequest[]),
       ai_provenance_telemetry: aiTelemetryRes.error ? [] : ((aiTelemetryRes.data ?? []) as AiProvenanceTelemetry[]),
+      item_recalls: itemRecallsRes.error ? [] : ((itemRecallsRes.data ?? []) as ItemRecall[]),
+      reading_room_calls: rrCallsRes.error ? [] : ((rrCallsRes.data ?? []) as ReadingRoomCall[]),
+      circulation_overrides: circOverridesRes.error ? [] : ((circOverridesRes.data ?? []) as CirculationOverride[]),
+      patron_consent_records: consentsRes.error ? [] : ((consentsRes.data ?? []) as PatronConsentRecord[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -6601,5 +6971,189 @@ export class SupabaseLibraryService implements LibraryService {
     } catch {
       // Non-blocking provenance telemetry
     }
+  }
+
+  async stageReservationFulfillment(
+    reservationId: string,
+    mode: FulfillmentMode,
+    lockerCode?: string,
+    curbsideBay?: string
+  ): Promise<Reservation> {
+    return this.rpc<Reservation>('stage_reservation_fulfillment', {
+      p_reservation_id: reservationId,
+      p_mode: mode,
+      p_locker_code: lockerCode?.trim() || null,
+      p_curbside_bay: curbsideBay?.trim() || null,
+    });
+  }
+
+  async markCurbsideArrived(reservationId: string, bay = 'Bay #1'): Promise<Reservation> {
+    return this.rpc<Reservation>('mark_curbside_arrived', {
+      p_reservation_id: reservationId,
+      p_bay: bay.trim() || 'Bay #1',
+    });
+  }
+
+  async issueItemRecall(loanId: string, reason: string): Promise<ItemRecall> {
+    return this.rpc<ItemRecall>('issue_item_recall', {
+      p_loan_id: loanId,
+      p_reason: reason.trim(),
+    });
+  }
+
+  async createReadingRoomCall(input: {
+    bookId?: string | null;
+    archivalNodeId?: string | null;
+    callNumber: string;
+    purpose: string;
+    scheduledDate: string;
+  }): Promise<ReadingRoomCall> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to submit a Reading Room call slip.');
+    return this.insertRow<ReadingRoomCall>('reading_room_calls', {
+      member_id: actor.id,
+      member_name: actor.full_name,
+      book_id: input.bookId ?? null,
+      archival_node_id: input.archivalNodeId ?? null,
+      call_number: input.callNumber.trim(),
+      table_assignment: 'Pending Vault Pull',
+      status: 'Requested',
+      purpose: input.purpose.trim(),
+      scheduled_date: input.scheduledDate,
+    });
+  }
+
+  async updateReadingRoomCallStatus(
+    id: string,
+    status: ReadingRoomCall['status'],
+    tableAssignment?: string
+  ): Promise<ReadingRoomCall> {
+    const nowIso = new Date().toISOString();
+    const patch: Record<string, unknown> = { status };
+    if (tableAssignment?.trim()) patch.table_assignment = tableAssignment.trim();
+    if (status === 'InReadingRoom') patch.checked_in_at = nowIso;
+    if (status === 'ReturnedToVault') patch.returned_at = nowIso;
+    return this.updateRowById<ReadingRoomCall>('reading_room_calls', id, patch);
+  }
+
+  async recordCirculationOverride(input: {
+    memberId?: string | null;
+    bookId?: string | null;
+    copyId?: string | null;
+    overrideCode: CirculationOverride['override_code'];
+    reason: string;
+  }): Promise<CirculationOverride> {
+    const staff = await this.getCurrentMember();
+    if (!staff) throw new Error('Staff authentication required.');
+    const check = validateOverrideReasonCode(input.overrideCode, input.reason);
+    if (!check.valid) throw new Error(check.error);
+    return this.insertRow<CirculationOverride>('circulation_overrides', {
+      staff_id: staff.id,
+      member_id: input.memberId ?? null,
+      book_id: input.bookId ?? null,
+      copy_id: input.copyId ?? null,
+      override_code: input.overrideCode,
+      reason: input.reason.trim(),
+      metadata_json: { actor_code: staff.member_code },
+    });
+  }
+
+  async publishRepositoryVersion(input: {
+    parentItemId: string;
+    newTitle?: string;
+    abstract: string;
+    versionNotes: string;
+    doi?: string;
+  }): Promise<RepositoryItem> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Authentication required to publish a repository version.');
+    const sb = this.client();
+    const { data: parent, error } = await sb
+      .from('repository_items')
+      .select('*')
+      .eq('id', input.parentItemId)
+      .single();
+    if (error || !parent) throw new Error(error?.message || 'Parent repository item not found.');
+    const prev = parent as RepositoryItem;
+    const nextVersion = (prev.version_number ?? 1) + 1;
+    const conceptDoi = prev.concept_doi || prev.doi;
+    return this.insertRow<RepositoryItem>('repository_items', {
+      title: input.newTitle?.trim() || prev.title,
+      item_type: prev.item_type,
+      authors: prev.authors,
+      orcid_ids: prev.orcid_ids,
+      department: prev.department,
+      publication_year: prev.publication_year,
+      abstract: input.abstract.trim() || prev.abstract,
+      doi: input.doi?.trim() || `${conceptDoi}.v${nextVersion}`,
+      concept_doi: conceptDoi,
+      version_number: nextVersion,
+      parent_item_id: prev.id,
+      version_notes: input.versionNotes.trim() || `Published revision v${nextVersion}`,
+      license: prev.license,
+      file_url: prev.file_url,
+      status: prev.status,
+      submitted_by: actor.id,
+    });
+  }
+
+  async updateRepositoryRetractionStatus(
+    id: string,
+    status: NonNullable<RepositoryItem['retraction_status']>,
+    noticeUrl: string
+  ): Promise<RepositoryItem> {
+    return this.updateRowById<RepositoryItem>('repository_items', id, {
+      retraction_status: status,
+      retraction_notice_url: noticeUrl.trim(),
+    });
+  }
+
+  async savePatronConsent(
+    purpose: PatronConsentRecord['purpose'],
+    granted: boolean
+  ): Promise<PatronConsentRecord> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to save consent preferences.');
+    const sb = this.client();
+    const { data, error } = await (sb.from('patron_consent_records') as unknown as {
+      upsert: (v: unknown, opts: { onConflict: string }) => {
+        select: () => { single: () => Promise<{ data: PatronConsentRecord; error: { message: string } | null }> };
+      };
+    })
+      .upsert(
+        {
+          member_id: actor.id,
+          purpose,
+          granted,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'member_id,purpose' }
+      )
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async executeDpdpErasure(): Promise<{ erasedLoans: number; erasedNotes: number }> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required for DPDP erasure.');
+    const rpcResult = await this.rpc<{ erasedLoans: number; erasedNotes: number }>('execute_dpdp_erasure', {});
+
+    const sb = this.client();
+    const { data: deletedNotes, error: notesErr } = await sb
+      .from('patron_book_notes')
+      .delete()
+      .eq('member_id', actor.id)
+      .select('id');
+    if (notesErr) throw new Error(notesErr.message);
+
+    await sb.from('reading_logs').delete().eq('member_id', actor.id);
+    await sb.from('saved_searches').delete().eq('member_id', actor.id);
+
+    return {
+      erasedLoans: rpcResult.erasedLoans ?? 0,
+      erasedNotes: (rpcResult.erasedNotes ?? 0) + (deletedNotes?.length ?? 0),
+    };
   }
 }

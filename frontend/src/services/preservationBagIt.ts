@@ -51,54 +51,17 @@ export interface BagItPayloadFile {
  * - tagmanifest-sha256.txt
  * - data/<files>
  */
-export async function buildBagItZipArchive(
-  bagName: string,
-  payloadFiles: BagItPayloadFile[],
-  sourceOrg = 'Nalanda Open Community Library'
-): Promise<Uint8Array> {
+/**
+ * Packs an array of arbitrary named entries into an uncompressed ZIP (STORE) archive.
+ */
+export function buildRawZipArchive(
+  rawEntries: Array<{ name: string; content: Uint8Array | string }>
+): Uint8Array {
   const encoder = new TextEncoder();
-  const rootPrefix = bagName.replace(/[^a-zA-Z0-9_-]/g, '-');
-  const entries: Array<{ name: string; bytes: Uint8Array }> = [];
-  const manifestLines: string[] = [];
-  let totalPayloadBytes = 0;
-
-  for (const item of payloadFiles) {
-    const bytes = typeof item.content === 'string' ? encoder.encode(item.content) : item.content;
-    const cleanRel = item.relativePath.replace(/^\/+/, '');
-    const dataPath = `data/${cleanRel}`;
-    const sha = await computeSha256Hex(bytes);
-    manifestLines.push(`${sha}  ${dataPath}`);
-    totalPayloadBytes += bytes.length;
-    entries.push({ name: `${rootPrefix}/${dataPath}`, bytes });
-  }
-
-  const bagitTxt = encoder.encode('BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n');
-  const bagInfoTxt = encoder.encode(
-    `Source-Organization: ${sourceOrg}\n` +
-      `Bagging-Date: ${new Date().toISOString().slice(0, 10)}\n` +
-      `Payload-Oxum: ${totalPayloadBytes}.${payloadFiles.length}\n` +
-      `Bag-Software-Agent: Nalanda-OAIS-BagIt/1.0\n`
-  );
-  const manifestTxt = encoder.encode(manifestLines.join('\n') + '\n');
-
-  const tagFiles: Array<{ rel: string; bytes: Uint8Array }> = [
-    { rel: 'bagit.txt', bytes: bagitTxt },
-    { rel: 'bag-info.txt', bytes: bagInfoTxt },
-    { rel: 'manifest-sha256.txt', bytes: manifestTxt },
-  ];
-
-  const tagManifestLines: string[] = [];
-  for (const tf of tagFiles) {
-    const sha = await computeSha256Hex(tf.bytes);
-    tagManifestLines.push(`${sha}  ${tf.rel}`);
-    entries.unshift({ name: `${rootPrefix}/${tf.rel}`, bytes: tf.bytes });
-  }
-  entries.splice(3, 0, {
-    name: `${rootPrefix}/tagmanifest-sha256.txt`,
-    bytes: encoder.encode(tagManifestLines.join('\n') + '\n'),
-  });
-
-  // Pack standard ZIP (STORE method 0)
+  const entries = rawEntries.map((item) => ({
+    name: item.name.replace(/^\/+/, ''),
+    bytes: typeof item.content === 'string' ? encoder.encode(item.content) : item.content,
+  }));
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
   let offset = 0;
@@ -110,9 +73,9 @@ export async function buildBagItZipArchive(
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
     lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true); // version needed
-    lv.setUint16(6, 0x0800, true); // UTF-8
-    lv.setUint16(8, 0, true); // STORE
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
     lv.setUint32(14, crc, true);
     lv.setUint32(18, entry.bytes.length, true);
     lv.setUint32(22, entry.bytes.length, true);
@@ -155,4 +118,54 @@ export async function buildBagItZipArchive(
     cursor += part.length;
   }
   return result;
+}
+
+export async function buildBagItZipArchive(
+  bagName: string,
+  payloadFiles: BagItPayloadFile[],
+  sourceOrg = 'Nalanda Open Community Library'
+): Promise<Uint8Array> {
+  const encoder = new TextEncoder();
+  const rootPrefix = bagName.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const entries: Array<{ name: string; content: Uint8Array }> = [];
+  const manifestLines: string[] = [];
+  let totalPayloadBytes = 0;
+
+  for (const item of payloadFiles) {
+    const bytes = typeof item.content === 'string' ? encoder.encode(item.content) : item.content;
+    const cleanRel = item.relativePath.replace(/^\/+/, '');
+    const dataPath = `data/${cleanRel}`;
+    const sha = await computeSha256Hex(bytes);
+    manifestLines.push(`${sha}  ${dataPath}`);
+    totalPayloadBytes += bytes.length;
+    entries.push({ name: `${rootPrefix}/${dataPath}`, content: bytes });
+  }
+
+  const bagitTxt = encoder.encode('BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n');
+  const bagInfoTxt = encoder.encode(
+    `Source-Organization: ${sourceOrg}\n` +
+      `Bagging-Date: ${new Date().toISOString().slice(0, 10)}\n` +
+      `Payload-Oxum: ${totalPayloadBytes}.${payloadFiles.length}\n` +
+      `Bag-Software-Agent: Nalanda-OAIS-BagIt/1.0\n`
+  );
+  const manifestTxt = encoder.encode(manifestLines.join('\n') + '\n');
+
+  const tagFiles: Array<{ rel: string; bytes: Uint8Array }> = [
+    { rel: 'bagit.txt', bytes: bagitTxt },
+    { rel: 'bag-info.txt', bytes: bagInfoTxt },
+    { rel: 'manifest-sha256.txt', bytes: manifestTxt },
+  ];
+
+  const tagManifestLines: string[] = [];
+  for (const tf of tagFiles) {
+    const sha = await computeSha256Hex(tf.bytes);
+    tagManifestLines.push(`${sha}  ${tf.rel}`);
+    entries.unshift({ name: `${rootPrefix}/${tf.rel}`, content: tf.bytes });
+  }
+  entries.splice(3, 0, {
+    name: `${rootPrefix}/tagmanifest-sha256.txt`,
+    content: encoder.encode(tagManifestLines.join('\n') + '\n'),
+  });
+
+  return buildRawZipArchive(entries);
 }

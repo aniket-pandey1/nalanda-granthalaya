@@ -273,6 +273,28 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     expect(m19).toContain('PASS-MUSEUM-01');
     expect(m19).toContain('swh:1:dir:');
 
+    const m20 = fs.readFileSync(
+      path.join(migrationsDir, '202612210020_phase9_enterprise_ncip_dpdp_recalls.sql'),
+      'utf8',
+    );
+    for (const tbl of [
+      'item_recalls',
+      'reading_room_calls',
+      'circulation_overrides',
+      'patron_consent_records',
+    ]) {
+      expect(m20).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+      expect(m20).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY;`);
+    }
+    expect(m20).toContain('CREATE OR REPLACE FUNCTION public.stage_reservation_fulfillment');
+    expect(m20).toContain('CREATE OR REPLACE FUNCTION public.issue_item_recall');
+    expect(m20).toContain('CREATE OR REPLACE FUNCTION public.execute_dpdp_erasure');
+
+    expect(fs.existsSync(path.join(functionsDir, 'ncip/index.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(functionsDir, 'mcp-catalog/index.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(functionsDir, 'iiif-change-discovery/index.ts'))).toBe(true);
+    expect(fs.existsSync(path.resolve(migrationsDir, '../../frontend/public/llms.txt'))).toBe(true);
+
     // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
     const m13 = fs.readFileSync(
       path.join(migrationsDir, '202612200013_fix_anon_select_policies.sql'),

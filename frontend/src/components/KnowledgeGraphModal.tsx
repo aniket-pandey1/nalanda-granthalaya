@@ -19,6 +19,7 @@ import {
   verifyCitationClaimAgainstCatalog,
   verifyRagGroundedCitations,
 } from '../domain/phase8Governance.ts';
+import { routeAgenticHybridRagQuery } from '../domain/phase9Governance.ts';
 import type { AuthorityTerm, BookRelation, Loan } from '../schemas/index.ts';
 
 interface KnowledgeGraphModalProps {
@@ -72,6 +73,11 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
 
   const privacyShield = useMemo(
     () => (submittedQuery.trim() ? redactSensitiveQueryPii(submittedQuery) : null),
+    [submittedQuery]
+  );
+
+  const ragMcpPlan = useMemo(
+    () => (submittedQuery.trim() ? routeAgenticHybridRagQuery(submittedQuery) : null),
     [submittedQuery]
   );
 
@@ -391,6 +397,20 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                           [{privacyShield.redactedKinds.join(', ')}]
                         </span>
                       )}
+                    </div>
+                  )}
+                  {ragMcpPlan && (
+                    <div className="space-y-1 rounded-lg border border-indigo-200 bg-indigo-50/70 p-2 text-[11px] text-indigo-950">
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                        <span>Agentic Hybrid RAG · {ragMcpPlan.strategy}</span>
+                        <span className="rounded-full bg-indigo-900 px-2 py-0.5 text-[10px] text-white">
+                          RAG-MCP Prompt Reduction: -{ragMcpPlan.estimatedTokenReductionPct}%
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-indigo-800">
+                        Active Tools ({ragMcpPlan.selectedMcpTools.length}/{ragMcpPlan.totalCatalogTools}):{' '}
+                        <code className="font-mono">{ragMcpPlan.selectedMcpTools.join(', ')}</code> — {ragMcpPlan.reasoning}
+                      </p>
                     </div>
                   )}
                   {decomposedRag && (

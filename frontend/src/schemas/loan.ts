@@ -21,6 +21,8 @@ export const LoanSchema = z.object({
   status: LoanStatusSchema,
   request_notes: z.string().default(''),
   is_anonymized: z.boolean().optional(),
+  recalled_at: z.string().nullable().optional(),
+  recall_due_date: z.string().nullable().optional(),
   created_at: z.string().min(10).optional(),
 });
 

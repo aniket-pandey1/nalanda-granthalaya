@@ -25,12 +25,17 @@ import {
 } from '../services/hardwareAndAuthApis.ts';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal.tsx';
 import { deriveShelfWayfindingLocation } from '../domain/phase7Discovery.ts';
+import {
+  decodeIso28560TagPayload,
+  encodeIso28560TagPayload,
+} from '../services/phase9StandardsApis.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { useI18n } from '../i18n/translations.ts';
 
 interface KioskPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
+  ncipEndpointUrl?: string;
   onKioskCheckout: (memberCode: string, copyBarcode: string) => Promise<Loan>;
   onCheckoutEquipment: (equipmentId: string) => Promise<void>;
   onSignEquipmentWaiver?: (
@@ -51,6 +56,7 @@ interface KioskPageProps {
 export function KioskPage({
   snapshot,
   currentMember,
+  ncipEndpointUrl,
   onKioskCheckout,
   onCheckoutEquipment,
   onSignEquipmentWaiver,
@@ -73,6 +79,8 @@ export function KioskPage({
   const [makerJobTitle, setMakerJobTitle] = useState('');
   const [makerMinutes, setMakerMinutes] = useState(45);
   const [makerGrams, setMakerGrams] = useState(22);
+  const [rfidBarcode, setRfidBarcode] = useState('9781449373320-01');
+  const [rfidSecured, setRfidSecured] = useState(false);
 
   useEffect(() => {
     if (currentMember && !memberCode) {
@@ -663,6 +671,55 @@ export function KioskPage({
             <pre className="mt-2 overflow-x-auto rounded-lg bg-black/50 p-2.5 font-mono text-[10px] text-emerald-300">
               {sip2PayloadPreview}
             </pre>
+
+            {(() => {
+              const encodedRfid = encodeIso28560TagPayload({
+                itemId: rfidBarcode,
+                afiSecured: rfidSecured,
+              });
+              const decodedRfid = decodeIso28560TagPayload(encodedRfid.payloadHex);
+              return (
+                <div className="mt-3 space-y-2 border-t border-stone-800 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-emerald-300">
+                      ISO 28560-2 HF RFID Tag &amp; AFI Security Encoder
+                    </span>
+                    {ncipEndpointUrl && (
+                      <a
+                        href={`${ncipEndpointUrl}?service=LookupItem&itemId=${encodeURIComponent(rfidBarcode)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded border border-amber-400/40 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-900/40"
+                      >
+                        Test NISO Z39.83 NCIP
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <input
+                      value={rfidBarcode}
+                      onChange={(e) => setRfidBarcode(e.target.value)}
+                      placeholder="Item barcode"
+                      className="flex-1 rounded border border-stone-700 bg-stone-900 px-2 py-1 font-mono text-stone-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setRfidSecured((v) => !v)}
+                      className={`rounded px-2.5 py-1 font-semibold ${
+                        rfidSecured
+                          ? 'bg-amber-500 text-stone-950'
+                          : 'bg-emerald-600 text-white'
+                      }`}
+                    >
+                      AFI: 0x{encodedRfid.afiByteHex} ({encodedRfid.afiState})
+                    </button>
+                  </div>
+                  <p className="truncate font-mono text-[10px] text-stone-400">
+                    ISO 28560-2 Hex: {encodedRfid.payloadHex.slice(0, 44)}… → Decoded ISIL {decodedRfid.ownerIsil}
+                  </p>
+                </div>
+              );
+            })()}
           </section>
         </div>
       </div>

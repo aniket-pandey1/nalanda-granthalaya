@@ -39,6 +39,8 @@ import {
   exportCollectionToBibTeXBundle,
   exportCollectionToZoteroCsl,
 } from '../services/fairAndArchiveApis.ts';
+import { buildPatronConsentDefaults } from '../domain/phase9Governance.ts';
+import { buildPatronDataTakeoutJson } from '../services/phase9StandardsApis.ts';
 import { buildUpiPaymentUri, generateQrDataUrl } from '../services/barcodePrint.ts';
 import { lookupBookByIsbn } from '../services/isbnLookup.ts';
 import { parseGoodreadsExportCsv, type GoodreadsImportPreview } from '../services/goodreadsImport.ts';
@@ -110,6 +112,18 @@ interface PatronPortalPageProps {
   onLinkHouseholdMember?: (memberCode: string, role?: 'Adult' | 'Youth' | 'Minor') => Promise<unknown>;
   onRequestHomebound?: (input: { bookTitle: string; routeName?: string; notes?: string }) => Promise<unknown>;
   onRegisterPasskey?: (credId: string, rpId: string, deviceLabel: string) => Promise<unknown>;
+  onStageHoldFulfillment?: (
+    reservationId: string,
+    mode: 'Desk' | 'SmartLocker' | 'Curbside',
+    lockerCode?: string,
+    curbsideBay?: string
+  ) => Promise<unknown>;
+  onMarkCurbsideArrived?: (reservationId: string, bay?: string) => Promise<unknown>;
+  onSaveConsent?: (
+    purpose: 'email_alerts' | 'reading_history' | 'personalized_recs' | 'community_directory',
+    granted: boolean
+  ) => Promise<unknown>;
+  onExecuteDpdpErasure?: () => Promise<{ erasedLoans: number; erasedNotes: number }>;
 }
 
 const SHELF_META: Record<ReadingShelf, string> = {
@@ -141,6 +155,10 @@ export function PatronPortalPage({
   onLinkHouseholdMember,
   onRequestHomebound,
   onRegisterPasskey,
+  onStageHoldFulfillment,
+  onMarkCurbsideArrived,
+  onSaveConsent,
+  onExecuteDpdpErasure,
 }: PatronPortalPageProps) {
   const { t, l, lang, setLang } = useI18n();
   const [fullName, setFullName] = useState('');
@@ -535,9 +553,14 @@ export function PatronPortalPage({
                         {loan.renewal_count} / {snapshot.library_settings.max_renewals}
                       </td>
                       <td className="px-3 py-2.5">
-                        <StatusBadge tone={loanStatusTone(loan.status)}>
-                          {loan.status}
-                        </StatusBadge>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <StatusBadge tone={loanStatusTone(loan.status)}>
+                            {loan.status}
+                          </StatusBadge>
+                          {loan.recalled_at && (
+                            <StatusBadge tone="rose">RECALLED</StatusBadge>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 text-right">
                         {loan.status === 'Pending' ? (
@@ -571,8 +594,8 @@ export function PatronPortalPage({
                             )}
                             <button
                               type="button"
-                              disabled={!renewCheck.eligible || busyId === loan.id}
-                              title={renewCheck.reasons.join(' ')}
+                              disabled={!renewCheck.eligible || Boolean(loan.recalled_at) || busyId === loan.id}
+                              title={loan.recalled_at ? 'Renewal blocked: priority recall active.' : renewCheck.reasons.join(' ')}
                               onClick={() =>
                                 runAction(
                                   loan.id,
@@ -677,13 +700,60 @@ export function PatronPortalPage({
                       </p>
                       <p className="mt-0.5 text-xs text-stone-600">
                         {res.status === 'ReadyForPickup'
-                          ? `Ready for pickup until ${res.expires_at?.slice(0, 16).replace('T', ' ')}`
+                          ? `Ready for pickup (${res.fulfillment_mode ?? 'Desk'}) until ${res.expires_at?.slice(0, 16).replace('T', ' ')}`
                           : res.is_frozen
                             ? `Vacation Hold Paused (Position #${pos > 0 ? pos : 1} preserved)`
                             : `Waitlist position: #${pos > 0 ? pos : 1}`}
                       </p>
+                      {res.fulfillment_mode === 'SmartLocker' && res.pickup_pin && (
+                        <p className="mt-1 inline-flex items-center gap-1.5 rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-900">
+                          Locker {res.locker_code ?? 'LKR-A04'} · OTP PIN: {res.pickup_pin}
+                        </p>
+                      )}
+                      {res.fulfillment_mode === 'Curbside' && (
+                        <p className="mt-1 text-[11px] font-semibold text-sky-900">
+                          Curbside {res.curbside_bay ?? 'Bay #1'}{' '}
+                          {res.curbside_arrived_at ? '· Patron Arrived (Staff Pulling)' : '· Ready for arrival ping'}
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {res.status === 'ReadyForPickup' && onStageHoldFulfillment && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAction(
+                                `locker-${res.id}`,
+                                async () => {
+                                  await onStageHoldFulfillment(res.id, 'SmartLocker', 'LKR-A04');
+                                },
+                                'Assigned 24/7 Smart Pickup Locker with OTP PIN!'
+                              )
+                            }
+                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                          >
+                            Route to Smart Locker
+                          </button>
+                          {onMarkCurbsideArrived && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void runAction(
+                                  `curbside-${res.id}`,
+                                  async () => {
+                                    await onMarkCurbsideArrived(res.id, 'Bay #1');
+                                  },
+                                  'Curbside Bay #1 arrival ping sent to desk!'
+                                )
+                              }
+                              className="rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                            >
+                              Curbside: I Arrived
+                            </button>
+                          )}
+                        </>
+                      )}
                       {res.is_frozen && <StatusBadge tone="slate">Frozen</StatusBadge>}
                       <StatusBadge tone={res.status === 'ReadyForPickup' ? 'emerald' : 'amber'}>
                         {res.status}
@@ -1100,6 +1170,68 @@ export function PatronPortalPage({
                 <BellRing className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
                 {alertsEnabled ? t('browserAlertsEnabled') : t('browserAlertsEnable')}
               </button>
+            </div>
+
+            {/* Phase 9: India DPDP Act §8(7) & GDPR Art. 17/20 Patron Data Sovereignty Vault */}
+            <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 text-xs space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold text-indigo-950">
+                  India DPDP Act §8(7) &amp; GDPR Art. 17/20 Privacy Sovereignty Vault
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerFileDownload(
+                        `nalanda-takeout-${currentMember.member_code.toLowerCase()}.json`,
+                        buildPatronDataTakeoutJson(currentMember, snapshot),
+                        'application/json'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-50"
+                  >
+                    <Download className="h-3 w-3" /> Download Data Takeout (.json)
+                  </button>
+                  {onExecuteDpdpErasure && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction(
+                          'dpdp-erasure',
+                          async () => {
+                            await onExecuteDpdpErasure();
+                          },
+                          'Executed DPDP §8(7) right-to-erasure: closed loans anonymized & reading notes purged.'
+                        )
+                      }
+                      className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-900 hover:bg-rose-100"
+                    >
+                      Erase Reading History (DPDP §8(7))
+                    </button>
+                  )}
+                </div>
+              </div>
+              {onSaveConsent && (
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {buildPatronConsentDefaults(currentMember).map((def) => {
+                    const saved = (snapshot.patron_consent_records ?? []).find(
+                      (c) => c.member_id === currentMember.id && c.purpose === def.purpose
+                    );
+                    const granted = saved ? saved.granted : def.granted;
+                    return (
+                      <label key={def.purpose} className="flex items-center gap-2 rounded-lg border border-indigo-200/70 bg-white px-2.5 py-1.5 text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={granted}
+                          onChange={(e) => void onSaveConsent(def.purpose, e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-stone-300"
+                        />
+                        <span className="text-stone-800">{def.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </form>
         </section>

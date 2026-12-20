@@ -926,6 +926,16 @@ function AppContent() {
                     ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/sru`
                     : undefined
                 }
+                iiifChangeDiscoveryUrl={
+                  getRuntimeSupabaseConfig()?.url
+                    ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/iiif-change-discovery`
+                    : undefined
+                }
+                mcpCatalogUrl={
+                  getRuntimeSupabaseConfig()?.url
+                    ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/mcp-catalog`
+                    : undefined
+                }
                 currentMember={currentMember}
                 bookmarkedBookIds={bookmarkedIds}
                 onFiltersChange={setFilters}
@@ -1118,6 +1128,23 @@ function AppContent() {
                   onRegisterPasskey={async (credId, rpId, deviceLabel) => {
                     await service.registerWebAuthnCredential(credId, rpId, deviceLabel);
                     await refreshAll();
+                  }}
+                  onStageHoldFulfillment={async (reservationId, mode, lockerCode, curbsideBay) => {
+                    await service.stageReservationFulfillment(reservationId, mode, lockerCode, curbsideBay);
+                    await refreshAll();
+                  }}
+                  onMarkCurbsideArrived={async (reservationId, bay) => {
+                    await service.markCurbsideArrived(reservationId, bay);
+                    await refreshAll();
+                  }}
+                  onSaveConsent={async (purpose, granted) => {
+                    await service.savePatronConsent(purpose, granted);
+                    await refreshAll();
+                  }}
+                  onExecuteDpdpErasure={async () => {
+                    const res = await service.executeDpdpErasure();
+                    await refreshAll();
+                    return res;
                   }}
                 />
               </Suspense>
@@ -1419,6 +1446,22 @@ function AppContent() {
                     await service.createAcquisitionClaim(input);
                     await refreshAll();
                   }}
+                  onStageHoldFulfillment={async (reservationId, mode, lockerCode, curbsideBay) => {
+                    await service.stageReservationFulfillment(reservationId, mode, lockerCode, curbsideBay);
+                    await refreshAll();
+                  }}
+                  onIssueItemRecall={async (loanId, reason) => {
+                    await service.issueItemRecall(loanId, reason);
+                    await refreshAll();
+                  }}
+                  onRecordCirculationOverride={async (input) => {
+                    await service.recordCirculationOverride(input);
+                    await refreshAll();
+                  }}
+                  onUpdateReadingRoomCallStatus={async (id, status, tableAssignment) => {
+                    await service.updateReadingRoomCallStatus(id, status, tableAssignment);
+                    await refreshAll();
+                  }}
                 />
               </Suspense>
             )}
@@ -1432,6 +1475,11 @@ function AppContent() {
                 <KioskPage
                   snapshot={snapshot}
                   currentMember={currentMember}
+                  ncipEndpointUrl={
+                    getRuntimeSupabaseConfig()?.url
+                      ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/ncip`
+                      : undefined
+                  }
                   onKioskCheckout={async (memberCode, copyBarcode) => {
                     const loan = await service.kioskCheckout(memberCode, copyBarcode);
                     await refreshAll();
@@ -1520,6 +1568,14 @@ function AppContent() {
                   }}
                   onRequestEmbargoAccess={async (input) => {
                     await service.requestEmbargoedRepositoryAccess(input);
+                    await refreshAll();
+                  }}
+                  onPublishRepositoryVersion={async (input) => {
+                    await service.publishRepositoryVersion(input);
+                    await refreshAll();
+                  }}
+                  onUpdateRepositoryRetraction={async (id, status, noticeUrl) => {
+                    await service.updateRepositoryRetractionStatus(id, status, noticeUrl);
                     await refreshAll();
                   }}
                   onSubmitRepositoryItem={async (input) => {
@@ -1781,6 +1837,24 @@ function AppContent() {
             return saved;
           }}
           onOpenKnowledgeGraph={(item) => setKnowledgeGraphTarget(item)}
+          onRequestReadingRoomCall={async (input) => {
+            await service.createReadingRoomCall(input);
+            await refreshAll();
+          }}
+          onIssueItemRecall={async (loanId, reason) => {
+            await service.issueItemRecall(loanId, reason);
+            await refreshAll();
+          }}
+          activeBookLoanId={
+            selectedEnrichedBook
+              ? (snapshot?.loans.find(
+                  (l) =>
+                    l.book_id === selectedEnrichedBook.book.id &&
+                    (l.status === 'Active' || l.status === 'Overdue') &&
+                    l.member_id !== currentMember?.id
+                )?.id ?? null)
+              : null
+          }
           onEditBook={(item) => {
             setBookFormPrefill(null);
             setPendingSuggestionId(null);

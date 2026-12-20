@@ -1,0 +1,22 @@
+# Nalanda Library (nalanda-granthalaya)
+
+> Open-access serverless Library Management System & Institutional Repository built on React, PostgreSQL (`pgvector`), and public interoperability APIs.
+
+## Live Application
+- Web SPA: https://aniket-pandey1.github.io/nalanda-granthalaya/
+- Repository: https://github.com/aniket-pandey1/nalanda-granthalaya
+
+## Public Machine-Readable Discovery & Preservation Endpoints
+- **Model Context Protocol (`MCP` JSON-RPC 2.0)**: `POST https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/mcp-catalog` (`tools/list`, `tools/call`: `search_catalog`, `check_availability`, `cite_verified_work`, `search_repository`)
+- **OPDS 1.2 Atom XML Feed**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/opds`
+- **OPDS 2.0 JSON Catalog (EPUB Accessibility 1.1)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/opds-v2`
+- **Library of Congress SRU 2.0 / CQL & ZeeRex Explain**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/sru?operation=explain`
+- **OAI-PMH 2.0 Metadata Harvester**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/oai-pmh?verb=Identify`
+- **IIIF Presentation API v3.0 Manifests**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-manifest`
+- **IIIF Change Discovery API v1.0 (`OrderedCollection`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-change-discovery`
+- **RFC 9264 FAIR Signposting Level 2**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/signposting`
+- **NISO Z39.83 (`NCIP` v2.0 Bridge)**: `POST https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/ncip`
+
+## Governance & Citation Verification
+- Zero patron PII is ever exposed through public endpoints.
+- AI Discovery uses grounded hybrid RRF (`BM25` + 384-dim `pgvector` + Multi-Hop Knowledge GraphRAG) and verifies DOIs against Crossref, Retraction Watch, and Software Heritage (`SWHID`).

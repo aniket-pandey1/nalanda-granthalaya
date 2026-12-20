@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 interface BadgeProps {
-  tone?: 'emerald' | 'amber' | 'rose' | 'slate' | 'sky';
+  tone?: 'emerald' | 'amber' | 'rose' | 'slate' | 'sky' | 'indigo';
   children: ReactNode;
 }
 
@@ -11,6 +11,7 @@ const TONE_CLASSES: Record<NonNullable<BadgeProps['tone']>, string> = {
   rose: 'bg-rose-50 text-rose-900 border-rose-200/80 shadow-[0_1px_2px_rgba(136,19,55,0.05)]',
   slate: 'bg-stone-100 text-stone-800 border-stone-200/90',
   sky: 'bg-sky-50 text-sky-900 border-sky-200/80 shadow-[0_1px_2px_rgba(12,74,110,0.05)]',
+  indigo: 'bg-indigo-50 text-indigo-900 border-indigo-200/80 shadow-[0_1px_2px_rgba(49,46,129,0.06)]',
 };
 
 export function StatusBadge({ tone = 'slate', children }: BadgeProps) {

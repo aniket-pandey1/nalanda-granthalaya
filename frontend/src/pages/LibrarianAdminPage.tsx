@@ -298,6 +298,25 @@ interface LibrarianAdminPageProps {
     claimNumber: string;
     edifactMessage: string;
   }) => Promise<unknown>;
+  onStageHoldFulfillment?: (
+    reservationId: string,
+    mode: 'Desk' | 'SmartLocker' | 'Curbside',
+    lockerCode?: string,
+    curbsideBay?: string
+  ) => Promise<unknown>;
+  onIssueItemRecall?: (loanId: string, reason: string) => Promise<unknown>;
+  onRecordCirculationOverride?: (input: {
+    memberId?: string | null;
+    bookId?: string | null;
+    copyId?: string | null;
+    overrideCode: import('../schemas/index.ts').CirculationOverride['override_code'];
+    reason: string;
+  }) => Promise<unknown>;
+  onUpdateReadingRoomCallStatus?: (
+    id: string,
+    status: import('../schemas/index.ts').ReadingRoomCall['status'],
+    tableAssignment?: string
+  ) => Promise<unknown>;
 }
 
 export function LibrarianAdminPage({
@@ -355,6 +374,10 @@ export function LibrarianAdminPage({
   onReviewEmbargoRequest,
   onUpdateAppointmentStatus,
   onCreateAcquisitionClaim,
+  onStageHoldFulfillment,
+  onIssueItemRecall,
+  onRecordCirculationOverride,
+  onUpdateReadingRoomCallStatus,
 }: LibrarianAdminPageProps) {
   const { t, l } = useI18n();
   const [subTab, setSubTab] = useState<
@@ -408,6 +431,11 @@ export function LibrarianAdminPage({
   const [stocktakeWing, setStocktakeWing] = useState<string>('All Floors');
   const [stocktakeInput, setStocktakeInput] = useState('');
   const [scannedBarcodes, setScannedBarcodes] = useState<string[]>([]);
+
+  // Phase 9 Desk Override & Hold Fulfillment State
+  const [overrideCode, setOverrideCode] = useState<import('../schemas/index.ts').CirculationOverride['override_code']>('FACULTY_COURTESY');
+  const [overrideMemberId, setOverrideMemberId] = useState(snapshot.members[0]?.id ?? '');
+  const [overrideReason, setOverrideReason] = useState('');
   const [stocktakeAuditNotes, setStocktakeAuditNotes] = useState('');
   const [receiptFineTarget, setReceiptFineTarget] = useState<Fine | null>(null);
   const [upiPreviewFine, setUpiPreviewFine] = useState<{ fine: Fine; qrUrl: string } | null>(null);
@@ -763,6 +791,7 @@ export function LibrarianAdminPage({
             onSaveNoticeTemplate={onSaveNoticeTemplate}
             onReviewEmbargoRequest={onReviewEmbargoRequest}
             onUpdateAppointmentStatus={onUpdateAppointmentStatus}
+            onUpdateReadingRoomCallStatus={onUpdateReadingRoomCallStatus}
           />
         </Suspense>
       )}
@@ -1035,6 +1064,163 @@ export function LibrarianAdminPage({
               </div>
             )}
           </section>
+
+          {/* Phase 9: Curbside / Smart Locker Staging, Recalls & Koha Bug 9762 Circulation Overrides */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
+              <h2 className="text-base font-semibold text-stone-900">
+                Smart Locker / Curbside Staging &amp; Priority Recalls
+              </h2>
+              <div className="space-y-2 text-xs">
+                {snapshot.reservations
+                  .filter((r) => r.status === 'ReadyForPickup')
+                  .slice(0, 4)
+                  .map((res) => (
+                    <div key={res.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 p-2.5">
+                      <span>
+                        <strong>{bookMap.get(res.book_id)?.title ?? res.book_id}</strong> ·{' '}
+                        <span className="font-mono">{res.fulfillment_mode ?? 'Desk'}</span>
+                        {res.pickup_pin ? ` (PIN ${res.pickup_pin})` : ''}
+                        {res.curbside_arrived_at ? ' · Patron Parked!' : ''}
+                      </span>
+                      {onStageHoldFulfillment && (
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAction(
+                                async () => {
+                                  await onStageHoldFulfillment(res.id, 'SmartLocker', 'LKR-A04');
+                                },
+                                'Staged hold into Smart Locker LKR-A04!'
+                              )
+                            }
+                            className="rounded bg-emerald-800 px-2 py-0.5 font-semibold text-white"
+                          >
+                            Locker PIN
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAction(
+                                async () => {
+                                  await onStageHoldFulfillment(res.id, 'Curbside', undefined, 'Bay #1');
+                                },
+                                'Staged hold for Curbside Bay #1.'
+                              )
+                            }
+                            className="rounded border border-sky-300 bg-sky-50 px-2 py-0.5 font-semibold text-sky-900"
+                          >
+                            Curbside
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                {snapshot.loans
+                  .filter((l) => l.status === 'Active' || l.status === 'Overdue')
+                  .slice(0, 3)
+                  .map((loan) => (
+                    <div key={loan.id} className="flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 p-2.5">
+                      <span className="truncate">
+                        {bookMap.get(loan.book_id)?.title ?? loan.book_id} · Due {loan.due_date}
+                      </span>
+                      {onIssueItemRecall && !loan.recalled_at ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAction(
+                              async () => {
+                                await onIssueItemRecall(loan.id, 'Desk high-demand priority recall');
+                              },
+                              'Issued item recall & updated shortened due date.'
+                            )
+                          }
+                          className="shrink-0 rounded border border-rose-300 bg-rose-50 px-2 py-0.5 font-semibold text-rose-900"
+                        >
+                          Recall Loan
+                        </button>
+                      ) : loan.recalled_at ? (
+                        <StatusBadge tone="rose">Recalled</StatusBadge>
+                      ) : null}
+                    </div>
+                  ))}
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
+              <h2 className="text-base font-semibold text-stone-900">
+                Circulation Restriction Overrides (Koha Bug 9762 · {(snapshot.circulation_overrides ?? []).length})
+              </h2>
+              {onRecordCirculationOverride && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!overrideReason.trim()) return;
+                    handleAction(async () => {
+                      await onRecordCirculationOverride({
+                        memberId: overrideMemberId || null,
+                        overrideCode,
+                        reason: overrideReason,
+                      });
+                      setOverrideReason('');
+                    }, 'Logged structured circulation restriction override!');
+                  }}
+                  className="space-y-2 text-xs"
+                >
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={overrideCode}
+                      onChange={(e) =>
+                        setOverrideCode(
+                          e.target.value as import('../schemas/index.ts').CirculationOverride['override_code']
+                        )
+                      }
+                      className="rounded-lg border border-stone-300 px-2 py-1.5"
+                    >
+                      <option value="FACULTY_COURTESY">FACULTY_COURTESY</option>
+                      <option value="DEBT_WAIVER_PENDING">DEBT_WAIVER_PENDING</option>
+                      <option value="COURSE_RESERVE_EXCEPTION">COURSE_RESERVE_EXCEPTION</option>
+                      <option value="GUARDIAN_CONSENT">GUARDIAN_CONSENT</option>
+                      <option value="MANUAL_DESK_DISCRETION">MANUAL_DESK_DISCRETION</option>
+                    </select>
+                    <select
+                      value={overrideMemberId}
+                      onChange={(e) => setOverrideMemberId(e.target.value)}
+                      className="rounded-lg border border-stone-300 px-2 py-1.5"
+                    >
+                      {snapshot.members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.full_name} ({m.member_code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      required
+                      value={overrideReason}
+                      onChange={(e) => setOverrideReason(e.target.value)}
+                      placeholder="Mandatory exception audit rationale (min 6 chars)..."
+                      className="flex-1 rounded-lg border border-stone-300 px-2.5 py-1.5"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-stone-900 px-3 py-1.5 font-semibold text-white hover:bg-stone-800"
+                    >
+                      Log Override
+                    </button>
+                  </div>
+                </form>
+              )}
+              {(snapshot.circulation_overrides ?? []).slice(0, 3).map((ov) => (
+                <div key={ov.id} className="flex items-center justify-between rounded-lg bg-stone-50 px-2.5 py-1.5 text-[11px]">
+                  <span className="font-mono font-bold text-amber-900">{ov.override_code}</span>
+                  <span className="truncate text-stone-700">{ov.reason}</span>
+                </div>
+              ))}
+            </section>
+          </div>
         </div>
       )}
 

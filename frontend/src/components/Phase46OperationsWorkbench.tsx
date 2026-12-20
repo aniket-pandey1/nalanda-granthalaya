@@ -32,6 +32,7 @@ import { reconcileOcrWithCatalog, runBrowserTesseractOcr } from '../services/ocr
 import { buildEscPosPlainPreview, printViaWebUsb } from '../services/hardwareAndAuthApis.ts';
 import { assessPreservationFormatRisk } from '../domain/phase8Governance.ts';
 import { renderNoticeTemplate } from '../services/phase8StandardsApis.ts';
+import { buildOcflObjectPackage, validateOcflInventoryJson } from '../services/phase9StandardsApis.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -134,6 +135,11 @@ interface Phase46OperationsWorkbenchProps {
     id: string,
     status: 'Scheduled' | 'Completed' | 'Cancelled'
   ) => Promise<unknown>;
+  onUpdateReadingRoomCallStatus?: (
+    id: string,
+    status: import('../schemas/index.ts').ReadingRoomCall['status'],
+    tableAssignment?: string
+  ) => Promise<unknown>;
 }
 
 export function Phase46OperationsWorkbench({
@@ -158,6 +164,7 @@ export function Phase46OperationsWorkbench({
   onSaveNoticeTemplate,
   onReviewEmbargoRequest,
   onUpdateAppointmentStatus,
+  onUpdateReadingRoomCallStatus,
 }: Phase46OperationsWorkbenchProps) {
   const [section, setSection] = useState<'consortia' | 'cataloging_ocr' | 'erm_sushi' | 'preservation_archival' | 'ref_webqa_guides' | 'cal_notices_trace'>('consortia');
   const [holDate, setHolDate] = useState('2027-01-26');
@@ -380,6 +387,44 @@ export function Phase46OperationsWorkbench({
                 <pre className="font-mono text-[10px]">{lastTransitSlip}</pre>
               </div>
             )}
+            <div className="space-y-2 border-t border-stone-100 pt-3">
+              <p className="text-xs font-bold text-stone-800">
+                Closed-Stack Reading Room Call Slips ({(snapshot.reading_room_calls ?? []).length}) — Aeon / FOLIO Reading Room
+              </p>
+              {(snapshot.reading_room_calls ?? []).slice(0, 4).map((rc) => (
+                <div key={rc.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-stone-50 px-2.5 py-1.5 text-[11px]">
+                  <span>
+                    <strong>{rc.member_name}</strong> · Call {rc.call_number} ({rc.table_assignment}) · <StatusBadge tone="sky">{rc.status}</StatusBadge>
+                  </span>
+                  {onUpdateReadingRoomCallStatus && rc.status !== 'ReturnedToVault' && (
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateReadingRoomCallStatus(rc.id, 'InReadingRoom', 'Table R-2').then(() =>
+                            setToast(`Checked call slip ${rc.call_number} into Reading Room Table R-2.`)
+                          )
+                        }
+                        className="rounded bg-emerald-800 px-2 py-0.5 font-semibold text-white"
+                      >
+                        Seat Table R-2
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateReadingRoomCallStatus(rc.id, 'ReturnedToVault').then(() =>
+                            setToast(`Returned ${rc.call_number} safely to closed vault.`)
+                          )
+                        }
+                        className="rounded border border-stone-300 bg-white px-2 py-0.5 font-semibold text-stone-800"
+                      >
+                        Vault Return
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           </section>
 
           <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
@@ -767,6 +812,23 @@ export function Phase46OperationsWorkbench({
                 className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-stone-50 px-3 py-1.5 font-semibold text-stone-900 hover:bg-stone-100"
               >
                 <Archive className="h-3.5 w-3.5" /> Export BagIt (.zip)
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const pkg = await buildOcflObjectPackage({
+                    objectId: 'nalanda-catalog-preservation',
+                    title: 'Nalanda Catalog & PREMIS Master Snapshot',
+                    filename: 'catalog-inventory.json',
+                    content: JSON.stringify({ books: snapshot.books, premis: snapshot.premis_events ?? [] }, null, 2),
+                  });
+                  const check = validateOcflInventoryJson(pkg.inventoryJson);
+                  triggerFileDownload('nalanda-ocfl-v1.1.zip', pkg.zipBytes, 'application/zip');
+                  setToast(`Exported OCFL v1.1 package (${check.valid ? 'Validated SHA-512 inventory' : check.errors.join(', ')})!`);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 font-semibold text-indigo-900 hover:bg-indigo-100"
+              >
+                <Archive className="h-3.5 w-3.5" /> Export OCFL v1.1 (.zip)
               </button>
             </div>
             {(snapshot.preservation_objects ?? []).map((po) => (

@@ -22,6 +22,7 @@ import {
   buildEdifactOrderOrClaimMessage,
   identifyClaimableOrdersAndIssues,
 } from '../services/phase8StandardsApis.ts';
+import { simulateUnsubBigDealAnalysis } from '../domain/phase9Governance.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -122,6 +123,10 @@ export function AcquisitionsOperationsPanel({
   const [exSubtitle, setExSubtitle] = useState('');
   const [exDesc, setExDesc] = useState('');
   const [exBookId, setExBookId] = useState(snapshot.books[0]?.id ?? '');
+
+  // Unsub Big-Deal simulator state
+  const [bundleAnnualCost, setBundleAnnualCost] = useState(420000);
+  const [illUnitCost, setIllUnitCost] = useState(320);
 
   useEffect(() => {
     void listQueuedOfflineActions().then((all) =>
@@ -689,6 +694,82 @@ export function AcquisitionsOperationsPanel({
           </form>
         </section>
       </div>
+
+      {/* Phase 9: OurResearch Unsub Big-Deal Unbundling & Cost-Per-Paid-Use Simulator */}
+      {(() => {
+        const sim = simulateUnsubBigDealAnalysis({
+          bundleAnnualCostInr: bundleAnnualCost,
+          illUnitCostInr: illUnitCost,
+          journals: (snapshot.counter_usage_reports ?? []).length > 0
+            ? (snapshot.counter_usage_reports ?? []).slice(0, 4).map((rep, idx) => ({
+                issn: `2456-000${idx + 1}`,
+                title: rep.title || rep.package_name || `Subscribed Package #${idx + 1}`,
+                annualDownloads: rep.request_count || 120,
+                openAccessSharePct: 38 + idx * 8,
+                postTerminationAccessPct: 45,
+                aLaCartePriceInr: 72000 + idx * 14000,
+              }))
+            : [
+                { issn: '0011-3891', title: 'Current Science', annualDownloads: 640, openAccessSharePct: 62, postTerminationAccessPct: 70, aLaCartePriceInr: 45000 },
+                { issn: '0012-9976', title: 'Economic & Political Weekly', annualDownloads: 280, openAccessSharePct: 24, postTerminationAccessPct: 50, aLaCartePriceInr: 135000 },
+              ],
+        });
+        return (
+          <section className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5 shadow-2xs text-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-indigo-950">
+                  OurResearch Unsub — Journal Package Big-Deal Unbundling Simulator
+                </h2>
+                <p className="text-[11px] text-indigo-800">
+                  Models COUNTER R5.1 demand vs % Open Access, Post-Termination Access (PTA), and DELNET ILL costs.
+                </p>
+              </div>
+              <StatusBadge tone="emerald">
+                Est. Savings: {snapshot.library_settings.currency} {sim.netAnnualSavingsInr.toLocaleString()} ({sim.savingsPct}%)
+              </StatusBadge>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <label className="flex items-center gap-1.5 font-semibold text-stone-700">
+                Bundle Renewal (INR):
+                <input
+                  type="number"
+                  value={bundleAnnualCost}
+                  onChange={(e) => setBundleAnnualCost(Math.max(10000, Number(e.target.value) || 0))}
+                  className="w-28 rounded border border-stone-300 bg-white px-2 py-1 font-mono"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 font-semibold text-stone-700">
+                ILL Cost / Article (INR):
+                <input
+                  type="number"
+                  value={illUnitCost}
+                  onChange={(e) => setIllUnitCost(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-20 rounded border border-stone-300 bg-white px-2 py-1 font-mono"
+                />
+              </label>
+              <span className="self-center font-semibold text-emerald-900">
+                Instant Coverage Retained: {sim.instantAccessCoveragePct}%
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {sim.decisions.map((d) => (
+                <div key={d.issn} className="flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-white p-2.5">
+                  <div className="min-w-0">
+                    <p className="truncate font-bold text-stone-900">{d.title}</p>
+                    <p className="text-[10px] text-stone-600">
+                      Paid Uses: {d.paidUsesRemaining} · CPPU: {snapshot.library_settings.currency} {d.costPerPaidUseInr} · OA {d.openAccessSharePct}%
+                    </p>
+                  </div>
+                  <StatusBadge tone={d.recommendation === 'Keep Individually' ? 'emerald' : 'amber'}>
+                    {d.recommendation}
+                  </StatusBadge>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
     </div>
   );
 }

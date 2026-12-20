@@ -16,6 +16,10 @@ import {
   computeTurnoverDemandForecast,
 } from '../domain/collectionAnalytics.ts';
 import {
+  evaluateGreenLibraryMetrics,
+  evaluatePortfolioAccessibilityCompliance,
+} from '../domain/phase9Governance.ts';
+import {
   LibrarySettingsSchema,
   type LibrarySettings,
   type Member,
@@ -567,6 +571,72 @@ export function AnalyticsDashboardPage({
                     ))}
                   </div>
                 </section>
+
+                {/* Phase 9: IFLA ENSULIB Green Library Scorecard & EPUB A11y 1.1 Portfolio Audit */}
+                {(() => {
+                  const green = evaluateGreenLibraryMetrics(snapshot);
+                  const a11yAudit = evaluatePortfolioAccessibilityCompliance(snapshot.books);
+                  return (
+                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                      <section className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5 shadow-sm space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h2 className="text-base font-semibold text-emerald-950">
+                            IFLA ENSULIB Green Library Sustainability Scorecard
+                          </h2>
+                          <StatusBadge tone="emerald">Grade {green.greenGrade}</StatusBadge>
+                        </div>
+                        <div className="grid grid-cols-3 gap-3 text-xs">
+                          <div className="rounded-xl border border-emerald-200 bg-white p-3">
+                            <p className="text-stone-500">CO₂e Avoided</p>
+                            <p className="mt-0.5 text-lg font-bold text-emerald-900">
+                              {green.co2KgAvoided} kg
+                            </p>
+                          </div>
+                          <div className="rounded-xl border border-emerald-200 bg-white p-3">
+                            <p className="text-stone-500">Paper Conserved</p>
+                            <p className="mt-0.5 text-lg font-bold text-stone-900">
+                              {green.paperSheetsConserved} sheets
+                            </p>
+                          </div>
+                          <div className="rounded-xl border border-emerald-200 bg-white p-3">
+                            <p className="text-stone-500">Shared Reuses</p>
+                            <p className="mt-0.5 text-lg font-bold text-stone-900">
+                              {green.physicalSharedCheckouts + green.digitalAndCdlReads}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px]">
+                          {green.sdgAlignment.map((sdg) => (
+                            <span key={sdg} className="rounded-full bg-white px-2 py-0.5 font-semibold text-emerald-900 border border-emerald-200">
+                              {sdg}
+                            </span>
+                          ))}
+                        </div>
+                      </section>
+
+                      <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h2 className="text-base font-semibold text-stone-900">
+                            EPUB Accessibility 1.1 · EAA 2025 &amp; ADA Title II Audit
+                          </h2>
+                          <StatusBadge tone={a11yAudit.eaaDeadlineReady ? 'emerald' : 'amber'}>
+                            {a11yAudit.readinessPct}% Ready ({a11yAudit.compliantCount}/{a11yAudit.totalTitles})
+                          </StatusBadge>
+                        </div>
+                        <div className="max-h-40 space-y-1.5 overflow-y-auto text-xs">
+                          {a11yAudit.rows.slice(0, 6).map((row) => (
+                            <div key={row.bookId} className="flex items-center justify-between gap-2 rounded-lg bg-stone-50 px-2.5 py-1.5">
+                              <span className="truncate font-medium text-stone-800">{row.title}</span>
+                              <StatusBadge tone={row.severity === 'Compliant' ? 'emerald' : row.severity === 'Warning' ? 'amber' : 'rose'}>
+                                {row.score}% · {row.severity}
+                              </StatusBadge>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })()}

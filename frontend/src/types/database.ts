@@ -12,6 +12,7 @@ import type {
   BookSuggestion,
   CdlLoan,
   ChallengeEntry,
+  CirculationOverride,
   ClubDiscussion,
   CoarNotification,
   Copy,
@@ -30,6 +31,7 @@ import type {
   FiscalBudget,
   HomeboundDelivery,
   IllRequest,
+  ItemRecall,
   KbartHolding,
   LibrarianAppointment,
   LibraryEvent,
@@ -43,6 +45,7 @@ import type {
   NoticeTemplate,
   OralHistory,
   PatronBookNote,
+  PatronConsentRecord,
   PatronNotification,
   PremisEvent,
   PreservationObject,
@@ -50,6 +53,7 @@ import type {
   ReadingChallenge,
   ReadingListItem,
   ReadingLog,
+  ReadingRoomCall,
   ReferenceTicket,
   RepositoryAccessRequest,
   RepositoryItem,
@@ -412,6 +416,26 @@ export interface Database {
         Row: AiProvenanceTelemetry;
         Insert: Omit<AiProvenanceTelemetry, 'id' | 'created_at'> & { id?: string };
         Update: never;
+      };
+      item_recalls: {
+        Row: ItemRecall;
+        Insert: Omit<ItemRecall, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ItemRecall, 'id' | 'created_at'>>;
+      };
+      reading_room_calls: {
+        Row: ReadingRoomCall;
+        Insert: Omit<ReadingRoomCall, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ReadingRoomCall, 'id' | 'created_at'>>;
+      };
+      circulation_overrides: {
+        Row: CirculationOverride;
+        Insert: Omit<CirculationOverride, 'id' | 'created_at'> & { id?: string };
+        Update: never;
+      };
+      patron_consent_records: {
+        Row: PatronConsentRecord;
+        Insert: Omit<PatronConsentRecord, 'id' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<PatronConsentRecord, 'id'>>;
       };
     };
   };

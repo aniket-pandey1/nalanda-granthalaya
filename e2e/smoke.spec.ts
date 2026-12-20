@@ -21,6 +21,7 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
 
     // Catalog hero, unclipped navbar at 1280px, and search toolbar
     await expect(page.getByRole('heading', { name: /Discover the Collection/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /\/llms\.txt/i })).toBeVisible();
     await expect(page.getByRole('banner').getByRole('button', { name: /Admin Login/i })).toBeInViewport();
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
@@ -76,13 +77,14 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     await page.getByRole('button', { name: /1-on-1 Appointments/i }).click();
     await expect(page.getByText(/Service-Point Holiday & Closure Calendar/i)).toBeVisible();
 
-    // Navigate to Self-Kiosk & verify Seed Library + Makerspace Queue
+    // Navigate to Self-Kiosk & verify Seed Library + Makerspace Queue + ISO 28560-2 RFID Encoder
     await page.getByRole('button', { name: /Self-Kiosk/i }).first().click();
     await expect(page.getByRole('heading', { name: /Self-Checkout Touch Kiosk/i })).toBeVisible();
     await expect(page.getByText(/Community Heirloom Seed Library/i)).toBeVisible();
     await expect(page.getByRole('heading', { name: /Makerspace Queue & Filament Estimator/i })).toBeVisible();
+    await expect(page.getByText(/ISO 28560-2 HF RFID Tag & AFI Security Encoder/i)).toBeVisible();
 
-    // Navigate to Academic Commons & verify RO-Crate, Signposting, OHMS, Archival EAD3 & OpenCitations
+    // Navigate to Academic Commons & verify RO-Crate, Signposting, OHMS, Archival EAD3, OpenCitations & Phase 9 Retraction/Policy
     await page.getByRole('button', { name: /Academic Commons/i }).first().click();
     await expect(page.getByRole('heading', { name: /Academic Commons, Course Reserves & Theses/i })).toBeVisible();
     await page.getByRole('button', { name: /Theses & Exam Bank/i }).click();
@@ -91,6 +93,8 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     await expect(page.getByRole('button', { name: /DataCite 4\.5 XML/i }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /METS XML/i }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /F-UJI FAIR:/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Retraction Watch/i }).first()).toBeVisible();
+    await expect(page.getByText(/Jisc Open Policy Finder/i)).toBeVisible();
     await page.getByRole('button', { name: /Oral History OHMS/i }).click();
     await expect(page.getByText(/OHMS Bidirectional Index Chapters/i)).toBeVisible();
     await page.getByRole('button', { name: /Archival EAD3/i }).click();

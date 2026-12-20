@@ -518,6 +518,12 @@ export interface RepositoryItem {
   }>;
   tk_labels?: string[];
   swhid?: string;
+  concept_doi?: string;
+  version_number?: number;
+  parent_item_id?: string | null;
+  version_notes?: string;
+  retraction_status?: 'Clear' | 'Retracted' | 'Correction' | 'ExpressionOfConcern';
+  retraction_notice_url?: string;
   created_at: string;
 }
 
@@ -879,6 +885,60 @@ export interface AiProvenanceTelemetry {
   created_at: string;
 }
 
+export interface ItemRecall {
+  id: string;
+  book_id: string;
+  copy_id: string;
+  loan_id: string;
+  requested_by: string | null;
+  status: 'Active' | 'Fulfilled' | 'Cancelled';
+  original_due_date: string | null;
+  shortened_due_date: string | null;
+  notes: string;
+  created_at: string;
+}
+
+export interface ReadingRoomCall {
+  id: string;
+  member_id: string;
+  member_name: string;
+  book_id: string | null;
+  archival_node_id: string | null;
+  call_number: string;
+  table_assignment: string;
+  status: 'Requested' | 'Paged' | 'InReadingRoom' | 'ReturnedToVault' | 'Cancelled';
+  purpose: string;
+  scheduled_date: string;
+  checked_in_at: string | null;
+  returned_at: string | null;
+  created_at: string;
+}
+
+export interface CirculationOverride {
+  id: string;
+  staff_id: string | null;
+  member_id: string | null;
+  book_id: string | null;
+  copy_id: string | null;
+  override_code:
+    | 'DEBT_WAIVER_PENDING'
+    | 'FACULTY_COURTESY'
+    | 'COURSE_RESERVE_EXCEPTION'
+    | 'GUARDIAN_CONSENT'
+    | 'MANUAL_DESK_DISCRETION';
+  reason: string;
+  metadata_json?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface PatronConsentRecord {
+  id: string;
+  member_id: string;
+  purpose: 'email_alerts' | 'reading_history' | 'personalized_recs' | 'community_directory';
+  granted: boolean;
+  updated_at: string;
+}
+
 export interface CrewWeedingCandidate {
   book_id: string;
   title: string;
@@ -959,6 +1019,10 @@ export interface LibraryDatabase {
   acquisition_claims?: AcquisitionClaim[];
   repository_access_requests?: RepositoryAccessRequest[];
   ai_provenance_telemetry?: AiProvenanceTelemetry[];
+  item_recalls?: ItemRecall[];
+  reading_room_calls?: ReadingRoomCall[];
+  circulation_overrides?: CirculationOverride[];
+  patron_consent_records?: PatronConsentRecord[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];

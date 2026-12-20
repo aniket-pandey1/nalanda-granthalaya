@@ -39,11 +39,17 @@ import {
   buildRoCrate13JsonLd,
 } from '../services/fairAndArchiveApis.ts';
 import { evaluateFairMaturityScore } from '../domain/phase8Governance.ts';
+import { diffRepositoryRevisions } from '../domain/phase9Governance.ts';
 import {
   buildDataCite45Xml,
   buildMetsXmlPackage,
   verifyExternalCitationByDoiOrTitle,
 } from '../services/phase8StandardsApis.ts';
+import {
+  checkOpenPolicyFinderByIssnOrTitle,
+  checkRetractionAndUpdatesByDoi,
+  type OpenPolicyFinderResult,
+} from '../services/phase9StandardsApis.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { useI18n } from '../i18n/translations.ts';
 
@@ -97,6 +103,18 @@ interface AcademicCommonsPageProps {
     requesterEmail: string;
     justification: string;
   }) => Promise<unknown>;
+  onPublishRepositoryVersion?: (input: {
+    parentItemId: string;
+    newTitle?: string;
+    abstract: string;
+    versionNotes: string;
+    doi?: string;
+  }) => Promise<unknown>;
+  onUpdateRepositoryRetraction?: (
+    id: string,
+    status: 'Clear' | 'Retracted' | 'Correction' | 'ExpressionOfConcern',
+    noticeUrl: string
+  ) => Promise<unknown>;
   onSubmitRepositoryItem: (input: {
     title: string;
     itemType: RepositoryDocType;
@@ -139,6 +157,8 @@ export function AcademicCommonsPage({
   onIncrementRepoMetric,
   onDispatchCoarNotify,
   onRequestEmbargoAccess,
+  onPublishRepositoryVersion,
+  onUpdateRepositoryRetraction,
   onSubmitRepositoryItem,
   onReviewRepositoryItem,
   onSubmitIllRequest,
@@ -166,6 +186,12 @@ export function AcademicCommonsPage({
   const [citeVerifyStatus, setCiteVerifyStatus] = useState<Record<string, string>>({});
   const [embargoTargetId, setEmbargoTargetId] = useState<string | null>(null);
   const [embargoJustif, setEmbargoJustif] = useState('');
+  const [versionTargetId, setVersionTargetId] = useState<string | null>(null);
+  const [versionNotesDraft, setVersionNotesDraft] = useState('');
+  const [diffPairIds, setDiffPairIds] = useState<{ prevId: string; currId: string } | null>(null);
+  const [retractionNotes, setRetractionNotes] = useState<Record<string, string>>({});
+  const [policyQuery, setPolicyQuery] = useState('0011-3891');
+  const [policyResult, setPolicyResult] = useState<OpenPolicyFinderResult | null>(null);
   const ohAudioRef = useRef<HTMLAudioElement | null>(null);
   const [ohCurrentSec, setOhCurrentSec] = useState(0);
   const [ohEntityFilter, setOhEntityFilter] = useState('all');
@@ -521,7 +547,16 @@ export function AcademicCommonsPage({
                     >
                       {item.status}
                     </StatusBadge>
+                    <StatusBadge tone="indigo">v{item.version_number ?? 1}</StatusBadge>
+                    {item.retraction_status && item.retraction_status !== 'Clear' && (
+                      <StatusBadge tone="rose">{item.retraction_status}</StatusBadge>
+                    )}
                     <span className="font-mono text-stone-500">{item.license}</span>
+                    {item.concept_doi && (
+                      <span className="font-mono text-[10px] text-emerald-800">
+                        Concept DOI: {item.concept_doi}
+                      </span>
+                    )}
                   </div>
                   <span className="font-mono text-stone-500">{item.publication_year}</span>
                 </div>
@@ -749,6 +784,49 @@ export function AcademicCommonsPage({
                     >
                       CiteCheck DOI
                     </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void checkRetractionAndUpdatesByDoi(item.doi).then(async (rep) => {
+                          setRetractionNotes((prev) => ({
+                            ...prev,
+                            [item.id]: `${rep.status} (${rep.source}): ${rep.summary}`,
+                          }));
+                          if (onUpdateRepositoryRetraction) {
+                            await onUpdateRepositoryRetraction(item.id, rep.status, rep.noticeUrl);
+                          }
+                        })
+                      }
+                      className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-900 hover:bg-rose-100"
+                    >
+                      Retraction Watch
+                    </button>
+                    {onPublishRepositoryVersion && currentMember && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVersionTargetId(versionTargetId === item.id ? null : item.id)
+                        }
+                        className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                      >
+                        Publish New Version
+                      </button>
+                    )}
+                    {item.parent_item_id && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDiffPairIds(
+                            diffPairIds?.currId === item.id
+                              ? null
+                              : { prevId: item.parent_item_id!, currId: item.id }
+                          )
+                        }
+                        className="rounded-md border border-purple-200 bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-900 hover:bg-purple-100"
+                      >
+                        Compare Revisions
+                      </button>
+                    )}
                     {onRequestEmbargoAccess && (
                       <button
                         type="button"
@@ -820,6 +898,65 @@ export function AcademicCommonsPage({
                     CheckIfExist Verification: {citeVerifyStatus[item.id]}
                   </p>
                 )}
+                {retractionNotes[item.id] && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-900">
+                    Retraction Watch Scan: {retractionNotes[item.id]}
+                  </p>
+                )}
+                {versionTargetId === item.id && onPublishRepositoryVersion && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!versionNotesDraft.trim()) return;
+                      void onPublishRepositoryVersion({
+                        parentItemId: item.id,
+                        abstract: item.abstract,
+                        versionNotes: versionNotesDraft.trim(),
+                      }).then(() => {
+                        setVersionNotesDraft('');
+                        setVersionTargetId(null);
+                        setFeedback({
+                          tone: 'ok',
+                          text: 'Published new repository version under parent Concept DOI!',
+                        });
+                      });
+                    }}
+                    className="mt-2 flex flex-wrap gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2 text-[11px]"
+                  >
+                    <input
+                      required
+                      value={versionNotesDraft}
+                      onChange={(e) => setVersionNotesDraft(e.target.value)}
+                      placeholder="Changelog note for v+1 (e.g. Updated benchmark dataset)..."
+                      className="flex-1 rounded border border-emerald-300 bg-white px-2.5 py-1"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded bg-emerald-900 px-3 py-1 font-semibold text-white hover:bg-emerald-800"
+                    >
+                      Mint Version
+                    </button>
+                  </form>
+                )}
+                {diffPairIds?.currId === item.id && (() => {
+                  const prevItem = repoItems.find((x) => x.id === diffPairIds.prevId);
+                  if (!prevItem) return null;
+                  const rows = diffRepositoryRevisions(prevItem, item);
+                  return (
+                    <div className="mt-2 rounded-xl border border-purple-200 bg-purple-50/50 p-2.5 text-[11px] space-y-1">
+                      <p className="font-bold text-purple-950">
+                        InvenioRDM v13 Compare Revisions (v{prevItem.version_number ?? 1} ↔ v{item.version_number ?? 1})
+                      </p>
+                      {rows.filter((r) => r.status !== 'Unchanged').map((r) => (
+                        <p key={r.field} className="text-stone-700">
+                          <strong>{r.label} ({r.status}):</strong>{' '}
+                          <span className="line-through text-rose-700">{r.previousValue.slice(0, 48)}</span> →{' '}
+                          <span className="text-emerald-900">{r.currentValue.slice(0, 48)}</span>
+                        </p>
+                      ))}
+                    </div>
+                  );
+                })()}
                 {embargoTargetId === item.id && onRequestEmbargoAccess && (
                   <form
                     onSubmit={(e) => {
@@ -867,6 +1004,40 @@ export function AcademicCommonsPage({
             <h2 className="text-base font-bold text-stone-900">
               Deposit Thesis, Preprint, or Exam Archive
             </h2>
+            <div className="mt-2.5 rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs space-y-2">
+              <p className="font-bold text-sky-950">
+                Jisc Open Policy Finder (ex-Sherpa Romeo) OA Self-Archiving Checker
+              </p>
+              <div className="flex gap-2">
+                <input
+                  value={policyQuery}
+                  onChange={(e) => setPolicyQuery(e.target.value)}
+                  placeholder="ISSN (e.g. 0011-3891) or journal name"
+                  className="flex-1 rounded border border-sky-200 bg-white px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    void checkOpenPolicyFinderByIssnOrTitle(policyQuery).then(setPolicyResult)
+                  }
+                  className="rounded bg-sky-900 px-3 py-1 font-semibold text-white hover:bg-sky-800"
+                >
+                  Check Policy
+                </button>
+              </div>
+              {policyResult && (
+                <div className="rounded-lg border border-sky-200 bg-white p-2 text-[11px] space-y-0.5">
+                  <p className="font-bold text-stone-900">
+                    {policyResult.journalTitle} · {policyResult.openAccessModel}
+                  </p>
+                  <p className="text-stone-700">
+                    Embargo: {policyResult.aamEmbargoMonths} mo · License: {policyResult.requiredLicense} ·{' '}
+                    {policyResult.planSCompliant ? 'Plan S / ANRF Compliant' : 'Green AAM Eligible'}
+                  </p>
+                  <p className="text-[10px] text-stone-500">{policyResult.summary}</p>
+                </div>
+              )}
+            </div>
             {!currentMember ? (
               <button
                 type="button"

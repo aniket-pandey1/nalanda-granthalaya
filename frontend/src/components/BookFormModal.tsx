@@ -29,6 +29,10 @@ import {
 import { uploadBookCover, uploadDigitalBookFile } from '../services/coverUpload.ts';
 import { searchLibraryOfCongressSru } from '../services/scholarlyEnrichment.ts';
 import { parseMarcXmlRecords } from '../services/bibliographicFormats.ts';
+import {
+  extractStructuredMetadataFromText,
+  type MoleExtractedBookMetadata,
+} from '../domain/phase9Governance.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import type { InitialCopiesSpec } from '../services/libraryService.ts';
 
@@ -114,6 +118,9 @@ export function BookFormModal({
   const [ebookUploadNote, setEbookUploadNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [moleOpen, setMoleOpen] = useState(false);
+  const [moleInput, setMoleInput] = useState('');
+  const [molePreview, setMolePreview] = useState<MoleExtractedBookMetadata | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -466,6 +473,13 @@ export function BookFormModal({
               >
                 Import LOC SRU
               </button>
+              <button
+                type="button"
+                onClick={() => setMoleOpen((v) => !v)}
+                className="rounded border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-900 hover:bg-indigo-100"
+              >
+                AI Schema Extract (MOLE)
+              </button>
               <label className="cursor-pointer rounded border border-stone-300 bg-white px-2 py-0.5 font-semibold text-stone-700 hover:bg-stone-100">
                 Paste/Load MARCXML
                 <input
@@ -574,6 +588,72 @@ export function BookFormModal({
                         {cand.source}
                       </span>
                     </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {moleOpen && (
+            <div className="mt-3 space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs">
+              <p className="font-bold text-indigo-950">
+                Bodleian (2026) &amp; KAUST MOLE Schema-Driven Metadata Extractor (Librarian Review Required)
+              </p>
+              <textarea
+                rows={3}
+                value={moleInput}
+                onChange={(e) => setMoleInput(e.target.value)}
+                placeholder="Paste publisher blurb, OCR title page, colophon, or BibTeX snippet..."
+                className="w-full rounded-lg border border-indigo-200 bg-white p-2 text-xs"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!moleInput.trim()) return;
+                    setMolePreview(extractStructuredMetadataFromText(moleInput));
+                  }}
+                  className="rounded-lg bg-indigo-900 px-3 py-1.5 font-semibold text-white hover:bg-indigo-800"
+                >
+                  Extract &amp; Score Confidence
+                </button>
+                {molePreview && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (molePreview.title) setTitle(molePreview.title);
+                      if (molePreview.authors.length > 0) setAuthorsText(molePreview.authors.join(', '));
+                      if (molePreview.isbn_13) setIsbn13(molePreview.isbn_13);
+                      if (molePreview.isbn_10) setIsbn10(molePreview.isbn_10);
+                      if (molePreview.publisher) setPublisher(molePreview.publisher);
+                      if (molePreview.pub_year) setPubYear(String(molePreview.pub_year));
+                      if (molePreview.call_number) setCallNumber(molePreview.call_number);
+                      if (molePreview.genres.length > 0) setGenresText(molePreview.genres.join(', '));
+                      setLanguage(molePreview.language);
+                      setFormat(molePreview.format_hint);
+                      setLookupSourceNote('Applied MOLE schema extraction — please verify fields before saving.');
+                    }}
+                    className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-950 hover:bg-emerald-100"
+                  >
+                    Apply Verified Candidates
+                  </button>
+                )}
+              </div>
+              {molePreview && (
+                <div className="flex flex-wrap gap-1.5 text-[10px]">
+                  {Object.entries(molePreview.confidence).map(([k, level]) => (
+                    <span
+                      key={k}
+                      className={`rounded-full px-2 py-0.5 font-semibold ${
+                        level === 'High'
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : level === 'Medium'
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-rose-100 text-rose-900'
+                      }`}
+                    >
+                      {k}: {level}
+                    </span>
                   ))}
                 </div>
               )}

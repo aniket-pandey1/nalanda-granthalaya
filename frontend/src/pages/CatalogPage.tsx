@@ -78,6 +78,8 @@ interface CatalogPageProps {
   opdsFeedUrl?: string;
   opds2FeedUrl?: string;
   sruEndpointUrl?: string;
+  iiifChangeDiscoveryUrl?: string;
+  mcpCatalogUrl?: string;
   currentMember: Member | null;
   bookmarkedBookIds: Set<string>;
   onFiltersChange: (next: CatalogFilterState) => void;
@@ -114,6 +116,8 @@ export function CatalogPage({
   opdsFeedUrl,
   opds2FeedUrl,
   sruEndpointUrl,
+  iiifChangeDiscoveryUrl,
+  mcpCatalogUrl,
   currentMember,
   bookmarkedBookIds,
   onFiltersChange,
@@ -186,14 +190,18 @@ export function CatalogPage({
   return (
     <div className="space-y-6">
       {/* Editorial Search Hero */}
-      <section className="overflow-hidden rounded-3xl border border-stone-200/90 bg-white shadow-sm">
-        <div className="relative overflow-hidden bg-gradient-to-br from-[#0d3b2b] via-[#134e3a] to-[#1d4d42] px-6 py-7 text-white sm:px-8 sm:py-8">
+      <section className="overflow-hidden rounded-3xl border border-stone-200/90 bg-white shadow-[0_8px_36px_-12px_rgba(6,78,59,0.12)]">
+        <div className="relative overflow-hidden bg-gradient-to-br from-[#082e22] via-[#114a37] to-[#1a4341] px-6 py-7 text-white sm:px-8 sm:py-8">
           <div
-            className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-amber-300/15 blur-3xl"
+            className="pointer-events-none absolute -right-16 -top-16 h-72 w-72 rounded-full bg-amber-300/20 blur-3xl"
             aria-hidden="true"
           />
           <div
-            className="pointer-events-none absolute -bottom-24 left-1/3 h-48 w-72 rounded-full bg-emerald-400/10 blur-3xl"
+            className="pointer-events-none absolute -bottom-24 left-1/4 h-56 w-80 rounded-full bg-emerald-400/15 blur-3xl"
+            aria-hidden="true"
+          />
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-amber-300/40 to-transparent"
             aria-hidden="true"
           />
 
@@ -252,6 +260,37 @@ export function CatalogPage({
                   SRU 2.0 XML
                 </a>
               )}
+              {iiifChangeDiscoveryUrl && (
+                <a
+                  href={iiifChangeDiscoveryUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+                >
+                  <Rss className="h-3.5 w-3.5 text-teal-200" aria-hidden="true" />
+                  IIIF Activity
+                </a>
+              )}
+              {mcpCatalogUrl && (
+                <a
+                  href={mcpCatalogUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-200" aria-hidden="true" />
+                  MCP API
+                </a>
+              )}
+              <a
+                href={`${import.meta.env.BASE_URL}llms.txt`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-stone-200" aria-hidden="true" />
+                /llms.txt
+              </a>
               <button
                 type="button"
                 onClick={() => setShowIflaAiCard((v) => !v)}
@@ -1274,8 +1313,12 @@ export function CatalogPage({
             return (
               <article
                 key={book.id}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-2xs transition duration-200 hover:-translate-y-1 hover:border-emerald-700/40 hover:shadow-xl hover:shadow-emerald-950/10"
+                className="nalanda-card group relative flex flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-2xs hover:border-emerald-700/45"
               >
+                <div
+                  className="h-1 w-full bg-gradient-to-r from-emerald-800 via-teal-600 to-amber-500 opacity-75 transition-opacity group-hover:opacity-100"
+                  aria-hidden="true"
+                />
                 <span className="Z3988 hidden" title={buildCoinsTitleAttr(book)} aria-hidden="true" />
                 <div className="relative flex gap-4 p-4">
                   <button

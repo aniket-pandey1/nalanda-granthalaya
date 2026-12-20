@@ -51,6 +51,7 @@ import {
   LOCAL_CONTEXTS_LABELS,
   buildMementoArchiveUrl,
 } from '../services/fairAndArchiveApis.ts';
+import { buildBookAccessibilityJsonLd } from '../services/phase9StandardsApis.ts';
 import { DigitalReaderModal } from './DigitalReaderModal.tsx';
 import { ShelfMapModal } from './ShelfMapModal.tsx';
 
@@ -103,6 +104,15 @@ interface BookDetailModalProps {
     visibility: 'Private' | 'Public';
   }) => Promise<WebAnnotation>;
   onOpenKnowledgeGraph?: (item: EnrichedBook) => void;
+  onRequestReadingRoomCall?: (input: {
+    bookId?: string | null;
+    archivalNodeId?: string | null;
+    callNumber: string;
+    purpose: string;
+    scheduledDate: string;
+  }) => Promise<unknown>;
+  onIssueItemRecall?: (loanId: string, reason: string) => Promise<unknown>;
+  activeBookLoanId?: string | null;
   onEditBook?: (item: EnrichedBook) => void;
   onOpenAuth: () => void;
 }
@@ -148,6 +158,9 @@ export function BookDetailModal({
   webAnnotations = [],
   onSaveWebAnnotation,
   onOpenKnowledgeGraph,
+  onRequestReadingRoomCall,
+  onIssueItemRecall,
+  activeBookLoanId = null,
   onEditBook,
   onOpenAuth,
 }: BookDetailModalProps) {
@@ -657,6 +670,19 @@ export function BookDetailModal({
                         Modes: {(book.a11y_schema.accessMode ?? ['textual']).join(', ')} · Hazards:{' '}
                         {(book.a11y_schema.accessibilityHazard ?? ['none']).join(', ')}
                       </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerFileDownload(
+                            `${book.id.slice(0, 8)}.a11y.jsonld`,
+                            buildBookAccessibilityJsonLd(book),
+                            'application/ld+json'
+                          )
+                        }
+                        className="mt-1 inline-flex items-center gap-1 rounded border border-emerald-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-50"
+                      >
+                        <Download className="h-2.5 w-2.5" /> A11y JSON-LD
+                      </button>
                     </div>
                   )}
                   {book.lrm_work_uri && (
@@ -822,6 +848,48 @@ export function BookDetailModal({
                             IIIF Presentation v3.0 Manifest
                           </a>
                         )}
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {onRequestReadingRoomCall && currentMember && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onRequestReadingRoomCall({
+                                  bookId: book.id,
+                                  callNumber: book.call_number,
+                                  purpose: `Closed-stack consultation for ${book.title}`,
+                                  scheduledDate: new Date().toISOString().slice(0, 10),
+                                }).then(() =>
+                                  setFeedback({
+                                    tone: 'ok',
+                                    text: 'Submitted Aeon/FOLIO Reading Room call slip!',
+                                  })
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2 py-1 text-[10px] font-semibold text-amber-950 hover:bg-amber-50"
+                            >
+                              Request Reading Room Call Slip
+                            </button>
+                          )}
+                          {onIssueItemRecall && activeBookLoanId && currentMember && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onIssueItemRecall(
+                                  activeBookLoanId,
+                                  `High-demand recall requested by ${currentMember.full_name}`
+                                ).then(() =>
+                                  setFeedback({
+                                    tone: 'ok',
+                                    text: 'Issued priority Item Recall (RETURN_RECALLED_ITEM)!',
+                                  })
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[10px] font-semibold text-rose-900 hover:bg-rose-100"
+                            >
+                              Recall Active Loan
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
