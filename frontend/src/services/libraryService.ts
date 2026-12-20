@@ -1,4 +1,6 @@
 import type {
+  AcquisitionClaim,
+  AiProvenanceTelemetry,
   AnonymousCirculationStat,
   AuditLogEntry,
   AuthorityTerm,
@@ -25,6 +27,7 @@ import type {
   DonationStatus,
   EquipmentItem,
   EquipmentLoan,
+  EquipmentMaintenanceLog,
   EquipmentWaiver,
   ErmLicense,
   EventRsvp,
@@ -36,16 +39,19 @@ import type {
   IllRequest,
   IllStatus,
   KbartHolding,
+  LibrarianAppointment,
   LibraryDatabase,
   LibraryEvent,
   LibraryEventType,
   LibraryExhibit,
+  LibraryHoliday,
   LibrarySettings,
   Loan,
   MakerspaceJob,
   MarcStagingBatch,
   Member,
   MemberRole,
+  NoticeTemplate,
   OralHistory,
   PatronBookNote,
   PatronNotification,
@@ -57,6 +63,7 @@ import type {
   ReadingLog,
   ReadingShelf,
   ReferenceTicket,
+  RepositoryAccessRequest,
   RepositoryDocType,
   RepositoryItem,
   RepositorySupplement,
@@ -182,6 +189,13 @@ export interface LibrarySnapshot {
   reference_tickets?: ReferenceTicket[];
   saved_searches?: SavedSearchAlert[];
   web_archive_qa?: WebArchiveQaEntry[];
+  library_holidays?: LibraryHoliday[];
+  equipment_maintenance_logs?: EquipmentMaintenanceLog[];
+  librarian_appointments?: LibrarianAppointment[];
+  notice_templates?: NoticeTemplate[];
+  acquisition_claims?: AcquisitionClaim[];
+  repository_access_requests?: RepositoryAccessRequest[];
+  ai_provenance_telemetry?: AiProvenanceTelemetry[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -699,6 +713,73 @@ export interface LibraryService {
   ): Promise<Course>;
   incrementRepoMetric(repositoryItemId: string, metric: 'views' | 'downloads'): Promise<void>;
   batchUpdateMemberStatus(memberIds: string[], status: Member['status']): Promise<number>;
+  saveLibraryHoliday(input: {
+    holidayDate: string;
+    title: string;
+    branch?: string;
+    isRecurringYearly?: boolean;
+    closedWeekday?: number | null;
+  }): Promise<LibraryHoliday>;
+  deleteLibraryHoliday(id: string): Promise<void>;
+  batchUpdateCopies(
+    copyIds: string[],
+    patch: {
+      branch?: string;
+      shelfLocation?: string;
+      status?: Copy['status'];
+      isFloating?: boolean;
+    }
+  ): Promise<number>;
+  logEquipmentMaintenance(input: {
+    equipmentId: string;
+    actionType: EquipmentMaintenanceLog['action_type'];
+    notes: string;
+    nextDueDate?: string | null;
+  }): Promise<EquipmentMaintenanceLog>;
+  bookLibrarianAppointment(input: {
+    librarianName: string;
+    topic: string;
+    appointmentDate: string;
+    slotTime: string;
+    notes?: string;
+  }): Promise<LibrarianAppointment>;
+  updateAppointmentStatus(
+    id: string,
+    status: LibrarianAppointment['status']
+  ): Promise<LibrarianAppointment>;
+  saveNoticeTemplate(input: {
+    templateKey: string;
+    subjectTemplate: string;
+    bodyTemplate: string;
+    channel?: NoticeTemplate['channel'];
+    isActive?: boolean;
+  }): Promise<NoticeTemplate>;
+  createAcquisitionClaim(input: {
+    targetType: AcquisitionClaim['target_type'];
+    targetId: string;
+    vendorId?: string | null;
+    claimNumber: string;
+    edifactMessage: string;
+  }): Promise<AcquisitionClaim>;
+  requestEmbargoedRepositoryAccess(input: {
+    repositoryItemId: string;
+    requesterName: string;
+    requesterEmail: string;
+    justification: string;
+  }): Promise<RepositoryAccessRequest>;
+  reviewRepositoryAccessRequest(
+    id: string,
+    status: RepositoryAccessRequest['status'],
+    reviewerNotes: string,
+    expiresAt?: string | null
+  ): Promise<RepositoryAccessRequest>;
+  logAiProvenanceEvent(input: {
+    eventType: AiProvenanceTelemetry['event_type'];
+    bookId?: string | null;
+    repositoryItemId?: string | null;
+    queryTopic: string;
+    verificationGrade?: string;
+  }): Promise<void>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -1083,6 +1164,21 @@ export class DemoLibraryService implements LibraryService {
         ? (this.db.saved_searches ?? []).filter((s) => s.member_id === actor.id)
         : [],
       web_archive_qa: this.db.web_archive_qa ?? [],
+      library_holidays: this.db.library_holidays ?? [],
+      equipment_maintenance_logs: actor ? (this.db.equipment_maintenance_logs ?? []) : [],
+      librarian_appointments: isStaff
+        ? (this.db.librarian_appointments ?? [])
+        : actor
+          ? (this.db.librarian_appointments ?? []).filter((a) => a.member_id === actor.id)
+          : [],
+      notice_templates: isStaff ? (this.db.notice_templates ?? []) : [],
+      acquisition_claims: isStaff ? (this.db.acquisition_claims ?? []) : [],
+      repository_access_requests: isStaff
+        ? (this.db.repository_access_requests ?? [])
+        : actor
+          ? (this.db.repository_access_requests ?? []).filter((r) => r.requester_id === actor.id)
+          : [],
+      ai_provenance_telemetry: this.db.ai_provenance_telemetry ?? [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -3728,6 +3824,269 @@ export class DemoLibraryService implements LibraryService {
     this.writeDb({ ...this.db, members: nextMembers });
     return updated;
   }
+
+  async saveLibraryHoliday(input: {
+    holidayDate: string;
+    title: string;
+    branch?: string;
+    isRecurringYearly?: boolean;
+    closedWeekday?: number | null;
+  }): Promise<LibraryHoliday> {
+    this.requireStaff();
+    const row: LibraryHoliday = {
+      id: generateUuid(),
+      holiday_date: input.holidayDate,
+      title: input.title.trim(),
+      branch: input.branch?.trim() || 'All',
+      is_recurring_yearly: Boolean(input.isRecurringYearly),
+      closed_weekday: input.closedWeekday ?? null,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      library_holidays: [row, ...(this.db.library_holidays ?? [])],
+    });
+    return row;
+  }
+
+  async deleteLibraryHoliday(id: string): Promise<void> {
+    this.requireStaff();
+    this.writeDb({
+      ...this.db,
+      library_holidays: (this.db.library_holidays ?? []).filter((h) => h.id !== id),
+    });
+  }
+
+  async batchUpdateCopies(
+    copyIds: string[],
+    patch: {
+      branch?: string;
+      shelfLocation?: string;
+      status?: Copy['status'];
+      isFloating?: boolean;
+    }
+  ): Promise<number> {
+    this.requireStaff();
+    const idSet = new Set(copyIds);
+    let updated = 0;
+    const nextCopies = this.db.copies.map((c) => {
+      if (!idSet.has(c.id)) return c;
+      updated += 1;
+      return {
+        ...c,
+        ...(patch.branch?.trim()
+          ? { branch: patch.branch.trim(), current_branch: patch.branch.trim() }
+          : {}),
+        ...(patch.shelfLocation?.trim() ? { shelf_location: patch.shelfLocation.trim() } : {}),
+        ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.isFloating !== undefined ? { is_floating: patch.isFloating } : {}),
+      };
+    });
+    this.writeDb({ ...this.db, copies: nextCopies });
+    return updated;
+  }
+
+  async logEquipmentMaintenance(input: {
+    equipmentId: string;
+    actionType: EquipmentMaintenanceLog['action_type'];
+    notes: string;
+    nextDueDate?: string | null;
+  }): Promise<EquipmentMaintenanceLog> {
+    const actor = this.requireStaff();
+    const now = new Date().toISOString();
+    const row: EquipmentMaintenanceLog = {
+      id: generateUuid(),
+      equipment_id: input.equipmentId,
+      performed_by: actor.full_name,
+      action_type: input.actionType,
+      notes: input.notes.trim(),
+      next_due_date: input.nextDueDate ?? null,
+      performed_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      equipment_maintenance_logs: [row, ...(this.db.equipment_maintenance_logs ?? [])],
+      equipment_items: (this.db.equipment_items ?? []).map((eq) =>
+        eq.id === input.equipmentId && input.nextDueDate
+          ? { ...eq, next_maintenance_due: input.nextDueDate }
+          : eq
+      ),
+    });
+    return row;
+  }
+
+  async bookLibrarianAppointment(input: {
+    librarianName: string;
+    topic: string;
+    appointmentDate: string;
+    slotTime: string;
+    notes?: string;
+  }): Promise<LibrarianAppointment> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to schedule a librarian appointment.');
+    const row: LibrarianAppointment = {
+      id: generateUuid(),
+      member_id: actor.id,
+      member_name: actor.full_name,
+      librarian_name: input.librarianName.trim() || 'Reference Desk Staff',
+      topic: input.topic.trim(),
+      appointment_date: input.appointmentDate,
+      slot_time: input.slotTime,
+      status: 'Scheduled',
+      notes: input.notes?.trim() ?? '',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      librarian_appointments: [row, ...(this.db.librarian_appointments ?? [])],
+    });
+    return row;
+  }
+
+  async updateAppointmentStatus(
+    id: string,
+    status: LibrarianAppointment['status']
+  ): Promise<LibrarianAppointment> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const target = (this.db.librarian_appointments ?? []).find((a) => a.id === id);
+    if (!target) throw new Error('Appointment not found.');
+    if (target.member_id !== actor.id && actor.role === 'patron') {
+      throw new Error('Only the booking patron or staff can update this appointment.');
+    }
+    const updated: LibrarianAppointment = { ...target, status };
+    this.writeDb({
+      ...this.db,
+      librarian_appointments: (this.db.librarian_appointments ?? []).map((a) =>
+        a.id === id ? updated : a
+      ),
+    });
+    return updated;
+  }
+
+  async saveNoticeTemplate(input: {
+    templateKey: string;
+    subjectTemplate: string;
+    bodyTemplate: string;
+    channel?: NoticeTemplate['channel'];
+    isActive?: boolean;
+  }): Promise<NoticeTemplate> {
+    this.requireStaff();
+    const existing = (this.db.notice_templates ?? []).find(
+      (t) => t.template_key === input.templateKey.trim()
+    );
+    const row: NoticeTemplate = {
+      id: existing?.id ?? generateUuid(),
+      template_key: input.templateKey.trim(),
+      subject_template: input.subjectTemplate.trim(),
+      body_template: input.bodyTemplate.trim(),
+      channel: input.channel ?? 'Email',
+      is_active: input.isActive ?? true,
+      updated_at: new Date().toISOString(),
+    };
+    const next = existing
+      ? (this.db.notice_templates ?? []).map((t) => (t.id === row.id ? row : t))
+      : [row, ...(this.db.notice_templates ?? [])];
+    this.writeDb({ ...this.db, notice_templates: next });
+    return row;
+  }
+
+  async createAcquisitionClaim(input: {
+    targetType: AcquisitionClaim['target_type'];
+    targetId: string;
+    vendorId?: string | null;
+    claimNumber: string;
+    edifactMessage: string;
+  }): Promise<AcquisitionClaim> {
+    this.requireStaff();
+    const row: AcquisitionClaim = {
+      id: generateUuid(),
+      target_type: input.targetType,
+      target_id: input.targetId,
+      vendor_id: input.vendorId ?? null,
+      claim_number: input.claimNumber.trim(),
+      edifact_message: input.edifactMessage,
+      status: 'Sent',
+      claimed_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      acquisition_claims: [row, ...(this.db.acquisition_claims ?? [])],
+    });
+    return row;
+  }
+
+  async requestEmbargoedRepositoryAccess(input: {
+    repositoryItemId: string;
+    requesterName: string;
+    requesterEmail: string;
+    justification: string;
+  }): Promise<RepositoryAccessRequest> {
+    const actor = this.currentMemberSync();
+    const row: RepositoryAccessRequest = {
+      id: generateUuid(),
+      repository_item_id: input.repositoryItemId,
+      requester_id: actor?.id ?? null,
+      requester_name: input.requesterName.trim() || actor?.full_name || 'Guest Researcher',
+      requester_email: input.requesterEmail.trim() || actor?.email || 'researcher@example.edu',
+      justification: input.justification.trim(),
+      status: 'Pending',
+      reviewer_notes: '',
+      expires_at: null,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      repository_access_requests: [row, ...(this.db.repository_access_requests ?? [])],
+    });
+    return row;
+  }
+
+  async reviewRepositoryAccessRequest(
+    id: string,
+    status: RepositoryAccessRequest['status'],
+    reviewerNotes: string,
+    expiresAt: string | null = null
+  ): Promise<RepositoryAccessRequest> {
+    this.requireStaff();
+    const target = (this.db.repository_access_requests ?? []).find((r) => r.id === id);
+    if (!target) throw new Error('Access request not found.');
+    const updated: RepositoryAccessRequest = {
+      ...target,
+      status,
+      reviewer_notes: reviewerNotes.trim(),
+      expires_at: expiresAt,
+    };
+    this.writeDb({
+      ...this.db,
+      repository_access_requests: (this.db.repository_access_requests ?? []).map((r) =>
+        r.id === id ? updated : r
+      ),
+    });
+    return updated;
+  }
+
+  async logAiProvenanceEvent(input: {
+    eventType: AiProvenanceTelemetry['event_type'];
+    bookId?: string | null;
+    repositoryItemId?: string | null;
+    queryTopic: string;
+    verificationGrade?: string;
+  }): Promise<void> {
+    const row: AiProvenanceTelemetry = {
+      id: generateUuid(),
+      event_type: input.eventType,
+      book_id: input.bookId ?? null,
+      repository_item_id: input.repositoryItemId ?? null,
+      query_topic: input.queryTopic.trim().slice(0, 140),
+      verification_grade: input.verificationGrade ?? 'Verified',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      ai_provenance_telemetry: [row, ...(this.db.ai_provenance_telemetry ?? [])].slice(0, 100),
+    });
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -3938,6 +4297,13 @@ export class SupabaseLibraryService implements LibraryService {
       ticketsRes,
       savedSearchRes,
       webArchiveQaRes,
+      holidaysRes,
+      equipMaintRes,
+      appointmentsRes,
+      noticeTemplatesRes,
+      acqClaimsRes,
+      repoAccessReqRes,
+      aiTelemetryRes,
     ] = await Promise.all([
       sb
         .from('books')
@@ -4025,6 +4391,13 @@ export class SupabaseLibraryService implements LibraryService {
       member ? sb.from('reference_tickets').select('*').order('created_at', { ascending: false }).limit(80) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('saved_searches').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
       sb.from('web_archive_qa').select('*').order('reviewed_at', { ascending: false }).limit(50),
+      sb.from('library_holidays').select('*').order('holiday_date', { ascending: true }),
+      member ? sb.from('equipment_maintenance_logs').select('*').order('performed_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('librarian_appointments').select('*').order('appointment_date', { ascending: true }).limit(60) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('notice_templates').select('*').order('template_key', { ascending: true }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('acquisition_claims').select('*').order('claimed_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('repository_access_requests').select('*').order('created_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
+      sb.from('ai_provenance_telemetry').select('*').order('created_at', { ascending: false }).limit(80),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -4116,6 +4489,13 @@ export class SupabaseLibraryService implements LibraryService {
       reference_tickets: ticketsRes.error ? [] : ((ticketsRes.data ?? []) as ReferenceTicket[]),
       saved_searches: savedSearchRes.error ? [] : ((savedSearchRes.data ?? []) as SavedSearchAlert[]),
       web_archive_qa: webArchiveQaRes.error ? [] : ((webArchiveQaRes.data ?? []) as WebArchiveQaEntry[]),
+      library_holidays: holidaysRes.error ? [] : ((holidaysRes.data ?? []) as LibraryHoliday[]),
+      equipment_maintenance_logs: equipMaintRes.error ? [] : ((equipMaintRes.data ?? []) as EquipmentMaintenanceLog[]),
+      librarian_appointments: appointmentsRes.error ? [] : ((appointmentsRes.data ?? []) as LibrarianAppointment[]),
+      notice_templates: noticeTemplatesRes.error ? [] : ((noticeTemplatesRes.data ?? []) as NoticeTemplate[]),
+      acquisition_claims: acqClaimsRes.error ? [] : ((acqClaimsRes.data ?? []) as AcquisitionClaim[]),
+      repository_access_requests: repoAccessReqRes.error ? [] : ((repoAccessReqRes.data ?? []) as RepositoryAccessRequest[]),
+      ai_provenance_telemetry: aiTelemetryRes.error ? [] : ((aiTelemetryRes.data ?? []) as AiProvenanceTelemetry[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -6025,5 +6405,201 @@ export class SupabaseLibraryService implements LibraryService {
       .select('id');
     if (error) throw new Error(error.message);
     return (data ?? []).length;
+  }
+
+  async saveLibraryHoliday(input: {
+    holidayDate: string;
+    title: string;
+    branch?: string;
+    isRecurringYearly?: boolean;
+    closedWeekday?: number | null;
+  }): Promise<LibraryHoliday> {
+    return this.insertRow<LibraryHoliday>('library_holidays', {
+      holiday_date: input.holidayDate,
+      title: input.title.trim(),
+      branch: input.branch?.trim() || 'All',
+      is_recurring_yearly: Boolean(input.isRecurringYearly),
+      closed_weekday: input.closedWeekday ?? null,
+    });
+  }
+
+  async deleteLibraryHoliday(id: string): Promise<void> {
+    const sb = this.client();
+    const { error } = await sb.from('library_holidays').delete().eq('id', id);
+    if (error) throw new Error(error.message);
+  }
+
+  async batchUpdateCopies(
+    copyIds: string[],
+    patch: {
+      branch?: string;
+      shelfLocation?: string;
+      status?: Copy['status'];
+      isFloating?: boolean;
+    }
+  ): Promise<number> {
+    return this.callRpc<number>('batch_update_copies', {
+      p_copy_ids: copyIds,
+      p_branch: patch.branch?.trim() || null,
+      p_shelf_location: patch.shelfLocation?.trim() || null,
+      p_status: patch.status ?? null,
+      p_is_floating: patch.isFloating ?? null,
+    });
+  }
+
+  async logEquipmentMaintenance(input: {
+    equipmentId: string;
+    actionType: EquipmentMaintenanceLog['action_type'];
+    notes: string;
+    nextDueDate?: string | null;
+  }): Promise<EquipmentMaintenanceLog> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Staff sign in required.');
+    const row = await this.insertRow<EquipmentMaintenanceLog>('equipment_maintenance_logs', {
+      equipment_id: input.equipmentId,
+      performed_by: actor.full_name,
+      action_type: input.actionType,
+      notes: input.notes.trim(),
+      next_due_date: input.nextDueDate ?? null,
+    });
+    if (input.nextDueDate) {
+      await this.updateRowById<EquipmentItem>('equipment_items', input.equipmentId, {
+        next_maintenance_due: input.nextDueDate,
+      });
+    }
+    return row;
+  }
+
+  async bookLibrarianAppointment(input: {
+    librarianName: string;
+    topic: string;
+    appointmentDate: string;
+    slotTime: string;
+    notes?: string;
+  }): Promise<LibrarianAppointment> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to book a librarian appointment.');
+    return this.insertRow<LibrarianAppointment>('librarian_appointments', {
+      member_id: actor.id,
+      member_name: actor.full_name,
+      librarian_name: input.librarianName.trim() || 'Reference Desk Staff',
+      topic: input.topic.trim(),
+      appointment_date: input.appointmentDate,
+      slot_time: input.slotTime,
+      status: 'Scheduled',
+      notes: input.notes?.trim() ?? '',
+    });
+  }
+
+  async updateAppointmentStatus(
+    id: string,
+    status: LibrarianAppointment['status']
+  ): Promise<LibrarianAppointment> {
+    return this.updateRowById<LibrarianAppointment>('librarian_appointments', id, { status });
+  }
+
+  async saveNoticeTemplate(input: {
+    templateKey: string;
+    subjectTemplate: string;
+    bodyTemplate: string;
+    channel?: NoticeTemplate['channel'];
+    isActive?: boolean;
+  }): Promise<NoticeTemplate> {
+    const sb = this.client();
+    const { data, error } = await (sb.from('notice_templates') as unknown as {
+      upsert: (v: unknown, opts: { onConflict: string }) => {
+        select: () => { single: () => Promise<{ data: NoticeTemplate; error: { message: string } | null }> };
+      };
+    })
+      .upsert(
+        {
+          template_key: input.templateKey.trim(),
+          subject_template: input.subjectTemplate.trim(),
+          body_template: input.bodyTemplate.trim(),
+          channel: input.channel ?? 'Email',
+          is_active: input.isActive ?? true,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'template_key' }
+      )
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async createAcquisitionClaim(input: {
+    targetType: AcquisitionClaim['target_type'];
+    targetId: string;
+    vendorId?: string | null;
+    claimNumber: string;
+    edifactMessage: string;
+  }): Promise<AcquisitionClaim> {
+    return this.insertRow<AcquisitionClaim>('acquisition_claims', {
+      target_type: input.targetType,
+      target_id: input.targetId,
+      vendor_id: input.vendorId ?? null,
+      claim_number: input.claimNumber.trim(),
+      edifact_message: input.edifactMessage,
+      status: 'Sent',
+    });
+  }
+
+  async requestEmbargoedRepositoryAccess(input: {
+    repositoryItemId: string;
+    requesterName: string;
+    requesterEmail: string;
+    justification: string;
+  }): Promise<RepositoryAccessRequest> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to request restricted repository access.');
+    return this.insertRow<RepositoryAccessRequest>('repository_access_requests', {
+      repository_item_id: input.repositoryItemId,
+      requester_id: actor.id,
+      requester_name: input.requesterName.trim() || actor.full_name,
+      requester_email: input.requesterEmail.trim() || actor.email,
+      justification: input.justification.trim(),
+      status: 'Pending',
+      reviewer_notes: '',
+      expires_at: null,
+    });
+  }
+
+  async reviewRepositoryAccessRequest(
+    id: string,
+    status: RepositoryAccessRequest['status'],
+    reviewerNotes: string,
+    expiresAt: string | null = null
+  ): Promise<RepositoryAccessRequest> {
+    return this.updateRowById<RepositoryAccessRequest>('repository_access_requests', id, {
+      status,
+      reviewer_notes: reviewerNotes.trim(),
+      expires_at: expiresAt,
+    });
+  }
+
+  async logAiProvenanceEvent(input: {
+    eventType: AiProvenanceTelemetry['event_type'];
+    bookId?: string | null;
+    repositoryItemId?: string | null;
+    queryTopic: string;
+    verificationGrade?: string;
+  }): Promise<void> {
+    try {
+      const actor = await this.getCurrentMember();
+      if (!actor) return;
+      const sb = this.client();
+      await (sb.from('ai_provenance_telemetry') as unknown as {
+        insert: (v: unknown) => Promise<unknown>;
+      }).insert({
+        event_type: input.eventType,
+        book_id: input.bookId ?? null,
+        repository_item_id: input.repositoryItemId ?? null,
+        query_topic: input.queryTopic.trim().slice(0, 140),
+        verification_grade: input.verificationGrade ?? 'Verified',
+      });
+    } catch {
+      // Non-blocking provenance telemetry
+    }
   }
 }

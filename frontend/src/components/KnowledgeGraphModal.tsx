@@ -15,6 +15,10 @@ import {
   buildColdStartGraphPicks,
   redactSensitiveQueryPii,
 } from '../domain/phase7Discovery.ts';
+import {
+  verifyCitationClaimAgainstCatalog,
+  verifyRagGroundedCitations,
+} from '../domain/phase8Governance.ts';
 import type { AuthorityTerm, BookRelation, Loan } from '../schemas/index.ts';
 
 interface KnowledgeGraphModalProps {
@@ -406,9 +410,30 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                   </p>
                   {ragResult.citations.length > 0 && (
                     <div className="space-y-1.5 pt-1">
-                      <p className="font-semibold text-stone-700">Verified Source Citations:</p>
+                      {(() => {
+                        const guard = verifyRagGroundedCitations(
+                          ragResult.citations.map((c) => c.bookId),
+                          catalog
+                        );
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-stone-700">Verified Source Citations:</p>
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                              CiteGuard Grounded: {guard.faithfulnessScore}% ({guard.validIds.length}/{ragResult.citations.length})
+                            </span>
+                          </div>
+                        );
+                      })()}
                       {ragResult.citations.map((cit) => {
                         const found = catalog.find((c) => c.book.id === cit.bookId);
+                        const claimCheck = verifyCitationClaimAgainstCatalog(
+                          {
+                            title: cit.title,
+                            author: cit.authors[0],
+                            isbn: found?.book.isbn_13,
+                          },
+                          catalog
+                        );
                         return (
                           <button
                             key={cit.bookId}
@@ -425,7 +450,12 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                               <strong className="text-stone-900">{cit.title}</strong> ·{' '}
                               <span className="text-stone-500">{cit.callNumber}</span>
                             </span>
-                            <BookOpen className="ml-2 h-3.5 w-3.5 shrink-0 text-emerald-800" />
+                            <span className="ml-2 flex shrink-0 items-center gap-1.5">
+                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
+                                CiteCheck: {claimCheck.status}
+                              </span>
+                              <BookOpen className="h-3.5 w-3.5 text-emerald-800" />
+                            </span>
                           </button>
                         );
                       })}

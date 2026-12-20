@@ -17,6 +17,7 @@ import {
   checkHoldEligibility,
   checkRenewEligibility,
 } from './eligibility.ts';
+import { adjustDueDateForHolidays } from './phase8Governance.ts';
 
 export class CirculationError extends Error {
   constructor(message: string) {
@@ -134,7 +135,11 @@ export function checkoutCopy(
   }
 
   const checkoutDate = toISODate(nowIso);
-  const dueDate = addDays(checkoutDate, db.library_settings.loan_period_days);
+  const dueDate = adjustDueDateForHolidays(
+    addDays(checkoutDate, db.library_settings.loan_period_days),
+    copy.branch ?? 'All',
+    db.library_holidays ?? []
+  );
   const newLoan: Loan = {
     id: generateUuid(),
     copy_id: copy.id,
@@ -283,9 +288,14 @@ export function renewLoan(
   const currentDue = existing.due_date ?? today;
   const baseDate = currentDue > today ? currentDue : today;
 
+  const existingCopy = db.copies.find((c) => c.id === existing.copy_id);
   const updatedLoan: Loan = {
     ...existing,
-    due_date: addDays(baseDate, db.library_settings.loan_period_days),
+    due_date: adjustDueDateForHolidays(
+      addDays(baseDate, db.library_settings.loan_period_days),
+      existingCopy?.branch ?? 'All',
+      db.library_holidays ?? []
+    ),
     renewal_count: existing.renewal_count + 1,
     status: 'Active',
   };
@@ -405,7 +415,11 @@ export function approveBorrowRequest(
   }
 
   const checkoutDate = toISODate(nowIso);
-  const dueDate = addDays(checkoutDate, db.library_settings.loan_period_days);
+  const dueDate = adjustDueDateForHolidays(
+    addDays(checkoutDate, db.library_settings.loan_period_days),
+    copy.branch ?? 'All',
+    db.library_holidays ?? []
+  );
   const approvedLoan: Loan = {
     ...pending,
     copy_id: copy.id,

@@ -113,6 +113,12 @@ const KnowledgeGraphModal = lazy(() =>
   }))
 );
 
+const ConversationalAdvisorModal = lazy(() =>
+  import('./components/ConversationalAdvisorModal.tsx').then((m) => ({
+    default: m.ConversationalAdvisorModal,
+  }))
+);
+
 type NavTab = 'catalog' | 'patron' | 'community' | 'kiosk' | 'academic' | 'desk' | 'analytics' | 'auth';
 
 const THEME_STORAGE_KEY = 'nalanda_theme_v1';
@@ -253,6 +259,7 @@ function AppContent() {
   const [knowledgeGraphTarget, setKnowledgeGraphTarget] = useState<EnrichedBook | null | undefined>(
     undefined
   );
+  const [advisorModalOpen, setAdvisorModalOpen] = useState(false);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -914,11 +921,17 @@ function AppContent() {
                     ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/opds-v2`
                     : undefined
                 }
+                sruEndpointUrl={
+                  getRuntimeSupabaseConfig()?.url
+                    ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/sru`
+                    : undefined
+                }
                 currentMember={currentMember}
                 bookmarkedBookIds={bookmarkedIds}
                 onFiltersChange={setFilters}
                 onSelectBook={(item) => selectCatalogBook(item.book.id)}
                 onOpenKnowledgeGraph={(item) => setKnowledgeGraphTarget(item ?? null)}
+                onOpenConversationalAdvisor={() => setAdvisorModalOpen(true)}
                 onToggleBookmark={async (bookId) => {
                   if (!currentMember) {
                     openAuthPage('user', 'signin');
@@ -1127,6 +1140,16 @@ function AppContent() {
                   eventRsvpCounts={snapshot.event_rsvp_counts}
                   clubDiscussions={snapshot.club_discussions}
                   bookDonations={snapshot.book_donations}
+                  libraryHolidays={snapshot.library_holidays ?? []}
+                  appointments={snapshot.librarian_appointments ?? []}
+                  onBookAppointment={async (input) => {
+                    await service.bookLibrarianAppointment(input);
+                    await refreshAll();
+                  }}
+                  onUpdateAppointmentStatus={async (id, status) => {
+                    await service.updateAppointmentStatus(id, status);
+                    await refreshAll();
+                  }}
                   onLoadAvailability={(date) => service.loadSpaceAvailability(date)}
                   onBookSpace={async (input) => {
                     await service.bookStudySpace(input);
@@ -1363,6 +1386,39 @@ function AppContent() {
                     await refreshAll();
                     return count;
                   }}
+                  onBatchUpdateCopies={async (copyIds, patch) => {
+                    const count = await service.batchUpdateCopies(copyIds, patch);
+                    await refreshAll();
+                    return count;
+                  }}
+                  onSaveLibraryHoliday={async (input) => {
+                    await service.saveLibraryHoliday(input);
+                    await refreshAll();
+                  }}
+                  onDeleteLibraryHoliday={async (id) => {
+                    await service.deleteLibraryHoliday(id);
+                    await refreshAll();
+                  }}
+                  onLogEquipmentMaintenance={async (input) => {
+                    await service.logEquipmentMaintenance(input);
+                    await refreshAll();
+                  }}
+                  onSaveNoticeTemplate={async (input) => {
+                    await service.saveNoticeTemplate(input);
+                    await refreshAll();
+                  }}
+                  onReviewEmbargoRequest={async (id, status, reviewerNotes, expiresAt) => {
+                    await service.reviewRepositoryAccessRequest(id, status, reviewerNotes, expiresAt);
+                    await refreshAll();
+                  }}
+                  onUpdateAppointmentStatus={async (id, status) => {
+                    await service.updateAppointmentStatus(id, status);
+                    await refreshAll();
+                  }}
+                  onCreateAcquisitionClaim={async (input) => {
+                    await service.createAcquisitionClaim(input);
+                    await refreshAll();
+                  }}
                 />
               </Suspense>
             )}
@@ -1460,6 +1516,10 @@ function AppContent() {
                   }}
                   onDispatchCoarNotify={async (input) => {
                     await service.dispatchCoarNotifyOffer(input);
+                    await refreshAll();
+                  }}
+                  onRequestEmbargoAccess={async (input) => {
+                    await service.requestEmbargoedRepositoryAccess(input);
                     await refreshAll();
                   }}
                   onSubmitRepositoryItem={async (input) => {
@@ -1580,6 +1640,11 @@ function AppContent() {
           item={selectedEnrichedBook}
           relatedTitles={relatedTitles}
           allCatalog={localEngine?.getAll() ?? snapshot?.enrichedCatalog ?? []}
+          iiifManifestEndpointUrl={
+            getRuntimeSupabaseConfig()?.url
+              ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/iiif-manifest`
+              : undefined
+          }
           workSiblings={
             selectedEnrichedBook?.book.work_group_id
               ? (localEngine?.getAll() ?? []).filter(
@@ -1802,6 +1867,16 @@ function AppContent() {
             onClose={() => setKnowledgeGraphTarget(undefined)}
           />
         )}
+
+        <ConversationalAdvisorModal
+          isOpen={advisorModalOpen}
+          catalog={localEngine?.getAll() ?? snapshot?.enrichedCatalog ?? []}
+          onSelectBook={(item) => selectCatalogBook(item.book.id)}
+          onLogTelemetry={(ev) => {
+            void service.logAiProvenanceEvent(ev);
+          }}
+          onClose={() => setAdvisorModalOpen(false)}
+        />
       </Suspense>
 
       {/* Footer */}

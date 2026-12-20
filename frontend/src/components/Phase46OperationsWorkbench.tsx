@@ -30,6 +30,8 @@ import {
 } from '../services/openApisExtended.ts';
 import { reconcileOcrWithCatalog, runBrowserTesseractOcr } from '../services/ocrAndMedia.ts';
 import { buildEscPosPlainPreview, printViaWebUsb } from '../services/hardwareAndAuthApis.ts';
+import { assessPreservationFormatRisk } from '../domain/phase8Governance.ts';
+import { renderNoticeTemplate } from '../services/phase8StandardsApis.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -101,6 +103,37 @@ interface Phase46OperationsWorkbenchProps {
     linkHealth: 'Healthy' | 'Redirected' | 'Broken';
     qaNotes: string;
   }) => Promise<unknown>;
+  onSaveLibraryHoliday?: (input: {
+    holidayDate: string;
+    title: string;
+    branch?: string;
+    isRecurringYearly?: boolean;
+    closedWeekday?: number | null;
+  }) => Promise<unknown>;
+  onDeleteLibraryHoliday?: (id: string) => Promise<void>;
+  onLogEquipmentMaintenance?: (input: {
+    equipmentId: string;
+    actionType: import('../schemas/index.ts').EquipmentMaintenanceLog['action_type'];
+    notes: string;
+    nextDueDate?: string | null;
+  }) => Promise<unknown>;
+  onSaveNoticeTemplate?: (input: {
+    templateKey: string;
+    subjectTemplate: string;
+    bodyTemplate: string;
+    channel?: 'Email' | 'SMS' | 'InApp';
+    isActive?: boolean;
+  }) => Promise<unknown>;
+  onReviewEmbargoRequest?: (
+    id: string,
+    status: 'Pending' | 'Approved' | 'Declined',
+    reviewerNotes: string,
+    expiresAt?: string | null
+  ) => Promise<unknown>;
+  onUpdateAppointmentStatus?: (
+    id: string,
+    status: 'Scheduled' | 'Completed' | 'Cancelled'
+  ) => Promise<unknown>;
 }
 
 export function Phase46OperationsWorkbench({
@@ -119,8 +152,24 @@ export function Phase46OperationsWorkbench({
   onReplyReferenceTicket,
   onSaveSubjectGuide,
   onSaveWebArchiveQa,
+  onSaveLibraryHoliday,
+  onDeleteLibraryHoliday,
+  onLogEquipmentMaintenance,
+  onSaveNoticeTemplate,
+  onReviewEmbargoRequest,
+  onUpdateAppointmentStatus,
 }: Phase46OperationsWorkbenchProps) {
-  const [section, setSection] = useState<'consortia' | 'cataloging_ocr' | 'erm_sushi' | 'preservation_archival' | 'ref_webqa_guides'>('consortia');
+  const [section, setSection] = useState<'consortia' | 'cataloging_ocr' | 'erm_sushi' | 'preservation_archival' | 'ref_webqa_guides' | 'cal_notices_trace'>('consortia');
+  const [holDate, setHolDate] = useState('2027-01-26');
+  const [holTitle, setHolTitle] = useState('');
+  const [holBranch, setHolBranch] = useState('All');
+  const [tplKey, setTplKey] = useState('hold_ready');
+  const [tplSubject, setTplSubject] = useState('Hold Ready for Pickup: {{book_title}}');
+  const [tplBody, setTplBody] = useState('Dear {{patron_name}}, copy {{copy_code}} of "{{book_title}}" is held at {{branch}} Desk until {{expires_at}}.');
+  const [maintEquipId, setMaintEquipId] = useState(snapshot.equipment_items?.[0]?.id ?? '');
+  const [maintAction, setMaintAction] = useState<'Calibration' | 'Repair' | 'Cleaning' | 'SafetyCheck'>('Calibration');
+  const [maintNote, setMaintNote] = useState('');
+  const [maintNextDate, setMaintNextDate] = useState('2027-03-01');
   const [refReplyDrafts, setRefReplyDrafts] = useState<Record<string, string>>({});
   const [guideTitle, setGuideTitle] = useState('');
   const [guideSubject, setGuideSubject] = useState('Computer Science & Systems');
@@ -200,6 +249,7 @@ export function Phase46OperationsWorkbench({
               ['erm_sushi', 'ERM · KBART III · COUNTER R5.1'],
               ['preservation_archival', 'PREMIS · BagIt · OHMS · EAD3'],
               ['ref_webqa_guides', 'Reference · COAR · Web QA · Guides'],
+              ['cal_notices_trace', 'Calendars · Notices · TRACE · PRONOM'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -983,6 +1033,310 @@ export function Phase46OperationsWorkbench({
                 </div>
               </form>
             )}
+          </section>
+        </div>
+      )}
+
+      {/* SECTION 6: Phase 8 Holiday Calendar, Notice Templates, Embargo Requests, PRONOM & NISO TRACE */}
+      {section === 'cal_notices_trace' && (
+        <div className="grid gap-5 lg:grid-cols-12">
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h3 className="text-sm font-bold text-stone-900">
+              Holiday &amp; Branch Closure Calendar ({(snapshot.library_holidays ?? []).length})
+            </h3>
+            <div className="max-h-40 space-y-1.5 overflow-y-auto text-xs">
+              {(snapshot.library_holidays ?? []).map((h) => (
+                <div key={h.id} className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-1.5">
+                  <span>
+                    <strong className="font-mono">{h.holiday_date}</strong> · {h.title} ({h.branch})
+                  </span>
+                  {onDeleteLibraryHoliday && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onDeleteLibraryHoliday(h.id).then(() =>
+                          setToast(`Removed holiday "${h.title}".`)
+                        )
+                      }
+                      className="text-rose-700 underline"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            {onSaveLibraryHoliday && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!holTitle.trim()) return;
+                  void onSaveLibraryHoliday({
+                    holidayDate: holDate,
+                    title: holTitle.trim(),
+                    branch: holBranch.trim() || 'All',
+                    isRecurringYearly: false,
+                  }).then(() => {
+                    setHolTitle('');
+                    setToast('Added service-point holiday closure!');
+                  });
+                }}
+                className="flex flex-wrap gap-2 text-xs"
+              >
+                <input
+                  type="date"
+                  value={holDate}
+                  onChange={(e) => setHolDate(e.target.value)}
+                  className="rounded-lg border border-stone-300 px-2 py-1"
+                />
+                <input
+                  value={holTitle}
+                  onChange={(e) => setHolTitle(e.target.value)}
+                  placeholder="Holiday / Inventory Closure Title"
+                  className="flex-1 rounded-lg border border-stone-300 px-2.5 py-1"
+                />
+                <input
+                  value={holBranch}
+                  onChange={(e) => setHolBranch(e.target.value)}
+                  placeholder="Branch (All)"
+                  className="w-28 rounded-lg border border-stone-300 px-2 py-1"
+                />
+                <button type="submit" className="rounded-lg bg-emerald-900 px-3 py-1 font-semibold text-white">
+                  Add Closure
+                </button>
+              </form>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h3 className="text-sm font-bold text-stone-900">
+              Patron Notice Templates ({(snapshot.notice_templates ?? []).length})
+            </h3>
+            {onSaveNoticeTemplate && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void onSaveNoticeTemplate({
+                    templateKey: tplKey,
+                    subjectTemplate: tplSubject,
+                    bodyTemplate: tplBody,
+                  }).then(() => setToast(`Saved "${tplKey}" notice template!`));
+                }}
+                className="space-y-2 text-xs"
+              >
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    value={tplKey}
+                    onChange={(e) => setTplKey(e.target.value)}
+                    placeholder="template_key"
+                    className="rounded-lg border border-stone-300 px-2.5 py-1 font-mono"
+                  />
+                  <input
+                    value={tplSubject}
+                    onChange={(e) => setTplSubject(e.target.value)}
+                    placeholder="Subject template"
+                    className="rounded-lg border border-stone-300 px-2.5 py-1"
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  value={tplBody}
+                  onChange={(e) => setTplBody(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5"
+                />
+                <p className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-950">
+                  <strong>Preview:</strong>{' '}
+                  {renderNoticeTemplate(tplBody, {
+                    patron_name: 'Ananya Iyer',
+                    book_title: 'Effective Java',
+                    copy_code: 'COPY-1001',
+                    branch: 'Main Branch',
+                    expires_at: '2026-12-28 17:00',
+                    due_date: '2026-12-26',
+                  })}
+                </p>
+                <button type="submit" className="rounded-lg bg-stone-900 px-3 py-1 font-semibold text-white">
+                  Save Notice Template
+                </button>
+              </form>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h3 className="text-sm font-bold text-stone-900">
+              PRONOM Format Obsolescence Monitor ({(snapshot.preservation_objects ?? []).length})
+            </h3>
+            <div className="space-y-1.5 text-xs">
+              {(snapshot.preservation_objects ?? []).map((obj) => {
+                const risk = assessPreservationFormatRisk(obj);
+                return (
+                  <div key={obj.id} className="rounded-xl border border-stone-200 bg-stone-50 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-stone-900">{obj.object_label}</span>
+                      <div className="flex gap-1">
+                        <span className="rounded bg-stone-200 px-1.5 py-0.5 font-mono text-[10px]">{obj.pronom_puid || risk.puid}</span>
+                        <StatusBadge tone={risk.risk === 'Low' ? 'emerald' : risk.risk === 'Watch' ? 'amber' : 'rose'}>
+                          {risk.risk} Risk
+                        </StatusBadge>
+                      </div>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-stone-600">
+                      Target: <strong>{obj.normalization_target || risk.normalizationTarget}</strong> · {risk.notes}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            {onLogEquipmentMaintenance && (snapshot.equipment_items ?? []).length > 0 && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!maintEquipId) return;
+                  void onLogEquipmentMaintenance({
+                    equipmentId: maintEquipId,
+                    actionType: maintAction,
+                    notes: maintNote.trim() || 'Routine calibration & safety inspection',
+                    nextDueDate: maintNextDate || null,
+                  }).then(() => {
+                    setMaintNote('');
+                    setToast('Logged preventative equipment maintenance check!');
+                  });
+                }}
+                className="space-y-2 border-t border-stone-100 pt-2 text-xs"
+              >
+                <p className="font-bold text-stone-800">
+                  Equipment Calibration &amp; Repair Log ({(snapshot.equipment_maintenance_logs ?? []).length})
+                </p>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <select
+                    aria-label="Equipment asset"
+                    value={maintEquipId}
+                    onChange={(e) => setMaintEquipId(e.target.value)}
+                    className="rounded-lg border border-stone-300 px-2 py-1"
+                  >
+                    {(snapshot.equipment_items ?? []).map((eq) => (
+                      <option key={eq.id} value={eq.id}>
+                        {eq.asset_code} · {eq.name.slice(0, 22)}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Maintenance action"
+                    value={maintAction}
+                    onChange={(e) => setMaintAction(e.target.value as typeof maintAction)}
+                    className="rounded-lg border border-stone-300 px-2 py-1"
+                  >
+                    <option value="Calibration">Calibration</option>
+                    <option value="Repair">Repair</option>
+                    <option value="Cleaning">Cleaning</option>
+                    <option value="SafetyCheck">SafetyCheck</option>
+                  </select>
+                  <input
+                    type="date"
+                    value={maintNextDate}
+                    onChange={(e) => setMaintNextDate(e.target.value)}
+                    className="rounded-lg border border-stone-300 px-2 py-1"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    value={maintNote}
+                    onChange={(e) => setMaintNote(e.target.value)}
+                    placeholder="Service notes..."
+                    className="flex-1 rounded-lg border border-stone-300 px-2.5 py-1"
+                  />
+                  <button type="submit" className="rounded-lg bg-emerald-900 px-3 py-1 font-semibold text-white">
+                    Log Service
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h3 className="text-sm font-bold text-stone-900">
+              Embargo Access Queue ({(snapshot.repository_access_requests ?? []).length}) · NISO TRACE Telemetry ({(snapshot.ai_provenance_telemetry ?? []).length})
+            </h3>
+            <div className="space-y-2 text-xs">
+              {(snapshot.repository_access_requests ?? []).map((req) => (
+                <div key={req.id} className="rounded-xl border border-stone-200 bg-stone-50 p-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-stone-900">
+                      {req.requester_name} ({req.requester_email})
+                    </span>
+                    <StatusBadge tone={req.status === 'Approved' ? 'emerald' : req.status === 'Declined' ? 'rose' : 'amber'}>
+                      {req.status}
+                    </StatusBadge>
+                  </div>
+                  <p className="text-[11px] text-stone-600">{req.justification}</p>
+                  {req.status === 'Pending' && onReviewEmbargoRequest && (
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onReviewEmbargoRequest(
+                            req.id,
+                            'Approved',
+                            'Scoped research copy access approved for 14 days.',
+                            new Date(Date.now() + 14 * 86_400_000).toISOString()
+                          ).then(() => setToast('Approved repository access request!'))
+                        }
+                        className="rounded bg-emerald-800 px-2.5 py-0.5 font-semibold text-white"
+                      >
+                        Approve Copy Access
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onReviewEmbargoRequest(req.id, 'Declined', 'Insufficient institutional justification.')
+                            .then(() => setToast('Declined request.'))
+                        }
+                        className="rounded border border-rose-200 bg-rose-50 px-2.5 py-0.5 font-semibold text-rose-800"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              <div className="space-y-1 border-t border-stone-100 pt-2">
+                <p className="font-bold text-stone-800">
+                  1-on-1 Consultations ({(snapshot.librarian_appointments ?? []).length}) &amp; NISO TRACE Events
+                </p>
+                {(snapshot.librarian_appointments ?? []).slice(0, 3).map((ap) => (
+                  <div key={ap.id} className="flex items-center justify-between gap-2 rounded bg-stone-50 px-2.5 py-1 text-[11px]">
+                    <span>
+                      <strong>{ap.member_name}</strong> · {ap.topic} ({ap.appointment_date} {ap.slot_time})
+                    </span>
+                    {ap.status === 'Scheduled' && onUpdateAppointmentStatus ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateAppointmentStatus(ap.id, 'Completed').then(() =>
+                            setToast('Marked consultation completed.')
+                          )
+                        }
+                        className="rounded bg-emerald-800 px-2 py-0.5 font-semibold text-white"
+                      >
+                        Mark Done
+                      </button>
+                    ) : (
+                      <StatusBadge tone="slate">{ap.status}</StatusBadge>
+                    )}
+                  </div>
+                ))}
+                {(snapshot.ai_provenance_telemetry ?? []).slice(0, 4).map((ev) => (
+                  <div key={ev.id} className="flex items-center justify-between rounded bg-indigo-50/60 px-2.5 py-1 text-[11px]">
+                    <span className="truncate font-medium text-indigo-950">
+                      [{ev.event_type}] {ev.query_topic}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-indigo-800">{ev.verification_grade}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </section>
         </div>
       )}

@@ -1,4 +1,6 @@
 import type {
+  AcquisitionClaim,
+  AiProvenanceTelemetry,
   AnonymousCirculationStat,
   AuditLogEntry,
   AuthorityTerm,
@@ -19,6 +21,7 @@ import type {
   CourseReserveItem,
   EquipmentItem,
   EquipmentLoan,
+  EquipmentMaintenanceLog,
   EquipmentWaiver,
   ErmLicense,
   EventRsvp,
@@ -28,13 +31,16 @@ import type {
   HomeboundDelivery,
   IllRequest,
   KbartHolding,
+  LibrarianAppointment,
   LibraryEvent,
   LibraryExhibit,
+  LibraryHoliday,
   LibrarySettings,
   Loan,
   MakerspaceJob,
   MarcStagingBatch,
   Member,
+  NoticeTemplate,
   OralHistory,
   PatronBookNote,
   PatronNotification,
@@ -45,6 +51,7 @@ import type {
   ReadingListItem,
   ReadingLog,
   ReferenceTicket,
+  RepositoryAccessRequest,
   RepositoryItem,
   Reservation,
   SavedSearchAlert,
@@ -370,6 +377,41 @@ export interface Database {
         Row: WebArchiveQaEntry;
         Insert: Omit<WebArchiveQaEntry, 'id' | 'created_at'> & { id?: string };
         Update: Partial<Omit<WebArchiveQaEntry, 'id' | 'created_at'>>;
+      };
+      library_holidays: {
+        Row: LibraryHoliday;
+        Insert: Omit<LibraryHoliday, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<LibraryHoliday, 'id' | 'created_at'>>;
+      };
+      equipment_maintenance_logs: {
+        Row: EquipmentMaintenanceLog;
+        Insert: Omit<EquipmentMaintenanceLog, 'id' | 'performed_at'> & { id?: string };
+        Update: Partial<Omit<EquipmentMaintenanceLog, 'id' | 'performed_at'>>;
+      };
+      librarian_appointments: {
+        Row: LibrarianAppointment;
+        Insert: Omit<LibrarianAppointment, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<LibrarianAppointment, 'id' | 'created_at'>>;
+      };
+      notice_templates: {
+        Row: NoticeTemplate;
+        Insert: Omit<NoticeTemplate, 'id' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<NoticeTemplate, 'id' | 'updated_at'>>;
+      };
+      acquisition_claims: {
+        Row: AcquisitionClaim;
+        Insert: Omit<AcquisitionClaim, 'id' | 'claimed_at'> & { id?: string };
+        Update: Partial<Omit<AcquisitionClaim, 'id' | 'claimed_at'>>;
+      };
+      repository_access_requests: {
+        Row: RepositoryAccessRequest;
+        Insert: Omit<RepositoryAccessRequest, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<RepositoryAccessRequest, 'id' | 'created_at'>>;
+      };
+      ai_provenance_telemetry: {
+        Row: AiProvenanceTelemetry;
+        Insert: Omit<AiProvenanceTelemetry, 'id' | 'created_at'> & { id?: string };
+        Update: never;
       };
     };
   };

@@ -1,6 +1,7 @@
 import type {
   Fine,
   LibraryDatabase,
+  LibraryHoliday,
   LibrarySettings,
   Loan,
   PatronNotification,
@@ -12,6 +13,7 @@ import {
   toISODate,
 } from './dateUtils.ts';
 import { appendAudit, expireReadyHolds } from './circulation.ts';
+import { countOpenLateDays } from './phase8Governance.ts';
 
 export interface FineComputation {
   daysOverdue: number;
@@ -23,9 +25,18 @@ export function calculateFineAmount(
   dueDate: string,
   scanDate: string,
   settings: LibrarySettings,
-  replacementCost?: number | null
+  replacementCost?: number | null,
+  holidayCtx?: { branch?: string; holidays?: LibraryHoliday[] }
 ): FineComputation {
-  const daysOverdue = Math.max(0, diffDays(scanDate, dueDate));
+  const daysOverdue =
+    holidayCtx?.holidays && holidayCtx.holidays.length > 0
+      ? countOpenLateDays(
+          dueDate,
+          scanDate,
+          holidayCtx.branch ?? 'All',
+          holidayCtx.holidays
+        )
+      : Math.max(0, diffDays(scanDate, dueDate));
   const billableDays = Math.max(0, daysOverdue - settings.grace_period_days);
   const raw = roundCurrency(billableDays * settings.daily_fine_rate);
   const cap =
@@ -86,7 +97,8 @@ export function runDailyOverdueScan(
         dueDate,
         scanDate,
         workingDb.library_settings,
-        book?.replacement_cost
+        book?.replacement_cost,
+        { branch: copy?.branch ?? 'All', holidays: workingDb.library_holidays ?? [] }
       );
 
       if (amount > 0 && loan.member_id) {

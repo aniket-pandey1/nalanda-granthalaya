@@ -11,3 +11,4 @@ export * from './collectionAnalytics.ts';
 export * from './scholarlyIR.ts';
 export * from './transliteration.ts';
 export * from './phase7Discovery.ts';
+export * from './phase8Governance.ts';

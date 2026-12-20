@@ -245,6 +245,33 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     const functionsDir = path.resolve(migrationsDir, '../functions');
     expect(fs.existsSync(path.join(functionsDir, 'signposting/index.ts'))).toBe(true);
     expect(fs.existsSync(path.join(functionsDir, 'coar-notify/index.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(functionsDir, 'sru/index.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(functionsDir, 'iiif-manifest/index.ts'))).toBe(true);
+
+    const m18 = fs.readFileSync(
+      path.join(migrationsDir, '202612200018_phase8_enterprise_fair_ai.sql'),
+      'utf8',
+    );
+    for (const tbl of [
+      'library_holidays',
+      'equipment_maintenance_logs',
+      'librarian_appointments',
+      'notice_templates',
+      'acquisition_claims',
+      'repository_access_requests',
+      'ai_provenance_telemetry',
+    ]) {
+      expect(m18).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+    }
+    expect(m18).toContain('CREATE OR REPLACE FUNCTION public.batch_update_copies');
+
+    const m19 = fs.readFileSync(
+      path.join(migrationsDir, '202612200019_seed_phase8_data.sql'),
+      'utf8',
+    );
+    expect(m19).toContain('KIT-CLUB-01');
+    expect(m19).toContain('PASS-MUSEUM-01');
+    expect(m19).toContain('swh:1:dir:');
 
     // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
     const m13 = fs.readFileSync(

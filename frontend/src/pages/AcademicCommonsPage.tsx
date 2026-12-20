@@ -38,6 +38,12 @@ import {
   buildFairSignpostingLinkset,
   buildRoCrate13JsonLd,
 } from '../services/fairAndArchiveApis.ts';
+import { evaluateFairMaturityScore } from '../domain/phase8Governance.ts';
+import {
+  buildDataCite45Xml,
+  buildMetsXmlPackage,
+  verifyExternalCitationByDoiOrTitle,
+} from '../services/phase8StandardsApis.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { useI18n } from '../i18n/translations.ts';
 
@@ -85,6 +91,12 @@ interface AcademicCommonsPageProps {
     pattern?: string;
     payload: Record<string, unknown>;
   }) => Promise<unknown>;
+  onRequestEmbargoAccess?: (input: {
+    repositoryItemId: string;
+    requesterName: string;
+    requesterEmail: string;
+    justification: string;
+  }) => Promise<unknown>;
   onSubmitRepositoryItem: (input: {
     title: string;
     itemType: RepositoryDocType;
@@ -126,6 +138,7 @@ export function AcademicCommonsPage({
   onRolloverCourse,
   onIncrementRepoMetric,
   onDispatchCoarNotify,
+  onRequestEmbargoAccess,
   onSubmitRepositoryItem,
   onReviewRepositoryItem,
   onSubmitIllRequest,
@@ -149,6 +162,10 @@ export function AcademicCommonsPage({
   const [citationDoi, setCitationDoi] = useState('10.1145/3539618.3591642');
   const [citationResult, setCitationResult] = useState<CitationGraphSummary | null>(null);
   const [citationBusy, setCitationBusy] = useState(false);
+  const [expandedFairId, setExpandedFairId] = useState<string | null>(null);
+  const [citeVerifyStatus, setCiteVerifyStatus] = useState<Record<string, string>>({});
+  const [embargoTargetId, setEmbargoTargetId] = useState<string | null>(null);
+  const [embargoJustif, setEmbargoJustif] = useState('');
   const ohAudioRef = useRef<HTMLAudioElement | null>(null);
   const [ohCurrentSec, setOhCurrentSec] = useState(0);
   const [ohEntityFilter, setOhEntityFilter] = useState('all');
@@ -577,7 +594,46 @@ export function AcademicCommonsPage({
                       SCHOLIX {sl.relationshipType}: {sl.targetIdentifier}
                     </span>
                   ))}
+                  {item.swhid && (
+                    <span className="rounded-full bg-stone-900 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                      {item.swhid.slice(0, 26)}…
+                    </span>
+                  )}
+                  {(() => {
+                    const fair = evaluateFairMaturityScore(item);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedFairId(expandedFairId === item.id ? null : item.id)
+                        }
+                        className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-950 hover:bg-emerald-100"
+                      >
+                        F-UJI FAIR: {fair.scorePct}% (Grade {fair.grade})
+                      </button>
+                    );
+                  })()}
                 </div>
+                {expandedFairId === item.id && (() => {
+                  const fair = evaluateFairMaturityScore(item);
+                  return (
+                    <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-2.5 text-[11px] space-y-1.5">
+                      <p className="font-bold text-emerald-950">
+                        RDA / F-UJI 16-Metric FAIR Breakdown — F: {fair.breakdown.F}% · A: {fair.breakdown.A}% · I: {fair.breakdown.I}% · R: {fair.breakdown.R}%
+                      </p>
+                      <div className="grid gap-1 sm:grid-cols-2">
+                        {fair.checks.map((chk) => (
+                          <div key={chk.code} className="flex items-start gap-1.5">
+                            <span className={chk.passed ? 'font-bold text-emerald-800' : 'font-bold text-rose-700'}>
+                              {chk.passed ? '✓' : '○'} {chk.code}
+                            </span>
+                            <span className="text-stone-700">{chk.label}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
                 {item.supplements && item.supplements.length > 0 && (
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] font-semibold text-stone-600">Data/Code Supplements:</span>
@@ -650,6 +706,60 @@ export function AcademicCommonsPage({
                         RFC 9264 Live
                       </a>
                     )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerFileDownload(
+                          `${item.id.slice(0, 8)}-datacite45.xml`,
+                          buildDataCite45Xml(item),
+                          'application/xml'
+                        )
+                      }
+                      className="rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-50"
+                    >
+                      DataCite 4.5 XML
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerFileDownload(
+                          `${item.id.slice(0, 8)}-mets.xml`,
+                          buildMetsXmlPackage(item, snapshot.preservation_objects ?? []),
+                          'application/xml'
+                        )
+                      }
+                      className="rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-50"
+                    >
+                      METS XML
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void verifyExternalCitationByDoiOrTitle({
+                          doi: item.doi,
+                          title: item.title,
+                        }).then((res) =>
+                          setCiteVerifyStatus((prev) => ({
+                            ...prev,
+                            [item.id]: `${res.source}: ${res.detail}`,
+                          }))
+                        )
+                      }
+                      className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                    >
+                      CiteCheck DOI
+                    </button>
+                    {onRequestEmbargoAccess && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEmbargoTargetId(embargoTargetId === item.id ? null : item.id)
+                        }
+                        className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                      >
+                        Request Access / Copy
+                      </button>
+                    )}
                     {onDispatchCoarNotify && (
                       <button
                         type="button"
@@ -705,6 +815,50 @@ export function AcademicCommonsPage({
                     </div>
                   )}
                 </div>
+                {citeVerifyStatus[item.id] && (
+                  <p className="mt-1.5 text-[11px] font-medium text-indigo-900">
+                    CheckIfExist Verification: {citeVerifyStatus[item.id]}
+                  </p>
+                )}
+                {embargoTargetId === item.id && onRequestEmbargoAccess && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!currentMember) {
+                        onOpenAuth();
+                        return;
+                      }
+                      if (!embargoJustif.trim()) return;
+                      void onRequestEmbargoAccess({
+                        repositoryItemId: item.id,
+                        requesterName: currentMember.full_name,
+                        requesterEmail: currentMember.email,
+                        justification: embargoJustif.trim(),
+                      }).then(() => {
+                        setEmbargoJustif('');
+                        setEmbargoTargetId(null);
+                        setFeedback({
+                          tone: 'ok',
+                          text: 'Submitted embargo/restricted repository access request to curators.',
+                        });
+                      });
+                    }}
+                    className="mt-2 flex flex-wrap gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px]"
+                  >
+                    <input
+                      value={embargoJustif}
+                      onChange={(e) => setEmbargoJustif(e.target.value)}
+                      placeholder="Research justification for Request-a-Copy..."
+                      className="flex-1 rounded border border-amber-300 bg-white px-2.5 py-1"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded bg-amber-800 px-3 py-1 font-semibold text-white hover:bg-amber-900"
+                    >
+                      Submit Request
+                    </button>
+                  </form>
+                )}
               </article>
             ))}
           </div>

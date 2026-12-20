@@ -359,6 +359,9 @@ export interface EquipmentItem {
   is_makerspace_tool?: boolean;
   required_cert?: string;
   filament_fee_per_hour?: number;
+  kind?: 'Hardware' | 'BookClubKit' | 'MuseumPass' | 'Makerspace';
+  kit_contents?: string[];
+  next_maintenance_due?: string | null;
   notes: string;
   created_at: string;
 }
@@ -514,6 +517,7 @@ export interface RepositoryItem {
     dataOrigin: 'primary_data' | 'secondary_data';
   }>;
   tk_labels?: string[];
+  swhid?: string;
   created_at: string;
 }
 
@@ -687,6 +691,9 @@ export interface PreservationObject {
   byte_size: number;
   fixity_status: 'Verified' | 'Warning' | 'Failed';
   last_fixity_check_at: string;
+  pronom_puid?: string;
+  format_risk?: 'Low' | 'Watch' | 'At-Risk';
+  normalization_target?: string;
   created_at: string;
 }
 
@@ -795,6 +802,83 @@ export interface WebArchiveQaEntry {
   created_at: string;
 }
 
+export interface LibraryHoliday {
+  id: string;
+  holiday_date: string;
+  title: string;
+  branch: string;
+  is_recurring_yearly: boolean;
+  closed_weekday: number | null;
+  created_at: string;
+}
+
+export interface EquipmentMaintenanceLog {
+  id: string;
+  equipment_id: string;
+  performed_by: string;
+  action_type: 'Calibration' | 'Repair' | 'Cleaning' | 'SafetyCheck';
+  notes: string;
+  next_due_date: string | null;
+  performed_at: string;
+}
+
+export interface LibrarianAppointment {
+  id: string;
+  member_id: string;
+  member_name: string;
+  librarian_name: string;
+  topic: string;
+  appointment_date: string;
+  slot_time: string;
+  status: 'Scheduled' | 'Completed' | 'Cancelled';
+  notes: string;
+  created_at: string;
+}
+
+export interface NoticeTemplate {
+  id: string;
+  template_key: string;
+  subject_template: string;
+  body_template: string;
+  channel: 'Email' | 'SMS' | 'InApp';
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface AcquisitionClaim {
+  id: string;
+  target_type: 'PurchaseOrder' | 'SerialIssue';
+  target_id: string;
+  vendor_id: string | null;
+  claim_number: string;
+  edifact_message: string;
+  status: 'Sent' | 'Acknowledged' | 'Resolved';
+  claimed_at: string;
+}
+
+export interface RepositoryAccessRequest {
+  id: string;
+  repository_item_id: string;
+  requester_id: string | null;
+  requester_name: string;
+  requester_email: string;
+  justification: string;
+  status: 'Pending' | 'Approved' | 'Declined';
+  reviewer_notes: string;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface AiProvenanceTelemetry {
+  id: string;
+  event_type: 'Retrieved' | 'Grounded' | 'Cited' | 'Engaged' | 'CrawlerBlocked';
+  book_id: string | null;
+  repository_item_id: string | null;
+  query_topic: string;
+  verification_grade: string;
+  created_at: string;
+}
+
 export interface CrewWeedingCandidate {
   book_id: string;
   title: string;
@@ -868,6 +952,13 @@ export interface LibraryDatabase {
   coar_notifications?: CoarNotification[];
   saved_searches?: SavedSearchAlert[];
   web_archive_qa?: WebArchiveQaEntry[];
+  library_holidays?: LibraryHoliday[];
+  equipment_maintenance_logs?: EquipmentMaintenanceLog[];
+  librarian_appointments?: LibrarianAppointment[];
+  notice_templates?: NoticeTemplate[];
+  acquisition_claims?: AcquisitionClaim[];
+  repository_access_requests?: RepositoryAccessRequest[];
+  ai_provenance_telemetry?: AiProvenanceTelemetry[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];

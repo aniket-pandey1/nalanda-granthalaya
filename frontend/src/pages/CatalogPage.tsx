@@ -31,6 +31,7 @@ import {
   buildColdStartGraphPicks,
   triageReferenceQuestion,
 } from '../domain/phase7Discovery.ts';
+import { detectCrawlerFacetAnomaly } from '../domain/phase8Governance.ts';
 import { SEMANTIC_EXAMPLE_QUERIES } from '../domain/semanticSearch.ts';
 import type {
   AuthorityTerm,
@@ -76,12 +77,14 @@ interface CatalogPageProps {
   matchedAuthorities?: AuthorityTerm[];
   opdsFeedUrl?: string;
   opds2FeedUrl?: string;
+  sruEndpointUrl?: string;
   currentMember: Member | null;
   bookmarkedBookIds: Set<string>;
   onFiltersChange: (next: CatalogFilterState) => void;
   onSelectBook: (item: EnrichedBook) => void;
   onToggleBookmark: (bookId: string) => void;
   onOpenKnowledgeGraph?: (item?: EnrichedBook) => void;
+  onOpenConversationalAdvisor?: () => void;
   onAddBook?: () => void;
   onSuggestBook?: () => void;
   onSaveSearchAlert?: (input: {
@@ -110,12 +113,14 @@ export function CatalogPage({
   matchedAuthorities = [],
   opdsFeedUrl,
   opds2FeedUrl,
+  sruEndpointUrl,
   currentMember,
   bookmarkedBookIds,
   onFiltersChange,
   onSelectBook,
   onToggleBookmark,
   onOpenKnowledgeGraph,
+  onOpenConversationalAdvisor,
   onAddBook,
   onSuggestBook,
   onSaveSearchAlert,
@@ -131,6 +136,7 @@ export function CatalogPage({
   const [refNotice, setRefNotice] = useState<string | null>(null);
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
+  const [facetTransitions, setFacetTransitions] = useState(0);
 
   const pageSize = filters.pageSize ?? 6;
   const page = filters.page ?? 1;
@@ -140,12 +146,14 @@ export function CatalogPage({
   const rangeEnd = Math.min(effectiveTotal, rangeStart + items.length - 1);
 
   const updateFilters = (patch: Partial<CatalogFilterState>) => {
+    setFacetTransitions((c) => c + 1);
     onFiltersChange({
       ...filters,
       ...patch,
       page: patch.page ?? 1,
     });
   };
+  const crawlerGuard = detectCrawlerFacetAnomaly(filters, facetTransitions);
 
   const isStaff =
     currentMember?.role === 'librarian' || currentMember?.role === 'admin';
@@ -233,6 +241,17 @@ export function CatalogPage({
                   OPDS 2.0 JSON
                 </a>
               )}
+              {sruEndpointUrl && (
+                <a
+                  href={`${sruEndpointUrl}?operation=explain`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+                >
+                  <Rss className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                  SRU 2.0 XML
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => setShowIflaAiCard((v) => !v)}
@@ -249,6 +268,16 @@ export function CatalogPage({
                 >
                   <GitBranch className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
                   {t('askCollectionLabel')}
+                </button>
+              )}
+              {onOpenConversationalAdvisor && (
+                <button
+                  type="button"
+                  onClick={onOpenConversationalAdvisor}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  AI Book Advisor
                 </button>
               )}
               {onAskLibrarian && (
@@ -864,6 +893,15 @@ export function CatalogPage({
           )}
         </div>
       </section>
+
+      {crawlerGuard.throttled && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-950"
+        >
+          {crawlerGuard.reason}
+        </div>
+      )}
 
       {alertNotice && (
         <div

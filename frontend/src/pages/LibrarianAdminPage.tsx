@@ -251,6 +251,53 @@ interface LibrarianAdminPageProps {
     memberIds: string[],
     status: Member['status']
   ) => Promise<number>;
+  onBatchUpdateCopies?: (
+    copyIds: string[],
+    patch: {
+      branch?: string;
+      shelfLocation?: string;
+      status?: Copy['status'];
+      isFloating?: boolean;
+    }
+  ) => Promise<number>;
+  onSaveLibraryHoliday?: (input: {
+    holidayDate: string;
+    title: string;
+    branch?: string;
+    isRecurringYearly?: boolean;
+    closedWeekday?: number | null;
+  }) => Promise<unknown>;
+  onDeleteLibraryHoliday?: (id: string) => Promise<void>;
+  onLogEquipmentMaintenance?: (input: {
+    equipmentId: string;
+    actionType: import('../schemas/index.ts').EquipmentMaintenanceLog['action_type'];
+    notes: string;
+    nextDueDate?: string | null;
+  }) => Promise<unknown>;
+  onSaveNoticeTemplate?: (input: {
+    templateKey: string;
+    subjectTemplate: string;
+    bodyTemplate: string;
+    channel?: 'Email' | 'SMS' | 'InApp';
+    isActive?: boolean;
+  }) => Promise<unknown>;
+  onReviewEmbargoRequest?: (
+    id: string,
+    status: 'Pending' | 'Approved' | 'Declined',
+    reviewerNotes: string,
+    expiresAt?: string | null
+  ) => Promise<unknown>;
+  onUpdateAppointmentStatus?: (
+    id: string,
+    status: 'Scheduled' | 'Completed' | 'Cancelled'
+  ) => Promise<unknown>;
+  onCreateAcquisitionClaim?: (input: {
+    targetType: 'PurchaseOrder' | 'SerialIssue';
+    targetId: string;
+    vendorId?: string | null;
+    claimNumber: string;
+    edifactMessage: string;
+  }) => Promise<unknown>;
 }
 
 export function LibrarianAdminPage({
@@ -300,6 +347,14 @@ export function LibrarianAdminPage({
   onSaveSubjectGuide,
   onSaveWebArchiveQa,
   onBatchUpdateMemberStatus,
+  onBatchUpdateCopies,
+  onSaveLibraryHoliday,
+  onDeleteLibraryHoliday,
+  onLogEquipmentMaintenance,
+  onSaveNoticeTemplate,
+  onReviewEmbargoRequest,
+  onUpdateAppointmentStatus,
+  onCreateAcquisitionClaim,
 }: LibrarianAdminPageProps) {
   const { t, l } = useI18n();
   const [subTab, setSubTab] = useState<
@@ -326,9 +381,12 @@ export function LibrarianAdminPage({
   const [showArchivedInventory, setShowArchivedInventory] = useState(true);
   const [labelBookTarget, setLabelBookTarget] = useState<Book | null>(null);
 
-  // Batch Barcode Queue (F6)
+  // Batch Barcode Queue (F6) & Koha-Style Batch Copy Modification
   const [queuedCopyIds, setQueuedCopyIds] = useState<string[]>([]);
   const [showBatchLabelsModal, setShowBatchLabelsModal] = useState(false);
+  const [batchBranch, setBatchBranch] = useState('Main Branch');
+  const [batchShelf, setBatchShelf] = useState('');
+  const [batchStatus, setBatchStatus] = useState<CopyStatus | ''>('');
 
   // Condition Logs, Damage Claims & Maintenance Blackouts (F5, F7)
   const [claimCopyId, setClaimCopyId] = useState('');
@@ -658,6 +716,7 @@ export function LibrarianAdminPage({
                 notes: String(payload.notes ?? 'Synced from offline outbox'),
               });
             }}
+            onCreateAcquisitionClaim={onCreateAcquisitionClaim}
           />
         </Suspense>
       )}
@@ -698,6 +757,12 @@ export function LibrarianAdminPage({
             onReplyReferenceTicket={onReplyReferenceTicket}
             onSaveSubjectGuide={onSaveSubjectGuide}
             onSaveWebArchiveQa={onSaveWebArchiveQa}
+            onSaveLibraryHoliday={onSaveLibraryHoliday}
+            onDeleteLibraryHoliday={onDeleteLibraryHoliday}
+            onLogEquipmentMaintenance={onLogEquipmentMaintenance}
+            onSaveNoticeTemplate={onSaveNoticeTemplate}
+            onReviewEmbargoRequest={onReviewEmbargoRequest}
+            onUpdateAppointmentStatus={onUpdateAppointmentStatus}
           />
         </Suspense>
       )}
@@ -1061,6 +1126,51 @@ export function LibrarianAdminPage({
                   {t('clearPrintQueue')}
                 </button>
               </div>
+              {onBatchUpdateCopies && (
+                <div className="flex w-full flex-wrap items-center gap-2 border-t border-emerald-200 pt-2">
+                  <span className="font-semibold text-emerald-950">Batch Edit Copies:</span>
+                  <input
+                    value={batchBranch}
+                    onChange={(e) => setBatchBranch(e.target.value)}
+                    placeholder="Branch"
+                    className="w-36 rounded-lg border border-stone-300 bg-white px-2.5 py-1"
+                  />
+                  <input
+                    value={batchShelf}
+                    onChange={(e) => setBatchShelf(e.target.value)}
+                    placeholder="New Shelf Location (optional)"
+                    className="w-48 rounded-lg border border-stone-300 bg-white px-2.5 py-1"
+                  />
+                  <select
+                    aria-label="Batch copy status"
+                    value={batchStatus}
+                    onChange={(e) => setBatchStatus(e.target.value as CopyStatus | '')}
+                    className="rounded-lg border border-stone-300 bg-white px-2 py-1"
+                  >
+                    <option value="">Keep Status</option>
+                    <option value="Available">Available</option>
+                    <option value="Maintenance">Maintenance</option>
+                    <option value="Lost">Lost</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAction(async () => {
+                        const updated = await onBatchUpdateCopies(queuedCopyIds, {
+                          branch: batchBranch.trim() || undefined,
+                          shelfLocation: batchShelf.trim() || undefined,
+                          status: batchStatus || undefined,
+                        });
+                        setQueuedCopyIds([]);
+                        void updated;
+                      }, `Batch updated ${queuedCopyIds.length} physical copy record(s).`)
+                    }
+                    className="rounded-lg bg-stone-900 px-3 py-1 font-semibold text-white hover:bg-stone-800"
+                  >
+                    Apply Bulk Edit
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

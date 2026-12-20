@@ -44,6 +44,11 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     await expect(page.getByText(/Virtual Reference Desk \(Auto-Triaged\)/i)).toBeVisible();
     await page.getByRole('button', { name: /^Close$/i }).click();
 
+    // Toggle AI Book Advisor multi-turn modal cleanly
+    await page.getByRole('button', { name: /AI Book Advisor/i }).click();
+    await expect(page.getByRole('dialog', { name: /Conversational Multi-Turn Book Advisor/i })).toBeVisible();
+    await page.getByRole('button', { name: /Close Book Advisor/i }).click();
+
     // Open Filter drawer and check multi-branch, Series, TK/BC + Accessibility facets
     await page.getByRole('button', { name: /^Filters/i }).click();
     await expect(page.locator('#facet-branch')).toBeVisible();
@@ -65,9 +70,11 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: /Quick Command Palette/i })).toBeHidden();
 
-    // Navigate to Community Spaces & Clubs
+    // Navigate to Community Spaces & Clubs + Phase 8 1-on-1 Appointments & Holiday Calendar
     await page.getByRole('button', { name: /Spaces & Clubs/i }).first().click();
     await expect(page.getByRole('heading', { name: /Reading Rooms & Study Pods/i })).toBeVisible();
+    await page.getByRole('button', { name: /1-on-1 Appointments/i }).click();
+    await expect(page.getByText(/Service-Point Holiday & Closure Calendar/i)).toBeVisible();
 
     // Navigate to Self-Kiosk & verify Seed Library + Makerspace Queue
     await page.getByRole('button', { name: /Self-Kiosk/i }).first().click();
@@ -81,6 +88,9 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     await page.getByRole('button', { name: /Theses & Exam Bank/i }).click();
     await expect(page.getByRole('button', { name: /RO-Crate 1\.3/i }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /FAIR Linkset JSON/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /DataCite 4\.5 XML/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /METS XML/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /F-UJI FAIR:/i }).first()).toBeVisible();
     await page.getByRole('button', { name: /Oral History OHMS/i }).click();
     await expect(page.getByText(/OHMS Bidirectional Index Chapters/i)).toBeVisible();
     await page.getByRole('button', { name: /Archival EAD3/i }).click();

@@ -59,6 +59,7 @@ interface BookDetailModalProps {
   relatedTitles: EnrichedBook[];
   allCatalog?: EnrichedBook[];
   workSiblings?: EnrichedBook[];
+  iiifManifestEndpointUrl?: string;
   reviews: BookReview[];
   currentMember: Member | null;
   currentShelf: ReadingShelf | null;
@@ -124,6 +125,7 @@ export function BookDetailModal({
   relatedTitles,
   allCatalog = relatedTitles,
   workSiblings = [],
+  iiifManifestEndpointUrl,
   reviews,
   currentMember,
   currentShelf,
@@ -808,6 +810,17 @@ export function BookDetailModal({
                           <span className="text-[10px] text-stone-500">
                             Print &amp; local shelf edition (no external URL snapshot required)
                           </span>
+                        )}
+                        {iiifManifestEndpointUrl && (
+                          <a
+                            href={`${iiifManifestEndpointUrl}?id=${encodeURIComponent(book.id)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 self-start rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-indigo-900 hover:bg-indigo-50"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            IIIF Presentation v3.0 Manifest
+                          </a>
                         )}
                       </div>
                     </div>

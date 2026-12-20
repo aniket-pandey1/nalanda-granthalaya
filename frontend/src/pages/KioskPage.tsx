@@ -481,10 +481,23 @@ export function KioskPage({
                   className="flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-stone-900">{eq.name}</p>
+                    <p className="flex flex-wrap items-center gap-1.5 font-semibold text-stone-900">
+                      <span>{eq.name}</span>
+                      {eq.kind && eq.kind !== 'Hardware' && (
+                        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-900">
+                          {eq.kind}
+                        </span>
+                      )}
+                    </p>
                     <p className="text-[11px] text-stone-500">
                       <span className="font-mono">{eq.asset_code}</span> · {eq.branch} · {eq.max_loan_hours}h limit
+                      {eq.next_maintenance_due ? ` · Next service: ${eq.next_maintenance_due}` : ''}
                     </p>
+                    {(eq.kit_contents ?? []).length > 0 && (
+                      <p className="mt-0.5 text-[10px] text-stone-600">
+                        Includes: {(eq.kit_contents ?? []).join(' · ')}
+                      </p>
+                    )}
                   </div>
                   {eq.status === 'Available' ? (
                     currentMember ? (

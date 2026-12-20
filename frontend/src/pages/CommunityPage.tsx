@@ -22,8 +22,10 @@ import type {
   ClubDiscussion,
   EventRsvp,
   EventRsvpCount,
+  LibrarianAppointment,
   LibraryEvent,
   LibraryEventType,
+  LibraryHoliday,
   Member,
   SpaceBooking,
   SpaceSlotAvailability,
@@ -47,6 +49,19 @@ interface CommunityPageProps {
   eventRsvpCounts: EventRsvpCount[];
   clubDiscussions: ClubDiscussion[];
   bookDonations: BookDonation[];
+  libraryHolidays?: LibraryHoliday[];
+  appointments?: LibrarianAppointment[];
+  onBookAppointment?: (input: {
+    librarianName: string;
+    topic: string;
+    appointmentDate: string;
+    slotTime: string;
+    notes?: string;
+  }) => Promise<unknown>;
+  onUpdateAppointmentStatus?: (
+    id: string,
+    status: LibrarianAppointment['status']
+  ) => Promise<unknown>;
   onLoadAvailability: (date: string) => Promise<SpaceSlotAvailability[]>;
   onBookSpace: (input: {
     spaceId: string;
@@ -106,6 +121,10 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
   eventRsvpCounts,
   clubDiscussions,
   bookDonations,
+  libraryHolidays = [],
+  appointments = [],
+  onBookAppointment,
+  onUpdateAppointmentStatus,
   onLoadAvailability,
   onBookSpace,
   onBookSpaceSeries,
@@ -121,7 +140,11 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
 }) => {
   const { t, l } = useI18n();
   const isStaff = currentMember?.role === 'librarian' || currentMember?.role === 'admin';
-  const [subTab, setSubTab] = useState<'spaces' | 'events' | 'donate'>('spaces');
+  const [subTab, setSubTab] = useState<'spaces' | 'events' | 'donate' | 'appointments'>('spaces');
+  const [apptLibrarian, setApptLibrarian] = useState('Arundhati Deshmukh');
+  const [apptTopic, setApptTopic] = useState('');
+  const [apptDate, setApptDate] = useState(todayISODate());
+  const [apptSlot, setApptSlot] = useState('11:30 AM');
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Study spaces state
@@ -235,6 +258,7 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
               [
                 { id: 'spaces', label: 'Study Pods & Desks', icon: DoorOpen },
                 { id: 'events', label: 'Book Clubs & Events', icon: Users },
+                { id: 'appointments', label: '1-on-1 Appointments', icon: CalendarPlus },
                 { id: 'donate', label: 'Donate a Book', icon: Gift },
               ] as const
             ).map(({ id, label, icon: Icon }) => (
@@ -1148,6 +1172,155 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
                         View in Catalog →
                       </button>
                     )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {subTab === 'appointments' && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4 lg:col-span-6">
+            <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <CalendarPlus className="h-4 w-4 text-emerald-700" />
+              Book 1-on-1 Librarian / Tech-Help Consultation
+            </h3>
+            <p className="text-xs text-slate-600">
+              Schedule 30-minute research assistance, thesis formatting, or accessibility hardware onboarding sessions.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!currentMember) {
+                  onOpenAuth();
+                  return;
+                }
+                if (!onBookAppointment || !apptTopic.trim()) return;
+                void runAction(async () => {
+                  await onBookAppointment({
+                    librarianName: apptLibrarian,
+                    topic: apptTopic.trim(),
+                    appointmentDate: apptDate,
+                    slotTime: apptSlot,
+                  });
+                  setApptTopic('');
+                }, 'Booked 1-on-1 librarian consultation!');
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div className="grid gap-2 sm:grid-cols-2">
+                <select
+                  aria-label="Librarian specialist"
+                  value={apptLibrarian}
+                  onChange={(e) => setApptLibrarian(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="Arundhati Deshmukh">Arundhati Deshmukh (Archives &amp; Theses)</option>
+                  <option value="Raghavendra Kulkarni">Raghavendra Kulkarni (CS &amp; Data Science)</option>
+                  <option value="Reference Desk Staff">General Reference &amp; Tech Help</option>
+                </select>
+                <input
+                  type="date"
+                  value={apptDate}
+                  onChange={(e) => setApptDate(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <select
+                  aria-label="Appointment time slot"
+                  value={apptSlot}
+                  onChange={(e) => setApptSlot(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="10:00 AM">10:00 AM</option>
+                  <option value="11:30 AM">11:30 AM</option>
+                  <option value="02:30 PM">02:30 PM</option>
+                  <option value="04:30 PM">04:30 PM</option>
+                </select>
+                <input
+                  required
+                  value={apptTopic}
+                  onChange={(e) => setApptTopic(e.target.value)}
+                  placeholder="Consultation topic (e.g., Zotero citations)"
+                  className="rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-lg bg-emerald-800 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
+              >
+                {currentMember ? 'Confirm 1-on-1 Appointment' : 'Sign In to Book Appointment'}
+              </button>
+            </form>
+
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                My Consultations ({appointments.length})
+              </h4>
+              {appointments.length === 0 ? (
+                <p className="text-xs text-slate-500">No upcoming consultations booked yet.</p>
+              ) : (
+                appointments.map((ap) => (
+                  <div key={ap.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                    <div>
+                      <p className="font-semibold text-slate-900">{ap.topic}</p>
+                      <p className="text-[11px] text-slate-600">
+                        {ap.appointment_date} · {ap.slot_time} · With {ap.librarian_name}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                        {ap.status}
+                      </span>
+                      {ap.status === 'Scheduled' && onUpdateAppointmentStatus && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAction(
+                              async () => {
+                                await onUpdateAppointmentStatus(ap.id, 'Cancelled');
+                              },
+                              'Appointment cancelled.'
+                            )
+                          }
+                          className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-rose-700 hover:bg-rose-50"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3 lg:col-span-6">
+            <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <Calendar className="h-4 w-4 text-amber-700" />
+              Service-Point Holiday &amp; Closure Calendar ({libraryHolidays.length})
+            </h3>
+            <p className="text-xs text-slate-600">
+              Loan due dates landing on closed holidays roll forward automatically, and late fines never accrue on closed days.
+            </p>
+            {libraryHolidays.length === 0 ? (
+              <p className="text-xs text-slate-500">All branches operating on regular open schedule.</p>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {libraryHolidays.map((h) => (
+                  <div key={h.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div>
+                      <p className="font-semibold text-slate-900">{h.title}</p>
+                      <p className="text-[11px] text-slate-600">
+                        Branch: {h.branch} {h.is_recurring_yearly ? '· Annual Recurring' : ''}
+                      </p>
+                    </div>
+                    <span className="rounded-lg bg-amber-100 px-2.5 py-1 font-mono font-bold text-amber-950">
+                      {h.holiday_date}
+                    </span>
                   </div>
                 ))}
               </div>

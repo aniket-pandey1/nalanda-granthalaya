@@ -18,6 +18,11 @@ import {
   removeQueuedOfflineAction,
   type OfflineQueuedAction,
 } from '../services/offlineOutbox.ts';
+import {
+  buildEdifactOrderOrClaimMessage,
+  identifyClaimableOrdersAndIssues,
+} from '../services/phase8StandardsApis.ts';
+import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
 interface AcquisitionsOperationsPanelProps {
@@ -62,6 +67,13 @@ interface AcquisitionsOperationsPanelProps {
     seeAlso: string[];
   }) => Promise<void>;
   onReplayOfflineStocktake?: (payload: Record<string, unknown>) => Promise<void>;
+  onCreateAcquisitionClaim?: (input: {
+    targetType: 'PurchaseOrder' | 'SerialIssue';
+    targetId: string;
+    vendorId?: string | null;
+    claimNumber: string;
+    edifactMessage: string;
+  }) => Promise<unknown>;
 }
 
 export function AcquisitionsOperationsPanel({
@@ -75,6 +87,7 @@ export function AcquisitionsOperationsPanel({
   onSaveBookRelation,
   onSaveAuthorityTerm,
   onReplayOfflineStocktake,
+  onCreateAcquisitionClaim,
 }: AcquisitionsOperationsPanelProps) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
@@ -230,9 +243,81 @@ export function AcquisitionsOperationsPanel({
                       Receive Invoice
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerFileDownload(
+                        `${po.po_number.toLowerCase()}.edi`,
+                        buildEdifactOrderOrClaimMessage(po.status === 'Received' ? 'INVOIC' : 'ORDERS', {
+                          vendorCode: po.vendor_id.slice(0, 8).toUpperCase(),
+                          reference: po.po_number,
+                          title: po.title,
+                          quantity: po.quantity,
+                          unitPrice: po.unit_price,
+                          currency: snapshot.library_settings.currency,
+                        }),
+                        'application/edifact'
+                      )
+                    }
+                    className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 font-semibold text-stone-800 hover:bg-stone-50"
+                  >
+                    EDIFACT .edi
+                  </button>
                 </div>
               </div>
             ))}
+            {(() => {
+              const claims = identifyClaimableOrdersAndIssues(
+                pos,
+                snapshot.serial_issues ?? [],
+                7
+              );
+              const existingClaims = snapshot.acquisition_claims ?? [];
+              return (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-amber-950">
+                      FOLIO EDIFACT Overdue Claims ({claims.length} due · {existingClaims.length} dispatched)
+                    </span>
+                  </div>
+                  {claims.map((c) => (
+                    <div key={c.targetId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 border border-amber-200">
+                      <span>
+                        <strong>{c.reference}</strong> · {c.title} ({c.daysOverdue}d overdue)
+                      </span>
+                      {onCreateAcquisitionClaim && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void run(async () => {
+                              const claimNo = `CLM-${Date.now().toString().slice(-5)}`;
+                              const edi = buildEdifactOrderOrClaimMessage('CLAIM', {
+                                vendorCode: (c.vendorId ?? 'VENDOR').slice(0, 8).toUpperCase(),
+                                reference: claimNo,
+                                title: c.title,
+                                quantity: 1,
+                                unitPrice: 0,
+                                currency: snapshot.library_settings.currency,
+                              });
+                              await onCreateAcquisitionClaim({
+                                targetType: c.targetType,
+                                targetId: c.targetId,
+                                vendorId: c.vendorId,
+                                claimNumber: claimNo,
+                                edifactMessage: edi,
+                              });
+                            }, `Generated EDIFACT vendor claim for ${c.reference}.`)
+                          }
+                          className="rounded bg-amber-800 px-2 py-0.5 font-semibold text-white hover:bg-amber-900"
+                        >
+                          Send EDIFACT Claim
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
         </section>
 
