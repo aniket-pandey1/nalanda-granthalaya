@@ -21,6 +21,7 @@ import {
 } from '../services/ocrAndMedia.ts';
 import { saveBookToOpfsCabinet } from '../services/opfsOfflineCabinet.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
+import { queryIiifContentSearch, type IiifContentSearchResponse } from '../services/phase10StandardsApis.ts';
 import { useI18n } from '../i18n/translations.ts';
 
 interface DigitalReaderModalProps {
@@ -88,6 +89,7 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   // Accessibility typography, Bionic Reading, TTS & IIIF (#11, #12, #16)
   const [dyslexiaFont, setDyslexiaFont] = useState<boolean>(false);
   const [bionicReading, setBionicReading] = useState<boolean>(false);
+  const [iiifApiHits, setIiifApiHits] = useState<IiifContentSearchResponse | null>(null);
   const [readerTheme, setReaderTheme] = useState<'warm' | 'light' | 'contrast'>('warm');
   const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
   const [ttsSpeaking, setTtsSpeaking] = useState<boolean>(false);
@@ -659,6 +661,17 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                             />
                             <button
                               type="button"
+                              onClick={() =>
+                                void queryIiifContentSearch(book.id, iiifSearchQuery)
+                                  .then(setIiifApiHits)
+                                  .catch(() => setIiifApiHits({ id: 'err', type: 'AnnotationPage', hitsCount: 0, items: [] }))
+                              }
+                              className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                            >
+                              IIIF Search 2.0
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setIiifZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
                               className="rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold"
                             >
@@ -712,6 +725,25 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                               ? `${ocrHits.length} folio hit(s): ${ocrHits[0]?.snippet ?? ''}`
                               : 'No OCR text hits on stored folios (try "Consensus", "factory", or "Raft").'}
                           </p>
+                        )}
+                        {iiifApiHits && (
+                          <div className="rounded border border-indigo-200 bg-indigo-50/50 p-2 text-[10px] text-indigo-950 space-y-1">
+                            <p className="font-semibold">
+                              IIIF Content Search API 2.0 ({iiifApiHits.hitsCount} annotation hit(s))
+                            </p>
+                            {iiifApiHits.items.slice(0, 3).map((hit) => (
+                              <div key={hit.id} className="flex items-center justify-between gap-2">
+                                <span className="truncate">{hit.body.value}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => hit.page && setCurrentPage(hit.page)}
+                                  className="shrink-0 rounded bg-indigo-900 px-1.5 py-0.5 font-semibold text-white"
+                                >
+                                  Folio p.{hit.page ?? 1}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
                     )}

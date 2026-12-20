@@ -23,6 +23,7 @@ import {
   identifyClaimableOrdersAndIssues,
 } from '../services/phase8StandardsApis.ts';
 import { simulateUnsubBigDealAnalysis } from '../domain/phase9Governance.ts';
+import { simulateFiscalYearRollover } from '../domain/phase10Governance.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -75,6 +76,12 @@ interface AcquisitionsOperationsPanelProps {
     claimNumber: string;
     edifactMessage: string;
   }) => Promise<unknown>;
+  onExecuteFiscalRollover?: (
+    targetYear: string,
+    rolloverEncumbrances: boolean,
+    carryOverPct: number,
+    inflationPct?: number
+  ) => Promise<unknown>;
 }
 
 export function AcquisitionsOperationsPanel({
@@ -89,6 +96,7 @@ export function AcquisitionsOperationsPanel({
   onSaveAuthorityTerm,
   onReplayOfflineStocktake,
   onCreateAcquisitionClaim,
+  onExecuteFiscalRollover,
 }: AcquisitionsOperationsPanelProps) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
@@ -767,6 +775,63 @@ export function AcquisitionsOperationsPanel({
                 </div>
               ))}
             </div>
+          </section>
+        );
+      })()}
+
+      {/* Phase 10: FOLIO Finance Fiscal Year Rollover (FYRO) Simulator & Executor */}
+      {(() => {
+        const budgets = snapshot.fiscal_budgets ?? [];
+        const fyPreview = simulateFiscalYearRollover(budgets, snapshot.purchase_orders ?? [], {
+          targetYear: 'FY2027-28',
+          rolloverEncumbrances: true,
+          carryOverFreeBalancePct: 50,
+          inflationBufferPct: 5,
+        });
+        return (
+          <section className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5 shadow-2xs text-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-emerald-950">
+                  Fiscal Year Rollover (FYRO) &amp; Encumbrance Carryover (FOLIO Finance)
+                </h2>
+                <p className="text-[11px] text-emerald-800">
+                  Pre-computes next-year department budgets (+5% inflation, 50% unspent balance carryover, open PO encumbrances).
+                </p>
+              </div>
+              {onExecuteFiscalRollover && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onExecuteFiscalRollover('FY2027-28', true, 50, 5).then(() =>
+                      setMsg({ tone: 'ok', text: 'Executed Fiscal Year Rollover into FY2027-28!' })
+                    )
+                  }
+                  className="rounded-xl bg-emerald-900 px-3.5 py-2 font-semibold text-white hover:bg-emerald-800"
+                >
+                  Execute FY2027-28 Rollover
+                </button>
+              )}
+            </div>
+            {fyPreview.length === 0 ? (
+              <p className="text-stone-600">No active fiscal budgets found to roll over.</p>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {fyPreview.map((line) => (
+                  <div key={line.budgetId} className="rounded-xl border border-emerald-200 bg-white p-2.5">
+                    <div className="flex items-center justify-between font-bold text-stone-900">
+                      <span>{line.department} ({line.branch})</span>
+                      <span className="font-mono text-emerald-900">
+                        {line.currency} {line.nextYearAllocated.toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-stone-600">
+                      Encumbered Rolled: {line.currency} {line.rolledEncumbrances.toLocaleString()} · Carried Balance: {line.currency} {line.freeBalanceCarried.toLocaleString()}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         );
       })()}

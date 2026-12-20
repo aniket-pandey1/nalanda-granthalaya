@@ -260,6 +260,10 @@ export class CatalogSearchEngine {
       includeScore: true,
       minMatchCharLength: 2,
     });
+    // Pre-warm Fuse Bitap matcher so the first user query stays sub-15ms
+    if (this.enriched.length > 0) {
+      this.fuse.search('aa');
+    }
   }
 
   getAll(): EnrichedBook[] {
@@ -330,7 +334,15 @@ export class CatalogSearchEngine {
       trimmedQuery,
       this.authorityTerms
     );
-    const mergedTerms = Array.from(new Set([...expandedTerms, ...crossScriptVariants]));
+    const seenLower = new Set<string>();
+    const mergedTerms: string[] = [];
+    for (const term of [...expandedTerms, ...crossScriptVariants]) {
+      const key = term.toLowerCase();
+      if (!seenLower.has(key)) {
+        seenLower.add(key);
+        mergedTerms.push(term);
+      }
+    }
 
     const runLexicalWithAliases = () => {
       const bestById = new Map<string, { item: EnrichedBook; score: number }>();

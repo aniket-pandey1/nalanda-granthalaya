@@ -14,6 +14,8 @@
 - **OAI-PMH 2.0 Metadata Harvester**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/oai-pmh?verb=Identify`
 - **IIIF Presentation API v3.0 Manifests**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-manifest`
 - **IIIF Change Discovery API v1.0 (`OrderedCollection`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-change-discovery`
+- **IIIF Content Search API v2.0 (`AnnotationPage`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-content-search`
+- **IIIF Authorization Flow API v2.0 (`AuthProbeResult2`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-auth`
 - **RFC 9264 FAIR Signposting Level 2**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/signposting`
 - **NISO Z39.83 (`NCIP` v2.0 Bridge)**: `POST https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/ncip`
 

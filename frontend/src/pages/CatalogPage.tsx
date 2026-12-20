@@ -1105,6 +1105,42 @@ export function CatalogPage({
                 </button>
               ))}
             </div>
+            {/* Phase 10: InvenioRDM v14 Dynamic Publication Date Facet Histogram */}
+            <div className="border-t border-stone-100 pt-2">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-stone-500">
+                <span>InvenioRDM Date Facet Histogram</span>
+                <span>Click era to filter</span>
+              </div>
+              <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                {[
+                  { label: 'Classic (≤1950)', min: 1000, max: 1950 },
+                  { label: '1951–2005', min: 1951, max: 2005 },
+                  { label: '2006–2018', min: 2006, max: 2018 },
+                  { label: '2019–2026', min: 2019, max: 2026 },
+                ].map((bucket) => {
+                  const count = allCatalog.filter(
+                    (it) => it.book.pub_year >= bucket.min && it.book.pub_year <= bucket.max
+                  ).length;
+                  const pct = Math.max(12, Math.min(100, Math.round((count / Math.max(1, allCatalog.length)) * 100)));
+                  return (
+                    <button
+                      key={bucket.label}
+                      type="button"
+                      onClick={() => updateFilters({ yearMin: bucket.min, yearMax: bucket.max })}
+                      className="group rounded-lg border border-stone-200 bg-stone-50/70 p-1.5 text-left hover:border-emerald-700 hover:bg-emerald-50/60"
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-semibold text-stone-700">
+                        <span className="truncate">{bucket.label}</span>
+                        <span className="font-mono text-emerald-900">{count}</span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                        <div className="h-full rounded-full bg-emerald-700 transition-all group-hover:bg-amber-600" style={{ width: `${pct}%` }} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-2xs space-y-2.5">

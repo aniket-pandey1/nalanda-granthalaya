@@ -50,6 +50,16 @@ import {
   checkRetractionAndUpdatesByDoi,
   type OpenPolicyFinderResult,
 } from '../services/phase9StandardsApis.ts';
+import {
+  buildPersistentDoiTombstone,
+  checkOnosJournalEligibility,
+  isWithinPostPublishModificationWindow,
+  type OnosEligibilityResult,
+} from '../domain/phase10Governance.ts';
+import {
+  fetchOpenAlexWorksForClaim,
+  type OpenAlexAuthorWorkDraft,
+} from '../services/phase10StandardsApis.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { useI18n } from '../i18n/translations.ts';
 
@@ -115,6 +125,7 @@ interface AcademicCommonsPageProps {
     status: 'Clear' | 'Retracted' | 'Correction' | 'ExpressionOfConcern',
     noticeUrl: string
   ) => Promise<unknown>;
+  onTombstoneRepositoryItem?: (id: string, reason: string) => Promise<unknown>;
   onSubmitRepositoryItem: (input: {
     title: string;
     itemType: RepositoryDocType;
@@ -130,6 +141,9 @@ interface AcademicCommonsPageProps {
     rorName?: string;
     creditRoles?: CreditRoleEntry[];
     supplements?: RepositorySupplement[];
+    funderName?: string;
+    grantNumber?: string;
+    openAlexWorkId?: string;
   }) => Promise<void>;
   onReviewRepositoryItem: (itemId: string, status: 'Published' | 'Rejected') => Promise<void>;
   onSubmitIllRequest: (input: {
@@ -159,6 +173,7 @@ export function AcademicCommonsPage({
   onRequestEmbargoAccess,
   onPublishRepositoryVersion,
   onUpdateRepositoryRetraction,
+  onTombstoneRepositoryItem,
   onSubmitRepositoryItem,
   onReviewRepositoryItem,
   onSubmitIllRequest,
@@ -192,6 +207,14 @@ export function AcademicCommonsPage({
   const [retractionNotes, setRetractionNotes] = useState<Record<string, string>>({});
   const [policyQuery, setPolicyQuery] = useState('0011-3891');
   const [policyResult, setPolicyResult] = useState<OpenPolicyFinderResult | null>(null);
+  const [onosQuery, setOnosQuery] = useState('Elsevier');
+  const [onosResult, setOnosResult] = useState<OnosEligibilityResult | null>(() =>
+    checkOnosJournalEligibility('Elsevier')
+  );
+  const [claimQuery, setClaimQuery] = useState('distributed systems libraries');
+  const [claimDrafts, setClaimDrafts] = useState<OpenAlexAuthorWorkDraft[]>([]);
+  const [funderName, setFunderName] = useState('');
+  const [openAlexWorkId, setOpenAlexWorkId] = useState('');
   const ohAudioRef = useRef<HTMLAudioElement | null>(null);
   const [ohCurrentSec, setOhCurrentSec] = useState(0);
   const [ohEntityFilter, setOhEntityFilter] = useState('all');
@@ -812,6 +835,42 @@ export function AcademicCommonsPage({
                         Publish New Version
                       </button>
                     )}
+                    {(() => {
+                      const win = isWithinPostPublishModificationWindow(item.created_at, 30);
+                      return (
+                        <StatusBadge tone={win.allowed ? 'sky' : 'slate'}>
+                          {win.allowed ? `30d File Edit Window (${win.daysRemaining}d left)` : 'File Edit Locked'}
+                        </StatusBadge>
+                      );
+                    })()}
+                    {isStaff && onTombstoneRepositoryItem && item.tombstone_status !== 'Tombstoned' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onTombstoneRepositoryItem(item.id, 'Retracted / file withdrawn with persistent DOI stub.').then(() =>
+                            setFeedback({ tone: 'ok', text: `Tombstoned DOI ${item.doi || item.id} (metadata preserved).` })
+                          )
+                        }
+                        className="rounded-md border border-stone-300 bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-200"
+                      >
+                        Tombstone DOI
+                      </button>
+                    )}
+                    {item.tombstone_status === 'Tombstoned' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerFileDownload(
+                            `${item.id.slice(0, 8)}-tombstone.json`,
+                            buildPersistentDoiTombstone(item, item.tombstone_reason ?? 'Withdrawn'),
+                            'application/json'
+                          )
+                        }
+                        className="rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-900"
+                      >
+                        TOMBSTONED · Notice JSON
+                      </button>
+                    )}
                     {item.parent_item_id && (
                       <button
                         type="button"
@@ -1038,6 +1097,91 @@ export function AcademicCommonsPage({
                 </div>
               )}
             </div>
+
+            {/* Phase 10: India ONOS Coverage & OpenAlex CERIF Claim Importer */}
+            <div className="mt-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs space-y-2">
+              <p className="font-bold text-emerald-950">
+                India ONOS (One Nation One Subscription) &amp; APC Fund Checker
+              </p>
+              <div className="flex gap-2">
+                <input
+                  value={onosQuery}
+                  onChange={(e) => {
+                    setOnosQuery(e.target.value);
+                    setOnosResult(checkOnosJournalEligibility(e.target.value));
+                  }}
+                  placeholder="Publisher / Consortium (Elsevier, IEEE, Springer, Wiley...)"
+                  className="flex-1 rounded border border-emerald-200 bg-white px-2.5 py-1 text-xs"
+                />
+              </div>
+              {onosResult && (
+                <p className="text-[11px] text-emerald-900">
+                  <strong>{onosResult.publisherGroup}</strong> ·{' '}
+                  {onosResult.coveredByOnos
+                    ? `ONOS Covered · Max APC INR ${onosResult.apcMaxCapInr.toLocaleString()}`
+                    : 'Not in ONOS Phase-I core pool'}
+                </p>
+              )}
+              <div className="border-t border-emerald-200/70 pt-2 space-y-1.5">
+                <p className="font-bold text-stone-900">
+                  DSpace 9 / IRINS 1-Click OpenAlex Claim Importer
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={claimQuery}
+                    onChange={(e) => setClaimQuery(e.target.value)}
+                    placeholder="ORCID (0000-...) or paper title"
+                    className="flex-1 rounded border border-stone-300 bg-white px-2 py-1 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void fetchOpenAlexWorksForClaim(claimQuery)
+                        .then(setClaimDrafts)
+                        .catch((err) =>
+                          setFeedback({
+                            tone: 'err',
+                            text: err instanceof Error ? err.message : 'OpenAlex claim lookup failed.',
+                          })
+                        )
+                    }
+                    className="rounded bg-emerald-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+                  >
+                    Claim OpenAlex
+                  </button>
+                </div>
+                {claimDrafts.slice(0, 3).map((d) => (
+                  <div key={d.openAlexId} className="flex items-center justify-between gap-2 rounded border border-emerald-200 bg-white p-1.5 text-[10px]">
+                    <span className="truncate font-semibold text-stone-800">{d.title} ({d.publicationYear})</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRepTitle(d.title);
+                        setRepType(d.itemType);
+                        setRepAuthor(d.authors.join(', '));
+                        setRepDoi(d.doi);
+                        setRepUrl(d.doi ? `https://doi.org/${d.doi}` : d.openAlexId);
+                        setRepAbstract(d.abstract);
+                        setFunderName(d.funderName);
+                        setOpenAlexWorkId(d.openAlexId);
+                        if (d.rorId) {
+                          setSelectedRor({
+                            rorId: d.rorId,
+                            name: d.rorName || 'Affiliated Organization',
+                            country: 'Global',
+                            types: ['education'],
+                          });
+                        }
+                        setFeedback({ tone: 'ok', text: `Auto-filled OpenAlex/CERIF draft from "${d.title}".` });
+                      }}
+                      className="shrink-0 rounded bg-indigo-900 px-2 py-0.5 font-semibold text-white"
+                    >
+                      Auto-Fill Form
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
             {!currentMember ? (
               <button
                 type="button"
@@ -1066,6 +1210,8 @@ export function AcademicCommonsPage({
                         fileUrl: repUrl,
                         rorId: selectedRor?.rorId,
                         rorName: selectedRor?.name,
+                        funderName,
+                        openAlexWorkId,
                         creditRoles: [
                           {
                             name: repAuthor || currentMember.full_name,

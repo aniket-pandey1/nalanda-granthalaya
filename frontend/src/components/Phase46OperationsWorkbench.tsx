@@ -33,6 +33,11 @@ import { buildEscPosPlainPreview, printViaWebUsb } from '../services/hardwareAnd
 import { assessPreservationFormatRisk } from '../domain/phase8Governance.ts';
 import { renderNoticeTemplate } from '../services/phase8StandardsApis.ts';
 import { buildOcflObjectPackage, validateOcflInventoryJson } from '../services/phase9StandardsApis.ts';
+import {
+  evaluateConservationEnvironmentRisk,
+  extractUrlsFromText,
+} from '../domain/phase10Governance.ts';
+import { checkUrlWaybackAvailability } from '../services/phase10StandardsApis.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -140,6 +145,20 @@ interface Phase46OperationsWorkbenchProps {
     status: import('../schemas/index.ts').ReadingRoomCall['status'],
     tableAssignment?: string
   ) => Promise<unknown>;
+  onRecordConservationTreatment?: (input: {
+    bookId?: string | null;
+    copyId?: string | null;
+    archivalNodeId?: string | null;
+    treatmentType: import('../schemas/index.ts').ConservationTreatment['treatment_type'];
+    vaultTempC: number;
+    vaultRhPct: number;
+    conditionBefore: string;
+    conditionAfter: string;
+    notes: string;
+  }) => Promise<unknown>;
+  onLogLinkRotAudit?: (
+    input: Omit<import('../schemas/index.ts').LinkRotAudit, 'id' | 'checked_at'>
+  ) => Promise<unknown>;
 }
 
 export function Phase46OperationsWorkbench({
@@ -165,7 +184,14 @@ export function Phase46OperationsWorkbench({
   onReviewEmbargoRequest,
   onUpdateAppointmentStatus,
   onUpdateReadingRoomCallStatus,
+  onRecordConservationTreatment,
+  onLogLinkRotAudit,
 }: Phase46OperationsWorkbenchProps) {
+  const [vaultTempC, setVaultTempC] = useState(19.5);
+  const [vaultRhPct, setVaultRhPct] = useState(44);
+  const [consType, setConsType] = useState<import('../schemas/index.ts').ConservationTreatment['treatment_type']>('Deacidification');
+  const [consNotes, setConsNotes] = useState('');
+  const [linkAuditUrl, setLinkAuditUrl] = useState('https://dataintensive.net/');
   const [section, setSection] = useState<'consortia' | 'cataloging_ocr' | 'erm_sushi' | 'preservation_archival' | 'ref_webqa_guides' | 'cal_notices_trace'>('consortia');
   const [holDate, setHolDate] = useState('2027-01-26');
   const [holTitle, setHolTitle] = useState('');
@@ -912,6 +938,132 @@ export function Phase46OperationsWorkbench({
                 Add EAD3 Node
               </button>
             </form>
+
+            {/* Phase 10: Physical Conservation Lab & JCDL Scholarly URL Link-Rot Checker */}
+            <div className="mt-3 border-t border-stone-100 pt-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold text-stone-900">
+                  Conservation &amp; Bindery Vault Log ({(snapshot.conservation_treatments ?? []).length})
+                </p>
+                {(() => {
+                  const env = evaluateConservationEnvironmentRisk(vaultTempC, vaultRhPct);
+                  return (
+                    <StatusBadge tone={env.grade === 'Optimal' ? 'emerald' : env.grade === 'Monitor' ? 'amber' : 'rose'}>
+                      ASHRAE {env.grade}
+                    </StatusBadge>
+                  );
+                })()}
+              </div>
+              {onRecordConservationTreatment && (
+                <div className="grid grid-cols-4 gap-1.5">
+                  <select
+                    value={consType}
+                    onChange={(e) =>
+                      setConsType(
+                        e.target.value as import('../schemas/index.ts').ConservationTreatment['treatment_type']
+                      )
+                    }
+                    className="col-span-2 rounded border border-stone-300 px-2 py-1"
+                  >
+                    <option value="Deacidification">Deacidification</option>
+                    <option value="Rebinding">Rebinding</option>
+                    <option value="MylarEncapsulation">Mylar Encapsulation</option>
+                    <option value="MoldRemediation">Mold Remediation</option>
+                    <option value="BinderyBatch">Bindery Batch</option>
+                  </select>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={vaultTempC}
+                    onChange={(e) => setVaultTempC(Number(e.target.value) || 0)}
+                    aria-label="Vault temperature C"
+                    className="rounded border border-stone-300 px-2 py-1"
+                  />
+                  <input
+                    type="number"
+                    step="1"
+                    value={vaultRhPct}
+                    onChange={(e) => setVaultRhPct(Number(e.target.value) || 0)}
+                    aria-label="Vault relative humidity percent"
+                    className="rounded border border-stone-300 px-2 py-1"
+                  />
+                  <input
+                    value={consNotes}
+                    onChange={(e) => setConsNotes(e.target.value)}
+                    placeholder="Treatment summary / archival shelf rack..."
+                    className="col-span-3 rounded border border-stone-300 px-2 py-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void onRecordConservationTreatment({
+                        bookId: snapshot.books[0]?.id ?? null,
+                        treatmentType: consType,
+                        vaultTempC,
+                        vaultRhPct,
+                        conditionBefore: 'Pre-treatment inspection',
+                        conditionAfter: 'Stabilized in Rare Vault',
+                        notes: consNotes || `${consType} completed (${vaultTempC}°C / ${vaultRhPct}% RH).`,
+                      }).then(() => {
+                        setConsNotes('');
+                        setToast('Recorded Conservation Treatment & ASHRAE telemetry!');
+                      })
+                    }
+                    className="rounded bg-stone-900 px-2 py-1 font-semibold text-white"
+                  >
+                    Log Lab
+                  </button>
+                </div>
+              )}
+
+              <div className="border-t border-stone-100 pt-2 space-y-1.5">
+                <p className="font-bold text-stone-900">
+                  JCDL 2026 URL Link-Rot Extractor &amp; Wayback Audit ({(snapshot.link_rot_audits ?? []).length})
+                </p>
+                <p className="text-[10px] text-stone-600">
+                  Extracted URLs across catalog &amp; repository:{' '}
+                  {
+                    extractUrlsFromText(
+                      snapshot.books.map((b) => `${b.digital_url} ${b.synopsis}`).join(' ') +
+                        ' ' +
+                        (snapshot.repository_items ?? []).map((r) => `${r.file_url} ${r.abstract}`).join(' ')
+                    ).length
+                  }{' '}
+                  unique URLs detected.
+                </p>
+                <div className="flex gap-1.5">
+                  <input
+                    value={linkAuditUrl}
+                    onChange={(e) => setLinkAuditUrl(e.target.value)}
+                    placeholder="URL to probe in Wayback..."
+                    className="flex-1 rounded border border-stone-300 px-2 py-1 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void checkUrlWaybackAvailability(linkAuditUrl)
+                        .then(async (res) => {
+                          if (onLogLinkRotAudit) {
+                            await onLogLinkRotAudit({
+                              source_type: 'Book',
+                              source_id: snapshot.books[0]?.id ?? null,
+                              url: res.url,
+                              http_status: res.status === 'Healthy' ? 200 : 0,
+                              wayback_snapshot_url: res.waybackSnapshotUrl,
+                              wayback_timestamp: res.waybackTimestamp,
+                              status: res.status,
+                            });
+                          }
+                          setToast(`Link Audit: ${res.status}${res.waybackSnapshotUrl ? ` (Wayback snapshot ${res.waybackTimestamp})` : ''}`);
+                        })
+                    }
+                    className="rounded bg-indigo-900 px-2.5 py-1 font-semibold text-white"
+                  >
+                    Audit Wayback
+                  </button>
+                </div>
+              </div>
+            </div>
           </section>
         </div>
       )}

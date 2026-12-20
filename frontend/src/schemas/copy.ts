@@ -30,6 +30,8 @@ export const CopySchema = z.object({
   status: CopyStatusSchema,
   acquired_at: z.string().min(10),
   notes: z.string().default(''),
+  deleted_at: z.string().nullable().optional(),
+  deleted_by: z.string().uuid().nullable().optional(),
   created_at: z.string().min(10).optional(),
 });
 

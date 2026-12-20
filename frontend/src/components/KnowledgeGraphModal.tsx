@@ -20,6 +20,10 @@ import {
   verifyRagGroundedCitations,
 } from '../domain/phase8Governance.ts';
 import { routeAgenticHybridRagQuery } from '../domain/phase9Governance.ts';
+import {
+  decomposeRagQueryAndSelectContext,
+  type RagContextStrategy,
+} from '../domain/phase10Governance.ts';
 import type { AuthorityTerm, BookRelation, Loan } from '../schemas/index.ts';
 
 interface KnowledgeGraphModalProps {
@@ -51,6 +55,8 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
   );
   const [submittedQuery, setSubmittedQuery] = useState<string>('');
   const [showMetadataPrefix, setShowMetadataPrefix] = useState<boolean>(false);
+  const [contextStrategy, setContextStrategy] = useState<RagContextStrategy>('balanced');
+  const [selectedAuthorityId, setSelectedAuthorityId] = useState<string>('');
 
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
@@ -331,6 +337,53 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Phase 10: VuFind 10 Controlled Authority Cross-Navigation Browser */}
+            {authorityTerms.length > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/40 p-3 text-xs">
+                <p className="font-bold text-amber-950">
+                  Authority Cross-Navigation (LCNAF / VIAF / Wikidata · {authorityTerms.length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {authorityTerms.slice(0, 6).map((term) => (
+                    <button
+                      key={term.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedAuthorityId((prev) => (prev === term.id ? '' : term.id))
+                      }
+                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
+                        selectedAuthorityId === term.id
+                          ? 'border-amber-700 bg-amber-800 text-white'
+                          : 'border-amber-300 bg-white text-amber-950 hover:bg-amber-50'
+                      }`}
+                    >
+                      {term.authorized_term} ({term.term_type})
+                    </button>
+                  ))}
+                </div>
+                {(() => {
+                  const chosen = authorityTerms.find((t) => t.id === selectedAuthorityId);
+                  if (!chosen) return null;
+                  return (
+                    <div className="rounded-lg border border-amber-200 bg-white p-2 text-[10px] text-stone-700 space-y-0.5">
+                      <p>
+                        <strong>Use For (Variant):</strong> {chosen.variant_term} →{' '}
+                        <strong>{chosen.authorized_term}</strong>
+                      </p>
+                      {(chosen.see_also ?? []).length > 0 && (
+                        <p>
+                          <strong>See Also:</strong> {chosen.see_also.join(' · ')}
+                        </p>
+                      )}
+                      {chosen.wikidata_id && (
+                        <p className="font-mono text-indigo-800">Wikidata: {chosen.wikidata_id}</p>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
           </div>
 
           {/* Grounded KG-RAG "Ask the Collection" */}
@@ -413,6 +466,49 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                       </p>
                     </div>
                   )}
+                  {/* Phase 10: Metadata-Aware RAG Context Packing & Query Decomposer (arXiv 2026 / JCDL 2026) */}
+                  {(() => {
+                    const matchedBooks = ragResult.citations
+                      .map((c) => catalog.find((it) => it.book.id === c.bookId)?.book)
+                      .filter((b): b is NonNullable<typeof b> => Boolean(b));
+                    const plan = decomposeRagQueryAndSelectContext(
+                      submittedQuery,
+                      contextStrategy,
+                      matchedBooks
+                    );
+                    return (
+                      <div className="space-y-1.5 rounded-lg border border-emerald-200 bg-emerald-50/60 p-2 text-[10px] text-emerald-950">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="font-bold">
+                            Metadata Context Strategy (arXiv 2026) · SNR {plan.signalToNoisePct}%
+                          </span>
+                          <div className="flex gap-1">
+                            {(['compact', 'balanced', 'full_metadata'] as RagContextStrategy[]).map((s) => (
+                              <button
+                                key={s}
+                                type="button"
+                                onClick={() => setContextStrategy(s)}
+                                className={`rounded px-1.5 py-0.5 font-semibold capitalize ${
+                                  contextStrategy === s
+                                    ? 'bg-emerald-900 text-white'
+                                    : 'border border-emerald-300 bg-white text-emerald-900'
+                                }`}
+                              >
+                                {s.replace('_', ' ')}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <p>
+                          <strong>Sub-Queries ({plan.subQueries.length}):</strong> {plan.subQueries.join(' | ')}
+                        </p>
+                        <p className="text-stone-700">
+                          <strong>Kept:</strong> {plan.includedFields.join(', ')}
+                          {plan.prunedFields.length > 0 ? ` · Pruned Noise: ${plan.prunedFields.join(', ')}` : ''}
+                        </p>
+                      </div>
+                    );
+                  })()}
                   {decomposedRag && (
                     <div className="space-y-1 rounded-lg border border-purple-100 bg-purple-50/50 p-2">
                       <p className="text-[10px] font-bold uppercase tracking-wide text-purple-900">

@@ -27,6 +27,8 @@ export const ReservationSchema = z.object({
   expires_at: z.string().nullable().default(null),
   is_frozen: z.boolean().optional(),
   frozen_until: z.string().nullable().optional(),
+  work_group_id: z.string().nullable().optional(),
+  is_group_hold: z.boolean().optional(),
   status: ReservationStatusSchema,
 });
 

@@ -2,6 +2,7 @@ import type {
   AcquisitionClaim,
   AiProvenanceTelemetry,
   AnonymousCirculationStat,
+  ArticleRequest,
   AuditLogEntry,
   AuthorityTerm,
   ArchivalEadNode,
@@ -17,6 +18,7 @@ import type {
   ClubDiscussion,
   CoarNotification,
   ConditionSeverity,
+  ConservationTreatment,
   Copy,
   CopyCondition,
   CopyConditionEventType,
@@ -49,6 +51,7 @@ import type {
   LibraryExhibit,
   LibraryHoliday,
   LibrarySettings,
+  LinkRotAudit,
   Loan,
   MakerspaceJob,
   MarcStagingBatch,
@@ -59,8 +62,10 @@ import type {
   PatronBookNote,
   PatronConsentRecord,
   PatronNotification,
+  PosShift,
   PremisEvent,
   PreservationObject,
+  ProxyAuthorization,
   PurchaseOrder,
   ReadingChallenge,
   ReadingListItem,
@@ -99,6 +104,7 @@ import {
   checkoutCopy,
   computeLibraryKPIs,
   computeRecalledDueDate,
+  evaluateLostReplacementBilling,
   fuseReciprocalRank,
   generateUuid,
   placeHold,
@@ -108,7 +114,10 @@ import {
   renewLoan,
   returnCopy,
   runDailyOverdueScan,
+  selectBestAvailableGroupBookId,
+  simulateFiscalYearRollover,
   submitBorrowRequest,
+  summarizePosShift,
   triageReferenceQuestion,
   validateOverrideReasonCode,
   waiveFine,
@@ -207,6 +216,11 @@ export interface LibrarySnapshot {
   reading_room_calls?: ReadingRoomCall[];
   circulation_overrides?: CirculationOverride[];
   patron_consent_records?: PatronConsentRecord[];
+  proxy_authorizations?: ProxyAuthorization[];
+  article_requests?: ArticleRequest[];
+  pos_shifts?: PosShift[];
+  conservation_treatments?: ConservationTreatment[];
+  link_rot_audits?: LinkRotAudit[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -555,6 +569,9 @@ export interface LibraryService {
     rorName?: string;
     creditRoles?: CreditRoleEntry[];
     supplements?: RepositorySupplement[];
+    funderName?: string;
+    grantNumber?: string;
+    openAlexWorkId?: string;
   }): Promise<RepositoryItem>;
   reviewRepositoryItem(itemId: string, status: 'Published' | 'Rejected'): Promise<RepositoryItem>;
   submitIllRequest(input: {
@@ -835,6 +852,51 @@ export interface LibraryService {
     granted: boolean
   ): Promise<PatronConsentRecord>;
   executeDpdpErasure(): Promise<{ erasedLoans: number; erasedNotes: number }>;
+  updateLoanClaimStatus(
+    loanId: string,
+    action: 'ClaimsReturned' | 'DeclaredLost' | 'AgedToLost' | 'FoundInLibrary' | 'PaidReplacement',
+    replacementFee?: number
+  ): Promise<Loan>;
+  placeGroupHold(workGroupId: string, bookIds: string[]): Promise<{ reservation: Reservation; queuePosition: number }>;
+  moveHoldTarget(reservationId: string, targetBookId: string, targetCopyId?: string | null): Promise<Reservation>;
+  createProxyAuthorization(input: {
+    proxyMemberId: string;
+    proxyName: string;
+    canCheckout: boolean;
+    canPickupHolds: boolean;
+    expiresAt: string;
+  }): Promise<ProxyAuthorization>;
+  revokeProxyAuthorization(id: string): Promise<ProxyAuthorization>;
+  createArticleRequest(input: {
+    bookId: string;
+    chapterOrArticle: string;
+    pageRange: string;
+    purpose: string;
+  }): Promise<ArticleRequest>;
+  updateArticleRequestStatus(id: string, status: ArticleRequest['status'], scanUrl?: string): Promise<ArticleRequest>;
+  openPosShift(input: { registerName: string; openingFloat: number; notes?: string }): Promise<PosShift>;
+  closePosShift(id: string, actualCountedCash: number, notes?: string): Promise<PosShift>;
+  executeFiscalYearRollover(
+    targetYear: string,
+    rolloverEncumbrances: boolean,
+    carryOverPct: number,
+    inflationPct?: number
+  ): Promise<FiscalBudget[]>;
+  softDeleteBook(bookId: string): Promise<Book>;
+  restoreDeletedBook(bookId: string): Promise<Book>;
+  recordConservationTreatment(input: {
+    bookId?: string | null;
+    copyId?: string | null;
+    archivalNodeId?: string | null;
+    treatmentType: ConservationTreatment['treatment_type'];
+    vaultTempC: number;
+    vaultRhPct: number;
+    conditionBefore: string;
+    conditionAfter: string;
+    notes: string;
+  }): Promise<ConservationTreatment>;
+  tombstoneRepositoryItem(id: string, reason: string): Promise<RepositoryItem>;
+  logLinkRotAudit(input: Omit<LinkRotAudit, 'id' | 'checked_at'>): Promise<LinkRotAudit>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -1250,6 +1312,19 @@ export class DemoLibraryService implements LibraryService {
       patron_consent_records: actor
         ? (this.db.patron_consent_records ?? []).filter((c) => c.member_id === actor.id)
         : [],
+      proxy_authorizations: isStaff
+        ? (this.db.proxy_authorizations ?? [])
+        : actor
+          ? (this.db.proxy_authorizations ?? []).filter((p) => p.patron_id === actor.id || p.proxy_member_id === actor.id)
+          : [],
+      article_requests: isStaff
+        ? (this.db.article_requests ?? [])
+        : actor
+          ? (this.db.article_requests ?? []).filter((a) => a.member_id === actor.id)
+          : [],
+      pos_shifts: isStaff ? (this.db.pos_shifts ?? []) : [],
+      conservation_treatments: this.db.conservation_treatments ?? [],
+      link_rot_audits: this.db.link_rot_audits ?? [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -3017,6 +3092,9 @@ export class DemoLibraryService implements LibraryService {
     rorName?: string;
     creditRoles?: CreditRoleEntry[];
     supplements?: RepositorySupplement[];
+    funderName?: string;
+    grantNumber?: string;
+    openAlexWorkId?: string;
   }): Promise<RepositoryItem> {
     const actor = this.currentMemberSync();
     if (!actor) throw new Error('Sign in required to submit to the Institutional Repository.');
@@ -3037,6 +3115,10 @@ export class DemoLibraryService implements LibraryService {
       ror_name: input.rorName?.trim() ?? '',
       credit_roles: input.creditRoles ?? [],
       supplements: input.supplements ?? [],
+      funder_name: input.funderName?.trim() ?? '',
+      grant_number: input.grantNumber?.trim() ?? '',
+      openalex_work_id: input.openAlexWorkId?.trim() ?? '',
+      tombstone_status: 'Active',
       submitted_by: actor.id,
       status: isStaff ? 'Published' : 'PendingReview',
       created_at: new Date().toISOString(),
@@ -4445,6 +4527,377 @@ export class DemoLibraryService implements LibraryService {
     });
     return { erasedLoans, erasedNotes };
   }
+
+  async updateLoanClaimStatus(
+    loanId: string,
+    action: 'ClaimsReturned' | 'DeclaredLost' | 'AgedToLost' | 'FoundInLibrary' | 'PaidReplacement',
+    replacementFee?: number
+  ): Promise<Loan> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Authentication required.');
+    const loan = this.db.loans.find((l) => l.id === loanId);
+    if (!loan) throw new Error('Loan not found.');
+    const book = this.db.books.find((b) => b.id === loan.book_id);
+    const billing = evaluateLostReplacementBilling(loan.due_date, book?.replacement_cost);
+    const feeAmount =
+      action === 'DeclaredLost' || action === 'AgedToLost'
+        ? replacementFee ?? billing.totalCharge
+        : 0;
+    const nowIso = new Date().toISOString();
+
+    const updatedLoan: Loan = {
+      ...loan,
+      claim_status: action === 'FoundInLibrary' || action === 'PaidReplacement' ? 'Resolved' : action,
+      claimed_returned_at: action === 'ClaimsReturned' ? nowIso : loan.claimed_returned_at ?? null,
+      replacement_fee_billed: feeAmount > 0 ? feeAmount : loan.replacement_fee_billed ?? 0,
+      status: action === 'FoundInLibrary' || action === 'PaidReplacement' ? 'Returned' : loan.status,
+      returned_date:
+        action === 'FoundInLibrary' || action === 'PaidReplacement'
+          ? nowIso.slice(0, 10)
+          : loan.returned_date,
+    };
+
+    const nextCopies = loan.copy_id
+      ? this.db.copies.map((c) => {
+          if (c.id !== loan.copy_id) return c;
+          if (action === 'DeclaredLost' || action === 'AgedToLost') return { ...c, status: 'Lost' as const };
+          if (action === 'FoundInLibrary') return { ...c, status: 'Available' as const };
+          return c;
+        })
+      : this.db.copies;
+
+    const nextFines =
+      feeAmount > 0 && loan.member_id
+        ? [
+            {
+              id: generateUuid(),
+              loan_id: loan.id,
+              member_id: loan.member_id,
+              amount: feeAmount,
+              paid_amount: 0,
+              currency: this.db.library_settings.currency,
+              status: 'Unpaid' as const,
+              assessed_at: nowIso,
+              settled_at: null,
+              settled_by: null,
+              notes: `${action} replacement cost + processing charge`,
+            },
+            ...this.db.fines,
+          ]
+        : this.db.fines;
+
+    this.writeDb({
+      ...this.db,
+      loans: this.db.loans.map((l) => (l.id === loanId ? updatedLoan : l)),
+      copies: nextCopies,
+      fines: nextFines,
+    });
+    return updatedLoan;
+  }
+
+  async placeGroupHold(
+    workGroupId: string,
+    bookIds: string[]
+  ): Promise<{ reservation: Reservation; queuePosition: number }> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to place a group hold.');
+    const targetBookId = selectBestAvailableGroupBookId(
+      bookIds.map((id) => ({ id })),
+      this.db.copies
+    );
+    if (!targetBookId) throw new Error('No edition available in title group.');
+    const res = placeHold(this.db, { bookId: targetBookId, memberId: actor.id });
+    const tagged: Reservation = { ...res.reservation, work_group_id: workGroupId, is_group_hold: true };
+    const nextDb: LibraryDatabase = {
+      ...res.db,
+      reservations: res.db.reservations.map((r) => (r.id === tagged.id ? tagged : r)),
+    };
+    this.writeDb(nextDb);
+    return { reservation: tagged, queuePosition: res.queuePosition };
+  }
+
+  async moveHoldTarget(
+    reservationId: string,
+    targetBookId: string,
+    targetCopyId?: string | null
+  ): Promise<Reservation> {
+    this.requireStaff();
+    const res = this.db.reservations.find((r) => r.id === reservationId);
+    if (!res) throw new Error('Reservation not found.');
+    const updated: Reservation = {
+      ...res,
+      book_id: targetBookId,
+      assigned_copy_id: targetCopyId ?? res.assigned_copy_id,
+    };
+    this.writeDb({
+      ...this.db,
+      reservations: this.db.reservations.map((r) => (r.id === reservationId ? updated : r)),
+    });
+    return updated;
+  }
+
+  async createProxyAuthorization(input: {
+    proxyMemberId: string;
+    proxyName: string;
+    canCheckout: boolean;
+    canPickupHolds: boolean;
+    expiresAt: string;
+  }): Promise<ProxyAuthorization> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to designate a proxy borrower.');
+    const token = `PROXY-${Math.floor(1000 + Math.random() * 9000)}`;
+    const row: ProxyAuthorization = {
+      id: generateUuid(),
+      patron_id: actor.id,
+      proxy_member_id: input.proxyMemberId,
+      proxy_name: input.proxyName.trim(),
+      pickup_token: token,
+      can_checkout: input.canCheckout,
+      can_pickup_holds: input.canPickupHolds,
+      expires_at: input.expiresAt,
+      is_active: true,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      proxy_authorizations: [row, ...(this.db.proxy_authorizations ?? [])],
+    });
+    return row;
+  }
+
+  async revokeProxyAuthorization(id: string): Promise<ProxyAuthorization> {
+    const existing = (this.db.proxy_authorizations ?? []).find((p) => p.id === id);
+    if (!existing) throw new Error('Proxy authorization not found.');
+    const updated: ProxyAuthorization = { ...existing, is_active: false };
+    this.writeDb({
+      ...this.db,
+      proxy_authorizations: (this.db.proxy_authorizations ?? []).map((p) => (p.id === id ? updated : p)),
+    });
+    return updated;
+  }
+
+  async createArticleRequest(input: {
+    bookId: string;
+    chapterOrArticle: string;
+    pageRange: string;
+    purpose: string;
+  }): Promise<ArticleRequest> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to submit a chapter scan request.');
+    const row: ArticleRequest = {
+      id: generateUuid(),
+      book_id: input.bookId,
+      member_id: actor.id,
+      member_name: actor.full_name,
+      chapter_or_article: input.chapterOrArticle.trim(),
+      page_range: input.pageRange.trim(),
+      purpose: input.purpose.trim(),
+      status: 'Pending',
+      scan_url: '',
+      expires_at: addDays(todayISODate(), 7),
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      article_requests: [row, ...(this.db.article_requests ?? [])],
+    });
+    return row;
+  }
+
+  async updateArticleRequestStatus(
+    id: string,
+    status: ArticleRequest['status'],
+    scanUrl?: string
+  ): Promise<ArticleRequest> {
+    this.requireStaff();
+    const existing = (this.db.article_requests ?? []).find((a) => a.id === id);
+    if (!existing) throw new Error('Article scan request not found.');
+    const updated: ArticleRequest = {
+      ...existing,
+      status,
+      scan_url: scanUrl?.trim() || existing.scan_url || (status === 'Ready' ? `https://aniket-pandey1.github.io/nalanda-granthalaya/#doc-delivery/${id.slice(0, 8)}` : ''),
+      expires_at: status === 'Ready' ? addDays(todayISODate(), 7) : existing.expires_at,
+    };
+    this.writeDb({
+      ...this.db,
+      article_requests: (this.db.article_requests ?? []).map((a) => (a.id === id ? updated : a)),
+    });
+    return updated;
+  }
+
+  async openPosShift(input: { registerName: string; openingFloat: number; notes?: string }): Promise<PosShift> {
+    const staff = this.requireStaff();
+    const row: PosShift = {
+      id: generateUuid(),
+      register_name: input.registerName.trim() || 'Main Circulation Desk Till #1',
+      staff_id: staff.id,
+      staff_name: staff.full_name,
+      opening_float: input.openingFloat,
+      cash_collected: 0,
+      upi_collected: 0,
+      card_collected: 0,
+      expected_closing_cash: input.openingFloat,
+      actual_counted_cash: null,
+      variance: 0,
+      status: 'Open',
+      opened_at: new Date().toISOString(),
+      closed_at: null,
+      notes: input.notes?.trim() ?? '',
+    };
+    this.writeDb({ ...this.db, pos_shifts: [row, ...(this.db.pos_shifts ?? [])] });
+    return row;
+  }
+
+  async closePosShift(id: string, actualCountedCash: number, notes?: string): Promise<PosShift> {
+    this.requireStaff();
+    const existing = (this.db.pos_shifts ?? []).find((s) => s.id === id);
+    if (!existing) throw new Error('POS shift not found.');
+    const summary = summarizePosShift(
+      existing.opening_float,
+      existing.cash_collected,
+      existing.upi_collected,
+      existing.card_collected,
+      actualCountedCash
+    );
+    const updated: PosShift = {
+      ...existing,
+      expected_closing_cash: summary.expectedClosingCash,
+      actual_counted_cash: actualCountedCash,
+      variance: summary.variance,
+      status: 'Closed',
+      closed_at: new Date().toISOString(),
+      notes: notes?.trim() || existing.notes,
+    };
+    this.writeDb({
+      ...this.db,
+      pos_shifts: (this.db.pos_shifts ?? []).map((s) => (s.id === id ? updated : s)),
+    });
+    return updated;
+  }
+
+  async executeFiscalYearRollover(
+    targetYear: string,
+    rolloverEncumbrances: boolean,
+    carryOverPct: number,
+    inflationPct = 5
+  ): Promise<FiscalBudget[]> {
+    this.requireStaff();
+    const lines = simulateFiscalYearRollover(
+      this.db.fiscal_budgets ?? [],
+      this.db.purchase_orders ?? [],
+      {
+        targetYear,
+        rolloverEncumbrances,
+        carryOverFreeBalancePct: carryOverPct,
+        inflationBufferPct: inflationPct,
+      }
+    );
+    const nowIso = new Date().toISOString();
+    const created: FiscalBudget[] = lines.map((line) => ({
+      id: generateUuid(),
+      fiscal_year: targetYear.trim(),
+      department: line.department,
+      branch: line.branch,
+      allocated_amount: line.nextYearAllocated,
+      encumbered_amount: line.rolledEncumbrances,
+      spent_amount: 0,
+      currency: line.currency,
+      created_at: nowIso,
+    }));
+    this.writeDb({
+      ...this.db,
+      fiscal_budgets: [...created, ...(this.db.fiscal_budgets ?? [])],
+    });
+    return created;
+  }
+
+  async softDeleteBook(bookId: string): Promise<Book> {
+    const staff = this.requireStaff();
+    const target = this.db.books.find((b) => b.id === bookId);
+    if (!target) throw new Error('Book not found.');
+    const nowIso = new Date().toISOString();
+    const updated: Book = { ...target, is_archived: true, deleted_at: nowIso, deleted_by: staff.id, updated_at: nowIso };
+    this.writeDb({ ...this.db, books: this.db.books.map((b) => (b.id === bookId ? updated : b)) });
+    return updated;
+  }
+
+  async restoreDeletedBook(bookId: string): Promise<Book> {
+    this.requireStaff();
+    const target = this.db.books.find((b) => b.id === bookId);
+    if (!target) throw new Error('Deleted record not found.');
+    const updated: Book = {
+      ...target,
+      is_archived: false,
+      deleted_at: null,
+      deleted_by: null,
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({ ...this.db, books: this.db.books.map((b) => (b.id === bookId ? updated : b)) });
+    return updated;
+  }
+
+  async recordConservationTreatment(input: {
+    bookId?: string | null;
+    copyId?: string | null;
+    archivalNodeId?: string | null;
+    treatmentType: ConservationTreatment['treatment_type'];
+    vaultTempC: number;
+    vaultRhPct: number;
+    conditionBefore: string;
+    conditionAfter: string;
+    notes: string;
+  }): Promise<ConservationTreatment> {
+    const staff = this.requireStaff();
+    const row: ConservationTreatment = {
+      id: generateUuid(),
+      book_id: input.bookId ?? null,
+      copy_id: input.copyId ?? null,
+      archival_node_id: input.archivalNodeId ?? null,
+      treatment_type: input.treatmentType,
+      vault_temp_c: input.vaultTempC,
+      vault_rh_pct: input.vaultRhPct,
+      condition_before: input.conditionBefore.trim(),
+      condition_after: input.conditionAfter.trim(),
+      technician: staff.full_name,
+      notes: input.notes.trim(),
+      performed_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      conservation_treatments: [row, ...(this.db.conservation_treatments ?? [])],
+    });
+    return row;
+  }
+
+  async tombstoneRepositoryItem(id: string, reason: string): Promise<RepositoryItem> {
+    this.requireStaff();
+    const target = (this.db.repository_items ?? []).find((r) => r.id === id);
+    if (!target) throw new Error('Repository item not found.');
+    const updated: RepositoryItem = {
+      ...target,
+      tombstone_status: 'Tombstoned',
+      tombstone_reason: reason.trim() || 'Withdrawn with persistent DOI tombstone.',
+      tombstoned_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      repository_items: (this.db.repository_items ?? []).map((r) => (r.id === id ? updated : r)),
+    });
+    return updated;
+  }
+
+  async logLinkRotAudit(input: Omit<LinkRotAudit, 'id' | 'checked_at'>): Promise<LinkRotAudit> {
+    const row: LinkRotAudit = {
+      ...input,
+      id: generateUuid(),
+      checked_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      link_rot_audits: [row, ...(this.db.link_rot_audits ?? [])],
+    });
+    return row;
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -4666,11 +5119,16 @@ export class SupabaseLibraryService implements LibraryService {
       rrCallsRes,
       circOverridesRes,
       consentsRes,
+      proxiesRes,
+      articlesRes,
+      posShiftsRes,
+      conservationRes,
+      linkRotRes,
     ] = await Promise.all([
       sb
         .from('books')
         .select(
-          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,created_at,updated_at'
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,cultural_protocol,deleted_at,deleted_by,created_at,updated_at'
         )
         .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
@@ -4764,6 +5222,11 @@ export class SupabaseLibraryService implements LibraryService {
       member ? sb.from('reading_room_calls').select('*').order('created_at', { ascending: false }).limit(80) : Promise.resolve({ data: [], error: null }),
       isStaff ? sb.from('circulation_overrides').select('*').order('created_at', { ascending: false }).limit(80) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('patron_consent_records').select('*') : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('proxy_authorizations').select('*').order('created_at', { ascending: false }).limit(40) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('article_requests').select('*').order('created_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('pos_shifts').select('*').order('opened_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null }),
+      sb.from('conservation_treatments').select('*').order('performed_at', { ascending: false }).limit(60),
+      sb.from('link_rot_audits').select('*').order('checked_at', { ascending: false }).limit(60),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -4866,6 +5329,11 @@ export class SupabaseLibraryService implements LibraryService {
       reading_room_calls: rrCallsRes.error ? [] : ((rrCallsRes.data ?? []) as ReadingRoomCall[]),
       circulation_overrides: circOverridesRes.error ? [] : ((circOverridesRes.data ?? []) as CirculationOverride[]),
       patron_consent_records: consentsRes.error ? [] : ((consentsRes.data ?? []) as PatronConsentRecord[]),
+      proxy_authorizations: proxiesRes.error ? [] : ((proxiesRes.data ?? []) as ProxyAuthorization[]),
+      article_requests: articlesRes.error ? [] : ((articlesRes.data ?? []) as ArticleRequest[]),
+      pos_shifts: posShiftsRes.error ? [] : ((posShiftsRes.data ?? []) as PosShift[]),
+      conservation_treatments: conservationRes.error ? [] : ((conservationRes.data ?? []) as ConservationTreatment[]),
+      link_rot_audits: linkRotRes.error ? [] : ((linkRotRes.data ?? []) as LinkRotAudit[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -6162,6 +6630,9 @@ export class SupabaseLibraryService implements LibraryService {
     rorName?: string;
     creditRoles?: CreditRoleEntry[];
     supplements?: RepositorySupplement[];
+    funderName?: string;
+    grantNumber?: string;
+    openAlexWorkId?: string;
   }): Promise<RepositoryItem> {
     const sb = this.client();
     const actor = await this.getCurrentMember();
@@ -6185,6 +6656,10 @@ export class SupabaseLibraryService implements LibraryService {
         ror_name: input.rorName?.trim() ?? '',
         credit_roles: input.creditRoles ?? [],
         supplements: input.supplements ?? [],
+        funder_name: input.funderName?.trim() ?? '',
+        grant_number: input.grantNumber?.trim() ?? '',
+        openalex_work_id: input.openAlexWorkId?.trim() ?? '',
+        tombstone_status: 'Active',
         submitted_by: actor.id,
         status: isStaff ? 'Published' : 'PendingReview',
       })
@@ -7155,5 +7630,208 @@ export class SupabaseLibraryService implements LibraryService {
       erasedLoans: rpcResult.erasedLoans ?? 0,
       erasedNotes: (rpcResult.erasedNotes ?? 0) + (deletedNotes?.length ?? 0),
     };
+  }
+
+  async updateLoanClaimStatus(
+    loanId: string,
+    action: 'ClaimsReturned' | 'DeclaredLost' | 'AgedToLost' | 'FoundInLibrary' | 'PaidReplacement',
+    replacementFee?: number
+  ): Promise<Loan> {
+    return this.rpc<Loan>('update_loan_claim_status', {
+      p_loan_id: loanId,
+      p_action: action,
+      p_replacement_fee: replacementFee ?? null,
+    });
+  }
+
+  async placeGroupHold(
+    workGroupId: string,
+    bookIds: string[]
+  ): Promise<{ reservation: Reservation; queuePosition: number }> {
+    const sb = this.client();
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to place a group hold.');
+    const { data: copiesData } = await sb.from('copies').select('book_id,status').in('book_id', bookIds);
+    const targetBookId = selectBestAvailableGroupBookId(
+      bookIds.map((id) => ({ id })),
+      (copiesData ?? []) as Array<Pick<Copy, 'book_id' | 'status'>>
+    );
+    if (!targetBookId) throw new Error('No edition available in title group.');
+    const placed = await this.placeHold(targetBookId, actor.id);
+    const patched = await this.updateRowById<Reservation>('reservations', placed.reservation.id, {
+      work_group_id: workGroupId,
+      is_group_hold: true,
+    });
+    return { reservation: patched, queuePosition: placed.queuePosition };
+  }
+
+  async moveHoldTarget(
+    reservationId: string,
+    targetBookId: string,
+    targetCopyId?: string | null
+  ): Promise<Reservation> {
+    return this.rpc<Reservation>('move_hold_target', {
+      p_reservation_id: reservationId,
+      p_target_book_id: targetBookId,
+      p_target_copy_id: targetCopyId ?? null,
+    });
+  }
+
+  async createProxyAuthorization(input: {
+    proxyMemberId: string;
+    proxyName: string;
+    canCheckout: boolean;
+    canPickupHolds: boolean;
+    expiresAt: string;
+  }): Promise<ProxyAuthorization> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to designate a proxy borrower.');
+    return this.insertRow<ProxyAuthorization>('proxy_authorizations', {
+      patron_id: actor.id,
+      proxy_member_id: input.proxyMemberId.trim(),
+      proxy_name: input.proxyName.trim(),
+      pickup_token: `PROXY-${Math.floor(1000 + Math.random() * 9000)}`,
+      can_checkout: input.canCheckout,
+      can_pickup_holds: input.canPickupHolds,
+      expires_at: input.expiresAt,
+      is_active: true,
+    });
+  }
+
+  async revokeProxyAuthorization(id: string): Promise<ProxyAuthorization> {
+    return this.updateRowById<ProxyAuthorization>('proxy_authorizations', id, { is_active: false });
+  }
+
+  async createArticleRequest(input: {
+    bookId: string;
+    chapterOrArticle: string;
+    pageRange: string;
+    purpose: string;
+  }): Promise<ArticleRequest> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to submit a chapter scan request.');
+    return this.insertRow<ArticleRequest>('article_requests', {
+      book_id: input.bookId,
+      member_id: actor.id,
+      member_name: actor.full_name,
+      chapter_or_article: input.chapterOrArticle.trim(),
+      page_range: input.pageRange.trim(),
+      purpose: input.purpose.trim(),
+      status: 'Pending',
+      scan_url: '',
+      expires_at: addDays(todayISODate(), 7),
+    });
+  }
+
+  async updateArticleRequestStatus(
+    id: string,
+    status: ArticleRequest['status'],
+    scanUrl?: string
+  ): Promise<ArticleRequest> {
+    const patch: Record<string, unknown> = { status };
+    if (scanUrl?.trim()) patch.scan_url = scanUrl.trim();
+    if (status === 'Ready') patch.expires_at = addDays(todayISODate(), 7);
+    return this.updateRowById<ArticleRequest>('article_requests', id, patch);
+  }
+
+  async openPosShift(input: { registerName: string; openingFloat: number; notes?: string }): Promise<PosShift> {
+    const staff = await this.getCurrentMember();
+    if (!staff) throw new Error('Staff authentication required.');
+    return this.insertRow<PosShift>('pos_shifts', {
+      register_name: input.registerName.trim() || 'Main Circulation Desk Till #1',
+      staff_id: staff.id,
+      staff_name: staff.full_name,
+      opening_float: input.openingFloat,
+      cash_collected: 0,
+      upi_collected: 0,
+      card_collected: 0,
+      expected_closing_cash: input.openingFloat,
+      actual_counted_cash: null,
+      variance: 0,
+      status: 'Open',
+      closed_at: null,
+      notes: input.notes?.trim() ?? '',
+    });
+  }
+
+  async closePosShift(id: string, actualCountedCash: number, notes?: string): Promise<PosShift> {
+    const sb = this.client();
+    const { data: current } = await sb.from('pos_shifts').select('*').eq('id', id).single();
+    const row = (current ?? {}) as PosShift;
+    const summary = summarizePosShift(
+      Number(row.opening_float ?? 0),
+      Number(row.cash_collected ?? 0),
+      Number(row.upi_collected ?? 0),
+      Number(row.card_collected ?? 0),
+      actualCountedCash
+    );
+    return this.updateRowById<PosShift>('pos_shifts', id, {
+      expected_closing_cash: summary.expectedClosingCash,
+      actual_counted_cash: actualCountedCash,
+      variance: summary.variance,
+      status: 'Closed',
+      closed_at: new Date().toISOString(),
+      ...(notes?.trim() ? { notes: notes.trim() } : {}),
+    });
+  }
+
+  async executeFiscalYearRollover(
+    targetYear: string,
+    rolloverEncumbrances: boolean,
+    carryOverPct: number,
+    inflationPct = 5
+  ): Promise<FiscalBudget[]> {
+    return this.rpc<FiscalBudget[]>('execute_fiscal_year_rollover', {
+      p_new_year: targetYear.trim(),
+      p_rollover_encumbrances: rolloverEncumbrances,
+      p_carryover_pct: carryOverPct,
+      p_inflation_pct: inflationPct,
+    });
+  }
+
+  async softDeleteBook(bookId: string): Promise<Book> {
+    return this.rpc<Book>('soft_delete_book', { p_book_id: bookId });
+  }
+
+  async restoreDeletedBook(bookId: string): Promise<Book> {
+    return this.rpc<Book>('restore_deleted_book', { p_book_id: bookId });
+  }
+
+  async recordConservationTreatment(input: {
+    bookId?: string | null;
+    copyId?: string | null;
+    archivalNodeId?: string | null;
+    treatmentType: ConservationTreatment['treatment_type'];
+    vaultTempC: number;
+    vaultRhPct: number;
+    conditionBefore: string;
+    conditionAfter: string;
+    notes: string;
+  }): Promise<ConservationTreatment> {
+    const staff = await this.getCurrentMember();
+    return this.insertRow<ConservationTreatment>('conservation_treatments', {
+      book_id: input.bookId ?? null,
+      copy_id: input.copyId ?? null,
+      archival_node_id: input.archivalNodeId ?? null,
+      treatment_type: input.treatmentType,
+      vault_temp_c: input.vaultTempC,
+      vault_rh_pct: input.vaultRhPct,
+      condition_before: input.conditionBefore.trim(),
+      condition_after: input.conditionAfter.trim(),
+      technician: staff?.full_name ?? 'Conservator',
+      notes: input.notes.trim(),
+    });
+  }
+
+  async tombstoneRepositoryItem(id: string, reason: string): Promise<RepositoryItem> {
+    return this.updateRowById<RepositoryItem>('repository_items', id, {
+      tombstone_status: 'Tombstoned',
+      tombstone_reason: reason.trim() || 'Withdrawn with persistent DOI tombstone.',
+      tombstoned_at: new Date().toISOString(),
+    });
+  }
+
+  async logLinkRotAudit(input: Omit<LinkRotAudit, 'id' | 'checked_at'>): Promise<LinkRotAudit> {
+    return this.insertRow<LinkRotAudit>('link_rot_audits', input);
   }
 }

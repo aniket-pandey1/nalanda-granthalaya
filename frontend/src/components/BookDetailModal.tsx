@@ -52,6 +52,13 @@ import {
   buildMementoArchiveUrl,
 } from '../services/fairAndArchiveApis.ts';
 import { buildBookAccessibilityJsonLd } from '../services/phase9StandardsApis.ts';
+import {
+  detectPreviousCheckout,
+  evaluateCulturalAccessProtocol,
+  exportArchivalToLinkedArtJsonLd,
+  exportBookToOpenWemiJsonLd,
+} from '../domain/phase10Governance.ts';
+import { probeIiifAuthorization } from '../services/phase10StandardsApis.ts';
 import { DigitalReaderModal } from './DigitalReaderModal.tsx';
 import { ShelfMapModal } from './ShelfMapModal.tsx';
 
@@ -113,6 +120,14 @@ interface BookDetailModalProps {
   }) => Promise<unknown>;
   onIssueItemRecall?: (loanId: string, reason: string) => Promise<unknown>;
   activeBookLoanId?: string | null;
+  allLoans?: import('../schemas/index.ts').Loan[];
+  onPlaceGroupHold?: (workGroupId: string, bookIds: string[]) => Promise<unknown>;
+  onCreateArticleRequest?: (input: {
+    bookId: string;
+    chapterOrArticle: string;
+    pageRange: string;
+    purpose: string;
+  }) => Promise<unknown>;
   onEditBook?: (item: EnrichedBook) => void;
   onOpenAuth: () => void;
 }
@@ -161,6 +176,9 @@ export function BookDetailModal({
   onRequestReadingRoomCall,
   onIssueItemRecall,
   activeBookLoanId = null,
+  allLoans = [],
+  onPlaceGroupHold,
+  onCreateArticleRequest,
   onEditBook,
   onOpenAuth,
 }: BookDetailModalProps) {
@@ -609,6 +627,39 @@ export function BookDetailModal({
                 >
                   MARCXML
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      exportBookToOpenWemiJsonLd(book, copies),
+                      `${book.id.slice(0, 8)}.openwemi.jsonld`,
+                      'application/ld+json'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                >
+                  OpenWEMI
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      exportArchivalToLinkedArtJsonLd({
+                        id: book.id,
+                        title: book.title,
+                        creator: book.authors[0],
+                        dateLabel: String(book.pub_year),
+                        callNumber: book.call_number,
+                        iiifManifestUrl: book.iiif_manifest_url ?? undefined,
+                      }),
+                      `${book.id.slice(0, 8)}.linkedart.jsonld`,
+                      'application/ld+json'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                >
+                  Linked Art
+                </button>
               </div>
               {(() => {
                 const links = buildConsortiaLookupLinks(book.title, book.isbn_13);
@@ -870,6 +921,56 @@ export function BookDetailModal({
                               Request Reading Room Call Slip
                             </button>
                           )}
+                          {onCreateArticleRequest && currentMember && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onCreateArticleRequest({
+                                  bookId: book.id,
+                                  chapterOrArticle: `Selected Chapter — ${book.title}`,
+                                  pageRange: 'pp. 1-24',
+                                  purpose: 'Fair-use academic scan-on-demand excerpt',
+                                }).then(() =>
+                                  setFeedback({
+                                    tone: 'ok',
+                                    text: 'Submitted Chapter / Article Scan-on-Demand request!',
+                                  })
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2 py-1 text-[10px] font-semibold text-indigo-950 hover:bg-indigo-100"
+                            >
+                              Request Chapter Scan
+                            </button>
+                          )}
+                          {(() => {
+                            const gate = evaluateCulturalAccessProtocol(
+                              book.cultural_protocol ?? 'Open',
+                              currentMember?.role ?? 'anon'
+                            );
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void probeIiifAuthorization(book.id, currentMember?.role ?? 'anon')
+                                    .then((res) =>
+                                      setFeedback({
+                                        tone: res.status === 200 ? 'ok' : 'err',
+                                        text: `${res.protocol}: HTTP ${res.status} — ${res.note}`,
+                                      })
+                                    )
+                                    .catch(() =>
+                                      setFeedback({
+                                        tone: gate.permitted ? 'ok' : 'err',
+                                        text: `Mukurtu Protocol: ${gate.label}`,
+                                      })
+                                    )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-[10px] font-semibold text-stone-800 hover:bg-stone-50"
+                              >
+                                IIIF Auth Probe ({book.cultural_protocol ?? 'Open'})
+                              </button>
+                            );
+                          })()}
                           {onIssueItemRecall && activeBookLoanId && currentMember && (
                             <button
                               type="button"
@@ -993,21 +1094,54 @@ export function BookDetailModal({
                       </button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={busy || book.is_archived || item.checkedOutCopies + item.reservedCopies === 0}
-                      onClick={() =>
-                        handleAction(
-                          () => onPlaceHold(book.id),
-                          'Added to the FIFO reservation waitlist!'
-                        )
-                      }
-                      className="rounded-lg bg-amber-800 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
-                    >
-                      Join Waitlist Queue
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy || book.is_archived || item.checkedOutCopies + item.reservedCopies === 0}
+                        onClick={() =>
+                          handleAction(
+                            () => onPlaceHold(book.id),
+                            'Added to the FIFO reservation waitlist!'
+                          )
+                        }
+                        className="rounded-lg bg-amber-800 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        Join Waitlist Queue
+                      </button>
+                      {onPlaceGroupHold && book.work_group_id && workSiblings.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={busy || book.is_archived}
+                          onClick={() =>
+                            handleAction(
+                              async () => {
+                                await onPlaceGroupHold(
+                                  book.work_group_id!,
+                                  [book.id, ...workSiblings.map((s) => s.book.id)]
+                                );
+                              },
+                              'Joined Koha Title-Group Hold (first available edition)!'
+                            )
+                          }
+                          className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-950 hover:bg-indigo-100 disabled:opacity-50"
+                        >
+                          Group Hold ({workSiblings.length + 1} editions)
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
+
+                {currentMember &&
+                  (() => {
+                    const prev = detectPreviousCheckout(currentMember.id, book.id, allLoans);
+                    if (!prev.previouslyBorrowed) return null;
+                    return (
+                      <p className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] font-medium text-sky-900">
+                        CheckPrevCheckout: You previously borrowed this title {prev.timesBorrowed} time(s) (last returned {prev.lastReturnedAt ?? 'recently'}).
+                      </p>
+                    );
+                  })()}
 
                 {feedback && (
                   <p

@@ -524,6 +524,12 @@ export interface RepositoryItem {
   version_notes?: string;
   retraction_status?: 'Clear' | 'Retracted' | 'Correction' | 'ExpressionOfConcern';
   retraction_notice_url?: string;
+  tombstone_status?: 'Active' | 'Tombstoned';
+  tombstone_reason?: string;
+  tombstoned_at?: string | null;
+  funder_name?: string;
+  grant_number?: string;
+  openalex_work_id?: string;
   created_at: string;
 }
 
@@ -939,6 +945,78 @@ export interface PatronConsentRecord {
   updated_at: string;
 }
 
+export interface ProxyAuthorization {
+  id: string;
+  patron_id: string;
+  proxy_member_id: string;
+  proxy_name: string;
+  pickup_token: string;
+  can_checkout: boolean;
+  can_pickup_holds: boolean;
+  expires_at: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ArticleRequest {
+  id: string;
+  book_id: string;
+  member_id: string;
+  member_name: string;
+  chapter_or_article: string;
+  page_range: string;
+  purpose: string;
+  status: 'Pending' | 'Scanning' | 'Ready' | 'Declined';
+  scan_url: string;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface PosShift {
+  id: string;
+  register_name: string;
+  staff_id: string | null;
+  staff_name: string;
+  opening_float: number;
+  cash_collected: number;
+  upi_collected: number;
+  card_collected: number;
+  expected_closing_cash: number;
+  actual_counted_cash: number | null;
+  variance: number;
+  status: 'Open' | 'Closed';
+  opened_at: string;
+  closed_at: string | null;
+  notes: string;
+}
+
+export interface ConservationTreatment {
+  id: string;
+  book_id: string | null;
+  copy_id: string | null;
+  archival_node_id: string | null;
+  treatment_type: 'Deacidification' | 'Rebinding' | 'MylarEncapsulation' | 'MoldRemediation' | 'BinderyBatch';
+  vault_temp_c: number;
+  vault_rh_pct: number;
+  condition_before: string;
+  condition_after: string;
+  technician: string;
+  notes: string;
+  performed_at: string;
+}
+
+export interface LinkRotAudit {
+  id: string;
+  source_type: 'Book' | 'Repository' | 'Archival';
+  source_id: string | null;
+  url: string;
+  http_status: number;
+  wayback_snapshot_url: string | null;
+  wayback_timestamp: string | null;
+  status: 'Healthy' | 'ArchivedOnly' | 'Broken';
+  checked_at: string;
+}
+
 export interface CrewWeedingCandidate {
   book_id: string;
   title: string;
@@ -1023,6 +1101,11 @@ export interface LibraryDatabase {
   reading_room_calls?: ReadingRoomCall[];
   circulation_overrides?: CirculationOverride[];
   patron_consent_records?: PatronConsentRecord[];
+  proxy_authorizations?: ProxyAuthorization[];
+  article_requests?: ArticleRequest[];
+  pos_shifts?: PosShift[];
+  conservation_treatments?: ConservationTreatment[];
+  link_rot_audits?: LinkRotAudit[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];

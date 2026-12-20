@@ -41,6 +41,10 @@ import {
 } from '../services/fairAndArchiveApis.ts';
 import { buildPatronConsentDefaults } from '../domain/phase9Governance.ts';
 import { buildPatronDataTakeoutJson } from '../services/phase9StandardsApis.ts';
+import {
+  evaluateAutomatedPatronBlocks,
+  isProxyAuthorizationActive,
+} from '../domain/phase10Governance.ts';
 import { buildUpiPaymentUri, generateQrDataUrl } from '../services/barcodePrint.ts';
 import { lookupBookByIsbn } from '../services/isbnLookup.ts';
 import { parseGoodreadsExportCsv, type GoodreadsImportPreview } from '../services/goodreadsImport.ts';
@@ -124,6 +128,19 @@ interface PatronPortalPageProps {
     granted: boolean
   ) => Promise<unknown>;
   onExecuteDpdpErasure?: () => Promise<{ erasedLoans: number; erasedNotes: number }>;
+  onUpdateLoanClaimStatus?: (
+    loanId: string,
+    action: 'ClaimsReturned' | 'DeclaredLost' | 'AgedToLost' | 'FoundInLibrary' | 'PaidReplacement',
+    replacementFee?: number
+  ) => Promise<unknown>;
+  onCreateProxyAuthorization?: (input: {
+    proxyMemberId: string;
+    proxyName: string;
+    canCheckout: boolean;
+    canPickupHolds: boolean;
+    expiresAt: string;
+  }) => Promise<unknown>;
+  onRevokeProxyAuthorization?: (id: string) => Promise<unknown>;
 }
 
 const SHELF_META: Record<ReadingShelf, string> = {
@@ -159,7 +176,12 @@ export function PatronPortalPage({
   onMarkCurbsideArrived,
   onSaveConsent,
   onExecuteDpdpErasure,
+  onUpdateLoanClaimStatus,
+  onCreateProxyAuthorization,
+  onRevokeProxyAuthorization,
 }: PatronPortalPageProps) {
+  const [proxyNameDraft, setProxyNameDraft] = useState('');
+  const [proxyMemberIdDraft, setProxyMemberIdDraft] = useState('');
   const { t, l, lang, setLang } = useI18n();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -503,6 +525,20 @@ export function PatronPortalPage({
         </div>
       </div>
 
+      {/* Phase 10: Automated Patron Block Rules Status (FOLIO mod-patron-blocks) */}
+      {(() => {
+        const blockEval = evaluateAutomatedPatronBlocks(currentMember, myLoans, myFines);
+        if (!blockEval.blocked) return null;
+        return (
+          <div className="rounded-xl border border-rose-300 bg-rose-50/90 px-4 py-3 text-xs text-rose-950">
+            <p className="font-bold">
+              Automated Circulation Block Active (FOLIO Block Rules):
+            </p>
+            <p className="mt-0.5 text-[11px]">{blockEval.reasons.join(' · ')}</p>
+          </div>
+        );
+      })()}
+
       {/* Active & Pending Loans */}
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
         <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
@@ -608,6 +644,45 @@ export function PatronPortalPage({
                               <RefreshCw className="h-3 w-3" aria-hidden="true" />
                               {l('Renew', 'नवीनीकरण')}
                             </button>
+                            {onUpdateLoanClaimStatus && (!loan.claim_status || loan.claim_status === 'None') && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyId === loan.id}
+                                  onClick={() =>
+                                    void runAction(
+                                      loan.id,
+                                      async () => {
+                                        await onUpdateLoanClaimStatus(loan.id, 'ClaimsReturned');
+                                      },
+                                      'Recorded Claims Returned on your loan; fine accruals paused during shelf check.'
+                                    )
+                                  }
+                                  className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                                >
+                                  Claims Returned
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === loan.id}
+                                  onClick={() =>
+                                    void runAction(
+                                      loan.id,
+                                      async () => {
+                                        await onUpdateLoanClaimStatus(loan.id, 'DeclaredLost');
+                                      },
+                                      'Reported item Declared Lost; replacement fee posted to fines ledger.'
+                                    )
+                                  }
+                                  className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-900 hover:bg-rose-100"
+                                >
+                                  Report Lost
+                                </button>
+                              </>
+                            )}
+                            {loan.claim_status && loan.claim_status !== 'None' && (
+                              <StatusBadge tone="amber">{loan.claim_status}</StatusBadge>
+                            )}
                           </div>
                         )}
                       </td>
@@ -1232,6 +1307,100 @@ export function PatronPortalPage({
                   })}
                 </div>
               )}
+            </div>
+
+            {/* Phase 10: Proxy Borrower Wallet & Chapter/Article Scan-on-Demand Requests */}
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-2">
+                <p className="font-bold text-emerald-950">
+                  Authorized Proxy Borrowers &amp; Hold Pickup Tokens ({(snapshot.proxy_authorizations ?? []).filter((p) => p.patron_id === currentMember.id).length})
+                </p>
+                {(snapshot.proxy_authorizations ?? [])
+                  .filter((p) => p.patron_id === currentMember.id)
+                  .slice(0, 3)
+                  .map((p) => (
+                    <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white p-2">
+                      <div>
+                        <p className="font-semibold text-stone-900">{p.proxy_name}</p>
+                        <p className="font-mono text-[10px] text-emerald-900">
+                          Token: {p.pickup_token} · {isProxyAuthorizationActive(p) ? `Valid until ${p.expires_at}` : 'Revoked/Expired'}
+                        </p>
+                      </div>
+                      {p.is_active && onRevokeProxyAuthorization && (
+                        <button
+                          type="button"
+                          onClick={() => void onRevokeProxyAuthorization(p.id)}
+                          className="rounded border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-800"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                {onCreateProxyAuthorization && (
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      value={proxyNameDraft}
+                      onChange={(e) => setProxyNameDraft(e.target.value)}
+                      placeholder="Proxy full name (e.g. Research Asst.)"
+                      className="min-w-36 flex-1 rounded border border-emerald-300 bg-white px-2 py-1 text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!proxyNameDraft.trim()) return;
+                        void runAction(
+                          'proxy-create',
+                          async () => {
+                            await onCreateProxyAuthorization({
+                              proxyMemberId: proxyMemberIdDraft || currentMember.id,
+                              proxyName: proxyNameDraft.trim(),
+                              canCheckout: true,
+                              canPickupHolds: true,
+                              expiresAt: new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10),
+                            });
+                            setProxyNameDraft('');
+                            setProxyMemberIdDraft('');
+                          },
+                          'Issued Authorized Proxy Pickup Token!'
+                        );
+                      }}
+                      className="rounded bg-emerald-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+                    >
+                      Authorize Proxy
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-sky-200 bg-sky-50/40 p-3 space-y-2">
+                <p className="font-bold text-sky-950">
+                  Chapter / Article Scan-on-Demand ({(snapshot.article_requests ?? []).filter((a) => a.member_id === currentMember.id).length})
+                </p>
+                {(snapshot.article_requests ?? []).filter((a) => a.member_id === currentMember.id).length === 0 ? (
+                  <p className="text-[11px] text-stone-600">
+                    Request partial chapter scans inside any book detail modal (Fair Use 20% cap).
+                  </p>
+                ) : (
+                  (snapshot.article_requests ?? [])
+                    .filter((a) => a.member_id === currentMember.id)
+                    .slice(0, 4)
+                    .map((ar) => (
+                      <div key={ar.id} className="rounded-lg border border-sky-200 bg-white p-2 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-stone-900">{ar.chapter_or_article}</span>
+                          <StatusBadge tone={ar.status === 'Ready' ? 'emerald' : 'amber'}>{ar.status}</StatusBadge>
+                        </div>
+                        <p className="text-[10px] text-stone-600">{ar.page_range} · Expires {ar.expires_at ?? 'N/A'}</p>
+                        {ar.status === 'Ready' && ar.scan_url && (
+                          <a href={ar.scan_url} target="_blank" rel="noopener noreferrer" className="text-[10px] font-semibold text-sky-800 underline">
+                            Open Expiring PDF Scan ↗
+                          </a>
+                        )}
+                      </div>
+                    ))
+                )}
+              </div>
             </div>
           </form>
         </section>

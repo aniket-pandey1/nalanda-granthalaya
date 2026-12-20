@@ -1146,6 +1146,18 @@ function AppContent() {
                     await refreshAll();
                     return res;
                   }}
+                  onUpdateLoanClaimStatus={async (loanId, action, replacementFee) => {
+                    await service.updateLoanClaimStatus(loanId, action, replacementFee);
+                    await refreshAll();
+                  }}
+                  onCreateProxyAuthorization={async (input) => {
+                    await service.createProxyAuthorization(input);
+                    await refreshAll();
+                  }}
+                  onRevokeProxyAuthorization={async (id) => {
+                    await service.revokeProxyAuthorization(id);
+                    await refreshAll();
+                  }}
                 />
               </Suspense>
             )}
@@ -1462,6 +1474,46 @@ function AppContent() {
                     await service.updateReadingRoomCallStatus(id, status, tableAssignment);
                     await refreshAll();
                   }}
+                  onUpdateLoanClaimStatus={async (loanId, action, replacementFee) => {
+                    await service.updateLoanClaimStatus(loanId, action, replacementFee);
+                    await refreshAll();
+                  }}
+                  onMoveHoldTarget={async (reservationId, targetBookId, targetCopyId) => {
+                    await service.moveHoldTarget(reservationId, targetBookId, targetCopyId);
+                    await refreshAll();
+                  }}
+                  onOpenPosShift={async (input) => {
+                    await service.openPosShift(input);
+                    await refreshAll();
+                  }}
+                  onClosePosShift={async (id, actualCountedCash, notes) => {
+                    await service.closePosShift(id, actualCountedCash, notes);
+                    await refreshAll();
+                  }}
+                  onExecuteFiscalRollover={async (targetYear, rolloverEncumbrances, carryOverPct, inflationPct) => {
+                    await service.executeFiscalYearRollover(targetYear, rolloverEncumbrances, carryOverPct, inflationPct);
+                    await refreshAll();
+                  }}
+                  onSoftDeleteBook={async (bookId) => {
+                    await service.softDeleteBook(bookId);
+                    await refreshAll();
+                  }}
+                  onRestoreDeletedBook={async (bookId) => {
+                    await service.restoreDeletedBook(bookId);
+                    await refreshAll();
+                  }}
+                  onRecordConservationTreatment={async (input) => {
+                    await service.recordConservationTreatment(input);
+                    await refreshAll();
+                  }}
+                  onLogLinkRotAudit={async (input) => {
+                    await service.logLinkRotAudit(input);
+                    await refreshAll();
+                  }}
+                  onUpdateArticleRequestStatus={async (id, status, scanUrl) => {
+                    await service.updateArticleRequestStatus(id, status, scanUrl);
+                    await refreshAll();
+                  }}
                 />
               </Suspense>
             )}
@@ -1576,6 +1628,10 @@ function AppContent() {
                   }}
                   onUpdateRepositoryRetraction={async (id, status, noticeUrl) => {
                     await service.updateRepositoryRetractionStatus(id, status, noticeUrl);
+                    await refreshAll();
+                  }}
+                  onTombstoneRepositoryItem={async (id, reason) => {
+                    await service.tombstoneRepositoryItem(id, reason);
                     await refreshAll();
                   }}
                   onSubmitRepositoryItem={async (input) => {
@@ -1843,6 +1899,15 @@ function AppContent() {
           }}
           onIssueItemRecall={async (loanId, reason) => {
             await service.issueItemRecall(loanId, reason);
+            await refreshAll();
+          }}
+          allLoans={snapshot?.loans ?? []}
+          onPlaceGroupHold={async (workGroupId, bookIds) => {
+            await service.placeGroupHold(workGroupId, bookIds);
+            await refreshAll();
+          }}
+          onCreateArticleRequest={async (input) => {
+            await service.createArticleRequest(input);
             await refreshAll();
           }}
           activeBookLoanId={

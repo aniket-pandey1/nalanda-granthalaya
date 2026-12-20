@@ -44,6 +44,10 @@ import type {
   SuggestionStatus,
 } from '../schemas/index.ts';
 import { checkBorrowEligibility, getMemberUnpaidFineTotal } from '../domain/eligibility.ts';
+import {
+  evaluateLostReplacementBilling,
+  runCatalogIntegrityAudit,
+} from '../domain/phase10Governance.ts';
 import { StatusBadge, copyStatusTone } from '../components/StatusBadge.tsx';
 import {
   buildUpiPaymentUri,
@@ -317,6 +321,41 @@ interface LibrarianAdminPageProps {
     status: import('../schemas/index.ts').ReadingRoomCall['status'],
     tableAssignment?: string
   ) => Promise<unknown>;
+  onUpdateLoanClaimStatus?: (
+    loanId: string,
+    action: 'ClaimsReturned' | 'DeclaredLost' | 'AgedToLost' | 'FoundInLibrary' | 'PaidReplacement',
+    replacementFee?: number
+  ) => Promise<unknown>;
+  onMoveHoldTarget?: (reservationId: string, targetBookId: string, targetCopyId?: string | null) => Promise<unknown>;
+  onOpenPosShift?: (input: { registerName: string; openingFloat: number; notes?: string }) => Promise<unknown>;
+  onClosePosShift?: (id: string, actualCountedCash: number, notes?: string) => Promise<unknown>;
+  onExecuteFiscalRollover?: (
+    targetYear: string,
+    rolloverEncumbrances: boolean,
+    carryOverPct: number,
+    inflationPct?: number
+  ) => Promise<unknown>;
+  onSoftDeleteBook?: (bookId: string) => Promise<unknown>;
+  onRestoreDeletedBook?: (bookId: string) => Promise<unknown>;
+  onRecordConservationTreatment?: (input: {
+    bookId?: string | null;
+    copyId?: string | null;
+    archivalNodeId?: string | null;
+    treatmentType: import('../schemas/index.ts').ConservationTreatment['treatment_type'];
+    vaultTempC: number;
+    vaultRhPct: number;
+    conditionBefore: string;
+    conditionAfter: string;
+    notes: string;
+  }) => Promise<unknown>;
+  onLogLinkRotAudit?: (
+    input: Omit<import('../schemas/index.ts').LinkRotAudit, 'id' | 'checked_at'>
+  ) => Promise<unknown>;
+  onUpdateArticleRequestStatus?: (
+    id: string,
+    status: import('../schemas/index.ts').ArticleRequest['status'],
+    scanUrl?: string
+  ) => Promise<unknown>;
 }
 
 export function LibrarianAdminPage({
@@ -378,7 +417,21 @@ export function LibrarianAdminPage({
   onIssueItemRecall,
   onRecordCirculationOverride,
   onUpdateReadingRoomCallStatus,
+  onUpdateLoanClaimStatus,
+  onMoveHoldTarget,
+  onOpenPosShift,
+  onClosePosShift,
+  onExecuteFiscalRollover,
+  onSoftDeleteBook,
+  onRestoreDeletedBook,
+  onRecordConservationTreatment,
+  onLogLinkRotAudit,
+  onUpdateArticleRequestStatus,
 }: LibrarianAdminPageProps) {
+  const [posFloatDraft, setPosFloatDraft] = useState('1000');
+  const [posCountDraft, setPosCountDraft] = useState('1250');
+  const [moveHoldTargetBookId, setMoveHoldTargetBookId] = useState('');
+  const [showIntegrityAudit, setShowIntegrityAudit] = useState(false);
   const { t, l } = useI18n();
   const [subTab, setSubTab] = useState<
     | 'desk'
@@ -745,6 +798,7 @@ export function LibrarianAdminPage({
               });
             }}
             onCreateAcquisitionClaim={onCreateAcquisitionClaim}
+            onExecuteFiscalRollover={onExecuteFiscalRollover}
           />
         </Suspense>
       )}
@@ -792,6 +846,8 @@ export function LibrarianAdminPage({
             onReviewEmbargoRequest={onReviewEmbargoRequest}
             onUpdateAppointmentStatus={onUpdateAppointmentStatus}
             onUpdateReadingRoomCallStatus={onUpdateReadingRoomCallStatus}
+            onRecordConservationTreatment={onRecordConservationTreatment}
+            onLogLinkRotAudit={onLogLinkRotAudit}
           />
         </Suspense>
       )}
@@ -1143,8 +1199,112 @@ export function LibrarianAdminPage({
                       ) : loan.recalled_at ? (
                         <StatusBadge tone="rose">Recalled</StatusBadge>
                       ) : null}
+                      {onUpdateLoanClaimStatus && (!loan.claim_status || loan.claim_status === 'None') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const billing = evaluateLostReplacementBilling(
+                              loan.due_date,
+                              bookMap.get(loan.book_id)?.replacement_cost
+                            );
+                            handleAction(
+                              async () => {
+                                await onUpdateLoanClaimStatus(loan.id, 'AgedToLost', billing.totalCharge);
+                              },
+                              `Billed Aged-to-Lost replacement (${snapshot.library_settings.currency} ${billing.totalCharge}).`
+                            );
+                          }}
+                          className="shrink-0 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-950"
+                        >
+                          Age to Lost
+                        </button>
+                      )}
+                      {onUpdateLoanClaimStatus &&
+                        (loan.claim_status === 'ClaimsReturned' ||
+                          loan.claim_status === 'DeclaredLost' ||
+                          loan.claim_status === 'AgedToLost') && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAction(
+                                async () => {
+                                  await onUpdateLoanClaimStatus(loan.id, 'FoundInLibrary');
+                                },
+                                'Resolved claim as Found in Library; copy marked Available.'
+                              )
+                            }
+                            className="shrink-0 rounded bg-emerald-800 px-2 py-0.5 text-[10px] font-semibold text-white"
+                          >
+                            Found in Library
+                          </button>
+                        )}
                     </div>
                   ))}
+                {onMoveHoldTarget && snapshot.reservations.some((r) => r.status === 'Queued' || r.status === 'ReadyForPickup') && (
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-2.5 space-y-1.5">
+                    <p className="font-semibold text-indigo-950">Koha 25.11 Move Hold to Alternate Title</p>
+                    {snapshot.reservations
+                      .filter((r) => r.status === 'Queued' || r.status === 'ReadyForPickup')
+                      .slice(0, 2)
+                      .map((res) => (
+                        <div key={`mv-${res.id}`} className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-medium">{bookMap.get(res.book_id)?.title}</span>
+                          <select
+                            value={moveHoldTargetBookId || snapshot.books[0]?.id || ''}
+                            onChange={(e) => setMoveHoldTargetBookId(e.target.value)}
+                            className="rounded border border-indigo-300 bg-white px-2 py-0.5 text-[10px]"
+                          >
+                            {snapshot.books.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.title}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAction(async () => {
+                                await onMoveHoldTarget(res.id, moveHoldTargetBookId || snapshot.books[0]?.id || res.book_id);
+                              }, 'Moved hold to selected edition/title.')
+                            }
+                            className="rounded bg-indigo-900 px-2 py-0.5 text-[10px] font-semibold text-white"
+                          >
+                            Move Hold
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                )}
+                {onUpdateArticleRequestStatus && (snapshot.article_requests ?? []).length > 0 && (
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-2.5 space-y-1">
+                    <p className="font-semibold text-sky-950">
+                      Chapter Scan Queue ({(snapshot.article_requests ?? []).filter((a) => a.status === 'Pending').length} pending)
+                    </p>
+                    {(snapshot.article_requests ?? []).slice(0, 2).map((ar) => (
+                      <div key={ar.id} className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate">{ar.member_name}: {ar.chapter_or_article} ({ar.page_range})</span>
+                        {ar.status !== 'Ready' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAction(
+                                async () => {
+                                  await onUpdateArticleRequestStatus(ar.id, 'Ready');
+                                },
+                                'Marked chapter scan Ready with 7-day expiring link.'
+                              )
+                            }
+                            className="rounded bg-sky-900 px-2 py-0.5 text-[10px] font-semibold text-white"
+                          >
+                            Mark Scan Ready
+                          </button>
+                        ) : (
+                          <StatusBadge tone="emerald">Ready</StatusBadge>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
 
@@ -1277,6 +1437,14 @@ export function LibrarianAdminPage({
               )}
               <button
                 type="button"
+                onClick={() => setShowIntegrityAudit((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-950 hover:bg-indigo-100"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                Integrity Audit
+              </button>
+              <button
+                type="button"
                 onClick={() => onOpenBookForm(null)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
               >
@@ -1285,6 +1453,46 @@ export function LibrarianAdminPage({
               </button>
             </div>
           </div>
+
+          {showIntegrityAudit && (() => {
+            const audit = runCatalogIntegrityAudit(snapshot.books, snapshot.copies, snapshot.loans);
+            const deletedBooks = snapshot.books.filter((b) => Boolean(b.deleted_at));
+            return (
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-indigo-950">
+                    Koha 25.05 System Integrity Audit — Health Score: {audit.healthScore}/100 ({audit.findings.length} notice(s))
+                  </p>
+                  <StatusBadge tone={audit.healthScore >= 90 ? 'emerald' : 'amber'}>
+                    {deletedBooks.length} in Soft-Delete Vault
+                  </StatusBadge>
+                </div>
+                {audit.findings.slice(0, 4).map((f, idx) => (
+                  <p key={`${f.code}-${idx}`} className="text-[11px] text-stone-700">
+                    <strong>[{f.severity}] {f.code}:</strong> {f.message}
+                  </p>
+                ))}
+                {deletedBooks.length > 0 && onRestoreDeletedBook && (
+                  <div className="flex flex-wrap gap-2 border-t border-indigo-200 pt-2">
+                    {deletedBooks.map((db) => (
+                      <button
+                        key={db.id}
+                        type="button"
+                        onClick={() =>
+                          handleAction(async () => {
+                            await onRestoreDeletedBook(db.id);
+                          }, `Restored "${db.title}" from Recycle Vault!`)
+                        }
+                        className="rounded-lg bg-emerald-800 px-2.5 py-1 text-[11px] font-semibold text-white"
+                      >
+                        Undelete: {db.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {queuedCopiesList.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/90 px-4 py-3 text-xs">
@@ -1443,6 +1651,19 @@ export function LibrarianAdminPage({
                             >
                               {book.is_archived ? 'Restore' : 'Archive'}
                             </button>
+                            {onSoftDeleteBook && !book.deleted_at && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAction(async () => {
+                                    await onSoftDeleteBook(book.id);
+                                  }, `Moved "${book.title}" to Koha 26.05 Soft-Delete Vault.`)
+                                }
+                                className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                              >
+                                Soft Delete
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2687,6 +2908,79 @@ export function LibrarianAdminPage({
               </button>
             )}
           </div>
+
+          {/* Phase 10: Koha POS Cash Register Drawer & Shift Reconciliation */}
+          <section className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 text-xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold text-emerald-950">
+                POS Cash Register Drawer &amp; Shift Reconciliation (Koha POS · {(snapshot.pos_shifts ?? []).length} shift(s))
+              </p>
+              {onOpenPosShift && !(snapshot.pos_shifts ?? []).some((s) => s.status === 'Open') && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    value={posFloatDraft}
+                    onChange={(e) => setPosFloatDraft(e.target.value)}
+                    className="w-20 rounded border border-emerald-300 bg-white px-2 py-1 font-mono"
+                    aria-label="Opening till float"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAction(async () => {
+                        await onOpenPosShift({
+                          registerName: 'Main Circulation Desk Till #1',
+                          openingFloat: Number(posFloatDraft) || 1000,
+                        });
+                      }, 'Opened new POS register drawer shift.')
+                    }
+                    className="rounded-lg bg-emerald-900 px-2.5 py-1 font-semibold text-white"
+                  >
+                    Open Till Shift
+                  </button>
+                </div>
+              )}
+            </div>
+            {(snapshot.pos_shifts ?? []).slice(0, 2).map((sh) => (
+              <div key={sh.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white p-2.5">
+                <div>
+                  <p className="font-semibold text-stone-900">
+                    {sh.register_name} · <span className="font-mono">{sh.staff_name}</span>
+                  </p>
+                  <p className="text-[10px] text-stone-600">
+                    Float {sh.opening_float} · Cash {sh.cash_collected} · UPI {sh.upi_collected} · Card {sh.card_collected} · Expected Cash: <strong>{sh.expected_closing_cash}</strong>
+                    {sh.status === 'Closed' ? ` · Variance: ${sh.variance}` : ''}
+                  </p>
+                </div>
+                {sh.status === 'Open' && onClosePosShift ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      value={posCountDraft}
+                      onChange={(e) => setPosCountDraft(e.target.value)}
+                      className="w-20 rounded border border-stone-300 px-2 py-1 font-mono"
+                      aria-label="Actual counted cash"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleAction(async () => {
+                          await onClosePosShift(sh.id, Number(posCountDraft) || 0, 'Closed at end of desk shift');
+                        }, 'Closed POS shift and computed Z-report variance!')
+                      }
+                      className="rounded-lg bg-stone-900 px-2.5 py-1 font-semibold text-white"
+                    >
+                      Close Shift Z-Report
+                    </button>
+                  </div>
+                ) : (
+                  <StatusBadge tone={Math.abs(sh.variance) < 0.01 ? 'emerald' : 'amber'}>
+                    {sh.status} (Var: {sh.variance})
+                  </StatusBadge>
+                )}
+              </div>
+            ))}
+          </section>
 
           {filteredFines.length === 0 ? (
             <p className="rounded-2xl border border-stone-200 bg-white p-6 text-sm text-stone-600">

@@ -295,6 +295,35 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     expect(fs.existsSync(path.join(functionsDir, 'iiif-change-discovery/index.ts'))).toBe(true);
     expect(fs.existsSync(path.resolve(migrationsDir, '../../frontend/public/llms.txt'))).toBe(true);
 
+    const m22 = fs.readFileSync(
+      path.join(migrationsDir, '202612210022_phase10_enterprise_research_edition.sql'),
+      'utf8',
+    );
+    for (const tbl of [
+      'proxy_authorizations',
+      'article_requests',
+      'pos_shifts',
+      'conservation_treatments',
+      'link_rot_audits',
+    ]) {
+      expect(m22).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+      expect(m22).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY;`);
+    }
+    expect(m22).toContain('CREATE OR REPLACE FUNCTION public.update_loan_claim_status');
+    expect(m22).toContain('CREATE OR REPLACE FUNCTION public.move_hold_target');
+    expect(m22).toContain('CREATE OR REPLACE FUNCTION public.soft_delete_book');
+    expect(m22).toContain('CREATE OR REPLACE FUNCTION public.execute_fiscal_year_rollover');
+
+    const m23 = fs.readFileSync(
+      path.join(migrationsDir, '202612210023_seed_phase10_data.sql'),
+      'utf8',
+    );
+    expect(m23).toContain('PROXY-9402');
+    expect(m23).toContain('MylarEncapsulation');
+
+    expect(fs.existsSync(path.join(functionsDir, 'iiif-content-search/index.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(functionsDir, 'iiif-auth/index.ts'))).toBe(true);
+
     // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
     const m13 = fs.readFileSync(
       path.join(migrationsDir, '202612200013_fix_anon_select_policies.sql'),

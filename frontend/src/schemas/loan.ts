@@ -23,6 +23,9 @@ export const LoanSchema = z.object({
   is_anonymized: z.boolean().optional(),
   recalled_at: z.string().nullable().optional(),
   recall_due_date: z.string().nullable().optional(),
+  claim_status: z.enum(['None', 'ClaimsReturned', 'DeclaredLost', 'AgedToLost', 'Resolved']).optional(),
+  claimed_returned_at: z.string().nullable().optional(),
+  replacement_fee_billed: z.number().nonnegative().optional(),
   created_at: z.string().min(10).optional(),
 });
 

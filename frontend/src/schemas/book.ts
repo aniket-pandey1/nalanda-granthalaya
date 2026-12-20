@@ -103,6 +103,9 @@ export const BookSchema = z.object({
   tk_labels: z.array(z.string().trim().min(1)).optional(),
   external_link_health: z.enum(['Healthy', 'Redirected', 'Broken', 'Unchecked']).optional(),
   memento_url: z.string().trim().optional(),
+  cultural_protocol: z.enum(['Open', 'CommunityOnly', 'ElderApprovalRequired', 'SeasonalRestriction']).optional(),
+  deleted_at: z.string().nullable().optional(),
+  deleted_by: z.string().uuid().nullable().optional(),
   created_at: z.string().min(10),
   updated_at: z.string().min(10).optional(),
 });

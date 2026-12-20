@@ -2,6 +2,7 @@ import type {
   AcquisitionClaim,
   AiProvenanceTelemetry,
   AnonymousCirculationStat,
+  ArticleRequest,
   AuditLogEntry,
   AuthorityTerm,
   ArchivalEadNode,
@@ -15,6 +16,7 @@ import type {
   CirculationOverride,
   ClubDiscussion,
   CoarNotification,
+  ConservationTreatment,
   Copy,
   CopyConditionLog,
   CounterUsageReport,
@@ -38,6 +40,7 @@ import type {
   LibraryExhibit,
   LibraryHoliday,
   LibrarySettings,
+  LinkRotAudit,
   Loan,
   MakerspaceJob,
   MarcStagingBatch,
@@ -47,8 +50,10 @@ import type {
   PatronBookNote,
   PatronConsentRecord,
   PatronNotification,
+  PosShift,
   PremisEvent,
   PreservationObject,
+  ProxyAuthorization,
   PurchaseOrder,
   ReadingChallenge,
   ReadingListItem,
@@ -436,6 +441,31 @@ export interface Database {
         Row: PatronConsentRecord;
         Insert: Omit<PatronConsentRecord, 'id' | 'updated_at'> & { id?: string };
         Update: Partial<Omit<PatronConsentRecord, 'id'>>;
+      };
+      proxy_authorizations: {
+        Row: ProxyAuthorization;
+        Insert: Omit<ProxyAuthorization, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ProxyAuthorization, 'id' | 'created_at'>>;
+      };
+      article_requests: {
+        Row: ArticleRequest;
+        Insert: Omit<ArticleRequest, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ArticleRequest, 'id' | 'created_at'>>;
+      };
+      pos_shifts: {
+        Row: PosShift;
+        Insert: Omit<PosShift, 'id' | 'opened_at'> & { id?: string };
+        Update: Partial<Omit<PosShift, 'id' | 'opened_at'>>;
+      };
+      conservation_treatments: {
+        Row: ConservationTreatment;
+        Insert: Omit<ConservationTreatment, 'id' | 'performed_at'> & { id?: string };
+        Update: Partial<Omit<ConservationTreatment, 'id' | 'performed_at'>>;
+      };
+      link_rot_audits: {
+        Row: LinkRotAudit;
+        Insert: Omit<LinkRotAudit, 'id' | 'checked_at'> & { id?: string };
+        Update: Partial<Omit<LinkRotAudit, 'id' | 'checked_at'>>;
       };
     };
   };

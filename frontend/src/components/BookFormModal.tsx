@@ -103,6 +103,7 @@ export function BookFormModal({
   const [doi, setDoi] = useState('');
   const [iiifManifestUrl, setIiifManifestUrl] = useState('');
   const [workGroupId, setWorkGroupId] = useState('');
+  const [culturalProtocol, setCulturalProtocol] = useState<'Open' | 'CommunityOnly' | 'ElderApprovalRequired' | 'SeasonalRestriction'>('Open');
   const [isCdlRestricted, setIsCdlRestricted] = useState(false);
   const [marcXmlDraft, setMarcXmlDraft] = useState('');
 
@@ -160,6 +161,7 @@ export function BookFormModal({
       setDoi(initialBook.doi ?? '');
       setIiifManifestUrl(initialBook.iiif_manifest_url ?? '');
       setWorkGroupId(initialBook.work_group_id ?? '');
+      setCulturalProtocol(initialBook.cultural_protocol ?? 'Open');
       setIsCdlRestricted(Boolean(initialBook.is_cdl_restricted));
       setInitialCopyCount(0);
     } else {
@@ -192,6 +194,7 @@ export function BookFormModal({
       setDoi('');
       setIiifManifestUrl('');
       setWorkGroupId('');
+      setCulturalProtocol('Open');
       setIsCdlRestricted(false);
       setInitialCopyCount(1);
       setInitialShelfLocation('Floor 1 · General · A1');
@@ -358,6 +361,7 @@ export function BookFormModal({
       doi: doi.trim() || null,
       iiif_manifest_url: iiifManifestUrl.trim() || null,
       work_group_id: workGroupId.trim() || null,
+      cultural_protocol: culturalProtocol,
       is_cdl_restricted: isCdlRestricted,
       created_at: initialBook?.created_at ?? new Date().toISOString(),
     };
@@ -1082,15 +1086,37 @@ export function BookFormModal({
           )}
 
           {initialBook && (
-            <label className="sm:col-span-2 flex items-center gap-2 text-sm text-stone-800">
-              <input
-                type="checkbox"
-                checked={isArchived}
-                onChange={(e) => setIsArchived(e.target.checked)}
-                className="h-4 w-4 rounded border-stone-300 text-emerald-800"
-              />
-              Soft-archive this title (hides from default catalog search while preserving loan history)
-            </label>
+            <div className="sm:col-span-2 grid gap-2 sm:grid-cols-2 items-center rounded-lg border border-amber-200 bg-amber-50/40 p-2.5 text-xs">
+              <div>
+                <label htmlFor="cultural-protocol" className="block font-semibold text-amber-950">
+                  Mukurtu Cultural Protocol Gate
+                </label>
+                <select
+                  id="cultural-protocol"
+                  value={culturalProtocol}
+                  onChange={(e) =>
+                    setCulturalProtocol(
+                      e.target.value as 'Open' | 'CommunityOnly' | 'ElderApprovalRequired' | 'SeasonalRestriction'
+                    )
+                  }
+                  className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="Open">Open Public Access</option>
+                  <option value="CommunityOnly">Community Members Only (Signed-In)</option>
+                  <option value="ElderApprovalRequired">Elder / Archivist Approval Required</option>
+                  <option value="SeasonalRestriction">Seasonal Cultural Protocol</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-stone-800 pt-3">
+                <input
+                  type="checkbox"
+                  checked={isArchived}
+                  onChange={(e) => setIsArchived(e.target.checked)}
+                  className="h-4 w-4 rounded border-stone-300 text-emerald-800"
+                />
+                Soft-archive this title (hides from default catalog search while preserving loan history)
+              </label>
+            </div>
           )}
 
           <div className="sm:col-span-2 flex justify-end gap-2 border-t border-stone-200 pt-4">

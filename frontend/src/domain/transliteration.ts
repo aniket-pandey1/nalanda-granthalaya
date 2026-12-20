@@ -122,6 +122,16 @@ export function transliterateIndicToLatin(input: string): string {
   return result.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+const PRECOMPUTED_PHONETIC_EQUIVALENTS: ReadonlyArray<{
+  latinKey: string;
+  variants: string[];
+  romanizedVariants: string[];
+}> = PHONETIC_EQUIVALENTS.map(([latinKey, variants]) => ({
+  latinKey,
+  variants,
+  romanizedVariants: variants.map((v) => transliterateIndicToLatin(v)),
+}));
+
 /**
  * Expands a search string across Indic scripts & Roman phonetic equivalents so non-Latin queries
  * retrieve Latin/Romanized holdings and vice-versa.
@@ -140,14 +150,14 @@ export function expandCrossScriptQueries(query: string): string[] {
   }
 
   const lower = trimmed.toLowerCase();
-  for (const [latinKey, variants] of PHONETIC_EQUIVALENTS) {
-    const hitsLatin = lower.includes(latinKey) || romanized.includes(latinKey);
-    const hitsVariant = variants.some(
-      (v) => trimmed.includes(v) || transliterateIndicToLatin(v).includes(romanized)
-    );
+  for (const entry of PRECOMPUTED_PHONETIC_EQUIVALENTS) {
+    const hitsLatin = lower.includes(entry.latinKey) || romanized.includes(entry.latinKey);
+    const hitsVariant =
+      entry.variants.some((v) => trimmed.includes(v)) ||
+      (romanized.length > 0 && entry.romanizedVariants.some((rv) => rv.includes(romanized)));
     if (hitsLatin || hitsVariant) {
-      results.add(latinKey);
-      variants.forEach((v) => results.add(v));
+      results.add(entry.latinKey);
+      entry.variants.forEach((v) => results.add(v));
     }
   }
 
