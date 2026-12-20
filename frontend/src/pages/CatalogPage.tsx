@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  Bell,
   Bookmark,
   BookmarkCheck,
   BookOpen,
   BookPlus,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Filter,
   GitBranch,
   Layers,
   Lightbulb,
+  MessageSquare,
   RotateCcw,
   Rss,
   Search,
@@ -24,16 +27,24 @@ import {
   type CatalogFilterState,
   type EnrichedBook,
 } from '../domain/catalogQuery.ts';
+import {
+  buildColdStartGraphPicks,
+  triageReferenceQuestion,
+} from '../domain/phase7Discovery.ts';
 import { SEMANTIC_EXAMPLE_QUERIES } from '../domain/semanticSearch.ts';
 import type {
   AuthorityTerm,
   BookFormat,
+  BookRelation,
   ExhibitItem,
   LibraryExhibit,
+  Loan,
   Member,
+  SubjectGuide,
 } from '../schemas/index.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { IFLA_AI_MODEL_CARD } from '../domain/scholarlyIR.ts';
+import { LOCAL_CONTEXTS_LABELS } from '../services/fairAndArchiveApis.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import { buildCoinsTitleAttr } from '../services/bibliographicFormats.ts';
 import { useI18n } from '../i18n/translations.ts';
@@ -53,10 +64,15 @@ interface CatalogPageProps {
     branches: string[];
     moods?: string[];
     examTracks?: string[];
+    seriesNames?: string[];
+    tkLabels?: string[];
     yearBounds: { min: number; max: number };
   };
   exhibits?: LibraryExhibit[];
   exhibitItems?: ExhibitItem[];
+  subjectGuides?: SubjectGuide[];
+  loans?: Loan[];
+  bookRelations?: BookRelation[];
   matchedAuthorities?: AuthorityTerm[];
   opdsFeedUrl?: string;
   opds2FeedUrl?: string;
@@ -68,6 +84,13 @@ interface CatalogPageProps {
   onOpenKnowledgeGraph?: (item?: EnrichedBook) => void;
   onAddBook?: () => void;
   onSuggestBook?: () => void;
+  onSaveSearchAlert?: (input: {
+    label: string;
+    queryText: string;
+    filtersJson: Record<string, unknown>;
+    frequency?: 'Daily' | 'Weekly';
+  }) => Promise<unknown>;
+  onAskLibrarian?: (input: { subject: string; question: string }) => Promise<unknown>;
 }
 
 export function CatalogPage({
@@ -81,6 +104,9 @@ export function CatalogPage({
   facetOptions,
   exhibits = [],
   exhibitItems = [],
+  subjectGuides = [],
+  loans = [],
+  bookRelations = [],
   matchedAuthorities = [],
   opdsFeedUrl,
   opds2FeedUrl,
@@ -92,10 +118,19 @@ export function CatalogPage({
   onOpenKnowledgeGraph,
   onAddBook,
   onSuggestBook,
+  onSaveSearchAlert,
+  onAskLibrarian,
 }: CatalogPageProps) {
   const { t, l } = useI18n();
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [showIflaAiCard, setShowIflaAiCard] = useState(false);
+  const [showRefDesk, setShowRefDesk] = useState(false);
+  const [refSubject, setRefSubject] = useState('');
+  const [refQuestion, setRefQuestion] = useState('');
+  const [refSending, setRefSending] = useState(false);
+  const [refNotice, setRefNotice] = useState<string | null>(null);
+  const [savingAlert, setSavingAlert] = useState(false);
+  const [alertNotice, setAlertNotice] = useState<string | null>(null);
 
   const pageSize = filters.pageSize ?? 6;
   const page = filters.page ?? 1;
@@ -124,6 +159,8 @@ export function CatalogPage({
     (filters.mood ?? 'all') !== 'all',
     (filters.pace ?? 'all') !== 'all',
     (filters.examTrack ?? 'all') !== 'all',
+    (filters.seriesName ?? 'all') !== 'all',
+    (filters.tkLabel ?? 'all') !== 'all',
     (filters.accessibilityFeature ?? 'all') !== 'all',
     Boolean(filters.hazardFreeOnly),
     Boolean(filters.serendipityWeight && filters.serendipityWeight > 0),
@@ -133,6 +170,8 @@ export function CatalogPage({
   ].filter(Boolean).length;
 
   const hasActiveFilters = filters.query !== '' || activeFacetCount > 0;
+  const coldStartPicks = buildColdStartGraphPicks(allCatalog, loans, bookRelations, 3);
+  const liveTriage = triageReferenceQuestion(refSubject, refQuestion, allCatalog);
   const workClusters = filters.groupByWork ? clusterCatalogByWork(items) : null;
   const showFacetDrawer = filtersExpanded || activeFacetCount > 0;
 
@@ -210,6 +249,16 @@ export function CatalogPage({
                 >
                   <GitBranch className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
                   {t('askCollectionLabel')}
+                </button>
+              )}
+              {onAskLibrarian && (
+                <button
+                  type="button"
+                  onClick={() => setShowRefDesk((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+                >
+                  <MessageSquare className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  Ask a Librarian
                 </button>
               )}
               {onSuggestBook && (
@@ -328,6 +377,41 @@ export function CatalogPage({
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 Serendipity Mix
               </button>
+
+              {currentMember && onSaveSearchAlert && hasActiveFilters && (
+                <button
+                  type="button"
+                  disabled={savingAlert}
+                  onClick={async () => {
+                    setSavingAlert(true);
+                    setAlertNotice(null);
+                    try {
+                      const label = filters.query
+                        ? `Alert: ${filters.query.slice(0, 32)}`
+                        : `Filtered Shelf Alert (${activeFacetCount} facets)`;
+                      await onSaveSearchAlert({
+                        label,
+                        queryText: filters.query,
+                        filtersJson: {
+                          genre: filters.genre,
+                          seriesName: filters.seriesName,
+                          tkLabel: filters.tkLabel,
+                          language: filters.language,
+                          examTrack: filters.examTrack,
+                        },
+                        frequency: 'Weekly',
+                      });
+                      setAlertNotice(`Saved search alert "${label}" to My Library.`);
+                    } finally {
+                      setSavingAlert(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-950 hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                  {savingAlert ? 'Saving…' : 'Save Search Alert'}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -722,6 +806,47 @@ export function CatalogPage({
                 </div>
               )}
 
+              {((facetOptions.seriesNames?.length ?? 0) > 0 || (facetOptions.tkLabels?.length ?? 0) > 0) && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="facet-series" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+                      Series / Sequence
+                    </label>
+                    <select
+                      id="facet-series"
+                      value={filters.seriesName ?? 'all'}
+                      onChange={(e) => updateFilters({ seriesName: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                    >
+                      <option value="all">All Series</option>
+                      {(facetOptions.seriesNames ?? []).map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="facet-tk" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+                      Local Contexts TK/BC Label
+                    </label>
+                    <select
+                      id="facet-tk"
+                      value={filters.tkLabel ?? 'all'}
+                      onChange={(e) => updateFilters({ tkLabel: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                    >
+                      <option value="all">All TK/BC Labels</option>
+                      {(facetOptions.tkLabels ?? []).map((code) => (
+                        <option key={code} value={code}>
+                          {code} — {LOCAL_CONTEXTS_LABELS[code]?.name ?? code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
               {isStaff && (
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-700">
                   <input
@@ -739,6 +864,88 @@ export function CatalogPage({
           )}
         </div>
       </section>
+
+      {alertNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-950"
+        >
+          {alertNotice}
+        </div>
+      )}
+
+      {showRefDesk && onAskLibrarian && (
+        <section
+          aria-label="Ask a Librarian Virtual Reference Desk"
+          className="rounded-2xl border border-sky-200 bg-sky-50/70 p-5 shadow-xs space-y-3"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-sky-950">
+                Ask a Librarian · Virtual Reference Desk (Auto-Triaged)
+              </h2>
+              <p className="text-xs text-stone-600">
+                Submit a research, directional, or ILL question; real-time triage routes priority and surfaces starter texts.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRefDesk(false)}
+              className="rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-900"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <input
+              type="text"
+              value={refSubject}
+              onChange={(e) => setRefSubject(e.target.value)}
+              placeholder="Subject (e.g., Vedic Mathematics floor location)"
+              className="rounded-xl border border-sky-200 bg-white px-3 py-2 text-xs text-stone-900"
+            />
+            <div className="rounded-xl border border-sky-200 bg-white px-3 py-2 text-[11px] text-sky-950">
+              <span className="font-bold">Live Triage:</span> {liveTriage.category} ·{' '}
+              <span className={liveTriage.priority === 'Urgent' ? 'font-bold text-rose-700' : 'text-emerald-800'}>
+                {liveTriage.priority}
+              </span>
+              {liveTriage.suggestedBookIds.length > 0 && ` · ${liveTriage.suggestedBookIds.length} catalog match(es)`}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={refQuestion}
+              onChange={(e) => setRefQuestion(e.target.value)}
+              placeholder="Ask your research or stack question..."
+              className="min-w-64 flex-1 rounded-xl border border-sky-200 bg-white px-3 py-2 text-xs text-stone-900"
+            />
+            <button
+              type="button"
+              disabled={refSending || !refSubject.trim() || !refQuestion.trim()}
+              onClick={async () => {
+                setRefSending(true);
+                setRefNotice(null);
+                try {
+                  await onAskLibrarian({
+                    subject: refSubject.trim(),
+                    question: refQuestion.trim(),
+                  });
+                  setRefNotice(`Ticket submitted (${liveTriage.category} · ${liveTriage.priority}). Staff will reply in My Library.`);
+                  setRefSubject('');
+                  setRefQuestion('');
+                } finally {
+                  setRefSending(false);
+                }
+              }}
+              className="rounded-xl bg-sky-900 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+            >
+              {refSending ? 'Submitting…' : 'Send to Reference Desk'}
+            </button>
+          </div>
+          {refNotice && <p className="text-xs font-semibold text-emerald-900">{refNotice}</p>}
+        </section>
+      )}
 
       {showIflaAiCard && (
         <section
@@ -774,6 +981,80 @@ export function CatalogPage({
                 <p className="mt-1.5 text-[11px] leading-relaxed text-stone-600">{item.evidence}</p>
               </div>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* VuFind Visual Browse Channels & ColdRAG Zero-History Gems (#1, #2) */}
+      {!hasActiveFilters && page === 1 && (
+        <section aria-label="Browse Channels and Cold-Start Picks" className="grid gap-4 lg:grid-cols-2">
+          <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="inline-flex items-center gap-1.5 text-sm font-bold text-stone-900">
+                <Compass className="h-4 w-4 text-emerald-800" />
+                VuFind Browse Channels
+              </h2>
+              <span className="text-[11px] text-stone-500">One-click curated discovery rails</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {facetOptions.genres.slice(0, 4).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => updateFilters({ genre: g })}
+                  className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-800 hover:border-emerald-700 hover:bg-emerald-50"
+                >
+                  {g}
+                </button>
+              ))}
+              {(facetOptions.seriesNames ?? []).slice(0, 2).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => updateFilters({ seriesName: s })}
+                  className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-100"
+                >
+                  Series: {s}
+                </button>
+              ))}
+              {(facetOptions.tkLabels ?? []).slice(0, 2).map((tk) => (
+                <button
+                  key={tk}
+                  type="button"
+                  onClick={() => updateFilters({ tkLabel: tk })}
+                  className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  {tk} Heritage
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-2xs space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-950">
+                <Sparkles className="h-4 w-4 text-amber-600" />
+                ColdRAG Zero-History Gems
+              </h2>
+              <span className="text-[11px] text-emerald-800">Unborrowed titles surfaced via KG bridges</span>
+            </div>
+            {coldStartPicks.length === 0 ? (
+              <p className="text-xs text-stone-500">All visible catalog titles have active circulation trails.</p>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-3">
+                {coldStartPicks.map((pick) => (
+                  <button
+                    key={pick.item.book.id}
+                    type="button"
+                    onClick={() => onSelectBook(pick.item)}
+                    className="rounded-xl border border-emerald-200 bg-white p-2.5 text-left hover:border-emerald-700"
+                  >
+                    <p className="line-clamp-1 text-xs font-bold text-stone-900">{pick.item.book.title}</p>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] text-emerald-800">{pick.coldStartReason}</p>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -835,6 +1116,75 @@ export function CatalogPage({
                   </div>
                 );
               })}
+          </div>
+        </section>
+      )}
+
+      {/* Curated Subject Research Guides (SubjectsPlus / LibGuides Pattern) */}
+      {subjectGuides.filter((g) => g.is_published).length > 0 && !hasActiveFilters && page === 1 && (
+        <section aria-label="Curated Subject Research Guides" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-serif-display text-lg font-bold text-stone-900">
+              Subject Research Guides
+            </h2>
+            <span className="text-xs text-stone-500">
+              Curated starting paths · Databases &amp; key stack works
+            </span>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {subjectGuides
+              .filter((g) => g.is_published)
+              .slice(0, 4)
+              .map((guide) => (
+                <div
+                  key={guide.id}
+                  className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
+                        {guide.subject_area}
+                      </span>
+                      <h3 className="mt-1 font-serif-display text-base font-bold text-stone-900">
+                        {guide.title}
+                      </h3>
+                    </div>
+                    <span className="text-[11px] text-stone-500">By {guide.curator_name}</span>
+                  </div>
+                  <p className="text-xs text-stone-600">{guide.summary}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {guide.featured_book_ids.map((bid) => {
+                      const target = allCatalog.find((c) => c.book.id === bid);
+                      if (!target) return null;
+                      return (
+                        <button
+                          key={bid}
+                          type="button"
+                          onClick={() => onSelectBook(target)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2 py-1 text-[11px] font-semibold text-stone-800 hover:border-emerald-700 hover:bg-emerald-50"
+                        >
+                          <BookOpen className="h-3 w-3 text-emerald-800" />
+                          {target.book.title}
+                        </button>
+                      );
+                    })}
+                    {guide.external_links
+                      .filter((lk) => /^https?:\/\//i.test(lk.url))
+                      .map((lk, idx) => (
+                        <a
+                          key={idx}
+                          href={lk.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                        >
+                          {lk.label}
+                          <ArrowRight className="h-3 w-3" />
+                        </a>
+                      ))}
+                  </div>
+                </div>
+              ))}
           </div>
         </section>
       )}

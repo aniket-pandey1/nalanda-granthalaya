@@ -28,17 +28,27 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     expect(hasHorizontalOverflow).toBe(false);
     await expect(page.getByRole('button', { name: /Semantic AI Search/i })).toBeVisible();
 
-    // Toggle Semantic AI Search + Serendipity Mix + IFLA AI Governance Card
+    // Phase 7 Unfiltered Catalog Showcase (VuFind Browse Channels, ColdRAG, Subject Guides)
+    await expect(page.getByText(/VuFind Browse Channels/i)).toBeVisible();
+    await expect(page.getByText(/ColdRAG Zero-History Gems/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Subject Research Guides/i })).toBeVisible();
+
+    // Toggle Semantic AI Search + Serendipity Mix + IFLA AI Governance Card + Ask a Librarian
     await page.getByRole('button', { name: /Semantic AI Search/i }).click();
     await expect(page.getByText(/Try natural language/i)).toBeVisible();
     await page.getByRole('button', { name: /Serendipity Mix/i }).click();
     await page.getByRole('button', { name: /IFLA AI Card/i }).click();
     await expect(page.getByText(/IFLA AI Transparency & Ethics Governance Card/i)).toBeVisible();
     await page.getByRole('button', { name: /IFLA AI Card/i }).click();
+    await page.getByRole('button', { name: /Ask a Librarian/i }).click();
+    await expect(page.getByText(/Virtual Reference Desk \(Auto-Triaged\)/i)).toBeVisible();
+    await page.getByRole('button', { name: /^Close$/i }).click();
 
-    // Open Filter drawer and check multi-branch + Accessibility facets
+    // Open Filter drawer and check multi-branch, Series, TK/BC + Accessibility facets
     await page.getByRole('button', { name: /^Filters/i }).click();
     await expect(page.locator('#facet-branch')).toBeVisible();
+    await expect(page.locator('#facet-series')).toBeVisible();
+    await expect(page.locator('#facet-tk')).toBeVisible();
     await expect(page.getByText(/WCAG Hazard-Free Only/i)).toBeVisible();
 
     // Switch language to Hindi and verify localized header
@@ -65,9 +75,12 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     await expect(page.getByText(/Community Heirloom Seed Library/i)).toBeVisible();
     await expect(page.getByRole('heading', { name: /Makerspace Queue & Filament Estimator/i })).toBeVisible();
 
-    // Navigate to Academic Commons & verify OHMS, Archival EAD3 & OpenCitations tabs
+    // Navigate to Academic Commons & verify RO-Crate, Signposting, OHMS, Archival EAD3 & OpenCitations
     await page.getByRole('button', { name: /Academic Commons/i }).first().click();
     await expect(page.getByRole('heading', { name: /Academic Commons, Course Reserves & Theses/i })).toBeVisible();
+    await page.getByRole('button', { name: /Theses & Exam Bank/i }).click();
+    await expect(page.getByRole('button', { name: /RO-Crate 1\.3/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /FAIR Linkset JSON/i }).first()).toBeVisible();
     await page.getByRole('button', { name: /Oral History OHMS/i }).click();
     await expect(page.getByText(/OHMS Bidirectional Index Chapters/i)).toBeVisible();
     await page.getByRole('button', { name: /Archival EAD3/i }).click();

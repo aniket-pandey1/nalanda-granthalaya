@@ -80,6 +80,27 @@ interface Phase46OperationsWorkbenchProps {
     extent: string;
     scopeNote: string;
   }) => Promise<ArchivalEadNode>;
+  onReplyReferenceTicket?: (
+    ticketId: string,
+    staffReply: string,
+    status?: 'Open' | 'Answered' | 'Closed'
+  ) => Promise<unknown>;
+  onSaveSubjectGuide?: (input: {
+    title: string;
+    subjectArea: string;
+    summary: string;
+    featuredBookIds: string[];
+    externalLinks: Array<{ label: string; url: string }>;
+  }) => Promise<unknown>;
+  onSaveWebArchiveQa?: (input: {
+    title: string;
+    sourceUrl: string;
+    mementoUrl: string;
+    waczChecksum?: string;
+    qaGrade: 'Excellent' | 'Fair' | 'NeedsFix';
+    linkHealth: 'Healthy' | 'Redirected' | 'Broken';
+    qaNotes: string;
+  }) => Promise<unknown>;
 }
 
 export function Phase46OperationsWorkbench({
@@ -95,8 +116,17 @@ export function Phase46OperationsWorkbench({
   onUpdateMakerspaceJobStatus,
   onSaveOralHistory,
   onSaveArchivalEadNode,
+  onReplyReferenceTicket,
+  onSaveSubjectGuide,
+  onSaveWebArchiveQa,
 }: Phase46OperationsWorkbenchProps) {
-  const [section, setSection] = useState<'consortia' | 'cataloging_ocr' | 'erm_sushi' | 'preservation_archival'>('consortia');
+  const [section, setSection] = useState<'consortia' | 'cataloging_ocr' | 'erm_sushi' | 'preservation_archival' | 'ref_webqa_guides'>('consortia');
+  const [refReplyDrafts, setRefReplyDrafts] = useState<Record<string, string>>({});
+  const [guideTitle, setGuideTitle] = useState('');
+  const [guideSubject, setGuideSubject] = useState('Computer Science & Systems');
+  const [guideSummary, setGuideSummary] = useState('');
+  const [waczTitle, setWaczTitle] = useState('');
+  const [waczUrl, setWaczUrl] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -169,6 +199,7 @@ export function Phase46OperationsWorkbench({
               ['cataloging_ocr', 'MARC21 .mrc · Annif · Wikidata · OCR'],
               ['erm_sushi', 'ERM · KBART III · COUNTER R5.1'],
               ['preservation_archival', 'PREMIS · BagIt · OHMS · EAD3'],
+              ['ref_webqa_guides', 'Reference · COAR · Web QA · Guides'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -769,6 +800,189 @@ export function Phase46OperationsWorkbench({
                 Add EAD3 Node
               </button>
             </form>
+          </section>
+        </div>
+      )}
+
+      {/* SECTION 5: Phase 7 Virtual Reference, COAR Notify LDN, Browsertrix Web Archive QA & Subject Guides */}
+      {section === 'ref_webqa_guides' && (
+        <div className="grid gap-5 lg:grid-cols-12">
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h3 className="text-sm font-bold text-stone-900">
+              Ask a Librarian Virtual Reference Queue ({(snapshot.reference_tickets ?? []).length})
+            </h3>
+            <div className="space-y-2.5 text-xs">
+              {(snapshot.reference_tickets ?? []).map((tk) => (
+                <div key={tk.id} className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-stone-900">
+                      {tk.subject} · <span className="font-normal text-stone-600">{tk.member_name}</span>
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <StatusBadge tone={tk.priority === 'Urgent' ? 'rose' : 'slate'}>{tk.category}</StatusBadge>
+                      <StatusBadge tone={tk.status === 'Answered' ? 'emerald' : 'amber'}>{tk.status}</StatusBadge>
+                    </div>
+                  </div>
+                  <p className="text-stone-700">{tk.question}</p>
+                  <p className="text-[11px] text-sky-900">{tk.auto_triage_note}</p>
+                  {onReplyReferenceTicket && (
+                    <div className="flex gap-2">
+                      <input
+                        value={refReplyDrafts[tk.id] ?? tk.staff_reply ?? ''}
+                        onChange={(e) =>
+                          setRefReplyDrafts((prev) => ({ ...prev, [tk.id]: e.target.value }))
+                        }
+                        placeholder="Staff guidance or shelf directions..."
+                        className="flex-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const replyText = (refReplyDrafts[tk.id] ?? tk.staff_reply ?? '').trim();
+                          if (!replyText) return;
+                          void onReplyReferenceTicket(tk.id, replyText, 'Answered').then(() =>
+                            setToast(`Answered ticket "${tk.subject}".`)
+                          );
+                        }}
+                        className="rounded-lg bg-emerald-900 px-3 py-1 font-semibold text-white hover:bg-emerald-800"
+                      >
+                        Send Reply
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h3 className="text-sm font-bold text-stone-900">
+              COAR Notify W3C LDN Ledger ({(snapshot.coar_notifications ?? []).length})
+            </h3>
+            <div className="space-y-2 text-xs">
+              {(snapshot.coar_notifications ?? []).map((cn) => (
+                <div key={cn.id} className="rounded-xl border border-stone-200 bg-stone-50 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-stone-900">
+                      {cn.direction} · {cn.pattern}
+                    </span>
+                    <StatusBadge tone="emerald">{cn.status}</StatusBadge>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-stone-600">
+                    Inbox: {cn.target_inbox} · Object: {cn.object_uri}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h3 className="text-sm font-bold text-stone-900">
+              Browsertrix Web Archive QA &amp; Memento Ledger ({(snapshot.web_archive_qa ?? []).length})
+            </h3>
+            <div className="space-y-2 text-xs">
+              {(snapshot.web_archive_qa ?? []).map((qa) => (
+                <div key={qa.id} className="rounded-xl border border-stone-200 bg-stone-50 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-stone-900">{qa.title}</span>
+                    <div className="flex gap-1">
+                      <StatusBadge tone={qa.qa_grade === 'Excellent' ? 'emerald' : 'amber'}>{qa.qa_grade}</StatusBadge>
+                      <StatusBadge tone={qa.link_health === 'Healthy' ? 'sky' : 'rose'}>{qa.link_health}</StatusBadge>
+                    </div>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-stone-600">{qa.qa_notes}</p>
+                </div>
+              ))}
+            </div>
+            {onSaveWebArchiveQa && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!waczTitle.trim() || !waczUrl.trim()) return;
+                  void onSaveWebArchiveQa({
+                    title: waczTitle.trim(),
+                    sourceUrl: waczUrl.trim(),
+                    mementoUrl: `https://web.archive.org/web/20260101000000/${waczUrl.trim()}`,
+                    qaGrade: 'Excellent',
+                    linkHealth: 'Healthy',
+                    qaNotes: 'Staff Browsertrix WACZ & replay verified.',
+                  }).then(() => {
+                    setWaczTitle('');
+                    setWaczUrl('');
+                    setToast('Logged Browsertrix Web Archive QA audit!');
+                  });
+                }}
+                className="flex flex-wrap gap-2 pt-1 text-xs"
+              >
+                <input
+                  value={waczTitle}
+                  onChange={(e) => setWaczTitle(e.target.value)}
+                  placeholder="Archived source title"
+                  className="flex-1 rounded-lg border border-stone-300 px-2.5 py-1.5"
+                />
+                <input
+                  value={waczUrl}
+                  onChange={(e) => setWaczUrl(e.target.value)}
+                  placeholder="https://example.org/resource"
+                  className="flex-1 rounded-lg border border-stone-300 px-2.5 py-1.5"
+                />
+                <button type="submit" className="rounded-lg bg-stone-900 px-3 py-1.5 font-semibold text-white">
+                  Log WACZ QA
+                </button>
+              </form>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h3 className="text-sm font-bold text-stone-900">
+              SubjectsPlus Research Guides Publisher ({(snapshot.subject_guides ?? []).length})
+            </h3>
+            {onSaveSubjectGuide && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!guideTitle.trim()) return;
+                  void onSaveSubjectGuide({
+                    title: guideTitle.trim(),
+                    subjectArea: guideSubject.trim() || 'General Research',
+                    summary: guideSummary.trim() || 'Curated faculty librarian starting guide.',
+                    featuredBookIds: snapshot.books.slice(0, 2).map((b) => b.id),
+                    externalLinks: [],
+                  }).then(() => {
+                    setGuideTitle('');
+                    setGuideSummary('');
+                    setToast('Published Subject Research Guide to Catalog!');
+                  });
+                }}
+                className="space-y-2 text-xs"
+              >
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    value={guideTitle}
+                    onChange={(e) => setGuideTitle(e.target.value)}
+                    placeholder="Guide title (e.g., Algorithmic Classics)"
+                    className="rounded-lg border border-stone-300 px-2.5 py-1.5"
+                  />
+                  <input
+                    value={guideSubject}
+                    onChange={(e) => setGuideSubject(e.target.value)}
+                    placeholder="Subject area"
+                    className="rounded-lg border border-stone-300 px-2.5 py-1.5"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    value={guideSummary}
+                    onChange={(e) => setGuideSummary(e.target.value)}
+                    placeholder="One-line guide description..."
+                    className="flex-1 rounded-lg border border-stone-300 px-2.5 py-1.5"
+                  />
+                  <button type="submit" className="rounded-lg bg-emerald-900 px-3 py-1.5 font-semibold text-white">
+                    Publish Guide
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
         </div>
       )}

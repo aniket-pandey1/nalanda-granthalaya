@@ -35,6 +35,10 @@ import { diffDays, toISODate } from '../domain/dateUtils.ts';
 import { StatusBadge, loanStatusTone } from '../components/StatusBadge.tsx';
 import { DigitalReaderModal } from '../components/DigitalReaderModal.tsx';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
+import {
+  exportCollectionToBibTeXBundle,
+  exportCollectionToZoteroCsl,
+} from '../services/fairAndArchiveApis.ts';
 import { buildUpiPaymentUri, generateQrDataUrl } from '../services/barcodePrint.ts';
 import { lookupBookByIsbn } from '../services/isbnLookup.ts';
 import { parseGoodreadsExportCsv, type GoodreadsImportPreview } from '../services/goodreadsImport.ts';
@@ -63,6 +67,13 @@ interface PatronPortalPageProps {
   onSelectBook?: (bookId: string) => void;
   onRenewLoan: (loanId: string) => Promise<void>;
   onCancelHold: (reservationId: string) => Promise<void>;
+  onToggleHoldFreeze?: (
+    reservationId: string,
+    freeze: boolean,
+    frozenUntil?: string | null
+  ) => Promise<unknown>;
+  onDeleteSearchAlert?: (id: string) => Promise<void>;
+  onAskLibrarian?: (input: { subject: string; question: string }) => Promise<unknown>;
   onSetReadingShelf: (bookId: string, shelf: ReadingShelf | null) => Promise<void>;
   onSaveBookReview: (bookId: string, rating: number, reviewText: string) => Promise<void>;
   onSavePatronNote: (input: {
@@ -114,6 +125,9 @@ export function PatronPortalPage({
   onSelectBook,
   onRenewLoan,
   onCancelHold,
+  onToggleHoldFreeze,
+  onDeleteSearchAlert,
+  onAskLibrarian,
   onSetReadingShelf,
   onSaveBookReview,
   onSavePatronNote,
@@ -161,6 +175,8 @@ export function PatronPortalPage({
   const [householdMemberCode, setHouseholdMemberCode] = useState('MEM-006');
   const [homeboundTitle, setHomeboundTitle] = useState('');
   const [homeboundRoute, setHomeboundRoute] = useState('Senior Outreach South Loop');
+  const [refSubj, setRefSubj] = useState('');
+  const [refQ, setRefQ] = useState('');
   const [offlineCabinet, setOfflineCabinet] = useState<OfflineCachedBookMeta[]>(() =>
     listOfflineCachedBooks()
   );
@@ -662,13 +678,36 @@ export function PatronPortalPage({
                       <p className="mt-0.5 text-xs text-stone-600">
                         {res.status === 'ReadyForPickup'
                           ? `Ready for pickup until ${res.expires_at?.slice(0, 16).replace('T', ' ')}`
-                          : `Waitlist position: #${pos > 0 ? pos : 1}`}
+                          : res.is_frozen
+                            ? `Vacation Hold Paused (Position #${pos > 0 ? pos : 1} preserved)`
+                            : `Waitlist position: #${pos > 0 ? pos : 1}`}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {res.is_frozen && <StatusBadge tone="slate">Frozen</StatusBadge>}
                       <StatusBadge tone={res.status === 'ReadyForPickup' ? 'emerald' : 'amber'}>
                         {res.status}
                       </StatusBadge>
+                      {res.status === 'Queued' && onToggleHoldFreeze && (
+                        <button
+                          type="button"
+                          disabled={busyId === res.id}
+                          onClick={() =>
+                            runAction(
+                              res.id,
+                              async () => {
+                                await onToggleHoldFreeze(res.id, !res.is_frozen);
+                              },
+                              res.is_frozen
+                                ? 'Hold thawed and returned to queue!'
+                                : 'Hold paused (Vacation Freeze) while keeping queue rank.'
+                            )
+                          }
+                          className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-900 hover:bg-sky-100"
+                        >
+                          {res.is_frozen ? 'Thaw Hold' : 'Freeze Hold'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={busyId === res.id}
@@ -739,20 +778,48 @@ export function PatronPortalPage({
               Reading Shelves ({myShelfRows.length})
             </h2>
             {myShelfRows.length > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  triggerFileDownload(
-                    'my-reading-shelves.json',
-                    JSON.stringify(myShelfRows, null, 2),
-                    'application/json'
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                Export
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      'my-reading-shelves.json',
+                      JSON.stringify(myShelfRows, null, 2),
+                      'application/json'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Export
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      'my-zotero-shelf.bib',
+                      exportCollectionToBibTeXBundle(myShelfRows.map((x) => x.book)),
+                      'application/x-bibtex'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-950 hover:bg-emerald-100"
+                >
+                  BibTeX (.bib)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerFileDownload(
+                      'my-zotero-shelf.csl.json',
+                      exportCollectionToZoteroCsl(myShelfRows.map((x) => x.book)),
+                      'application/json'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+                >
+                  Zotero CSL
+                </button>
+              </div>
             )}
           </div>
 
@@ -1905,6 +1972,140 @@ export function PatronPortalPage({
               </button>
             </form>
           )}
+        </section>
+      </div>
+
+      {/* Phase 7: Saved Search Alerts & Virtual Reference Desk Tracker */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+              <BellRing className="h-4 w-4 text-emerald-800" aria-hidden="true" />
+              Saved Search Alerts ({(snapshot.saved_searches ?? []).filter((s) => s.member_id === currentMember.id).length})
+            </h2>
+            <span className="text-[11px] text-stone-500">Create from Catalog search bar</span>
+          </div>
+          {(() => {
+            const myAlerts = (snapshot.saved_searches ?? []).filter(
+              (s) => s.member_id === currentMember.id
+            );
+            if (myAlerts.length === 0) {
+              return (
+                <p className="text-xs text-stone-600">
+                  Filter or search in the Catalog and click <strong>Save Search Alert</strong> to track new arrivals.
+                </p>
+              );
+            }
+            return (
+              <ul className="space-y-2 text-xs">
+                {myAlerts.map((al) => (
+                  <li
+                    key={al.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3"
+                  >
+                    <div>
+                      <p className="font-semibold text-stone-900">{al.label}</p>
+                      <p className="text-[11px] text-stone-600">
+                        Query: {al.query_text || 'All matching'} · {al.frequency} digest
+                      </p>
+                    </div>
+                    {onDeleteSearchAlert && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runAction(
+                            al.id,
+                            () => onDeleteSearchAlert(al.id),
+                            `Deleted saved search alert "${al.label}".`
+                          )
+                        }
+                        className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            );
+          })()}
+        </section>
+
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-stone-900">
+            <Search className="h-4 w-4 text-sky-800" aria-hidden="true" />
+            Ask a Librarian · My Reference Tickets
+          </h2>
+          {onAskLibrarian && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!refSubj.trim() || !refQ.trim()) return;
+                void runAction(
+                  'ref-ticket',
+                  async () => {
+                    await onAskLibrarian({ subject: refSubj.trim(), question: refQ.trim() });
+                    setRefSubj('');
+                    setRefQ('');
+                  },
+                  'Reference ticket auto-triaged and sent to library desk!'
+                );
+              }}
+              className="grid gap-2 text-xs sm:grid-cols-5"
+            >
+              <input
+                value={refSubj}
+                onChange={(e) => setRefSubj(e.target.value)}
+                placeholder="Subject / Topic"
+                className="sm:col-span-2 rounded-lg border border-stone-300 px-2.5 py-1.5"
+              />
+              <input
+                value={refQ}
+                onChange={(e) => setRefQ(e.target.value)}
+                placeholder="Your question..."
+                className="sm:col-span-2 rounded-lg border border-stone-300 px-2.5 py-1.5"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-sky-900 px-3 py-1.5 font-semibold text-white hover:bg-sky-800"
+              >
+                Ask Desk
+              </button>
+            </form>
+          )}
+          {(() => {
+            const myTickets = (snapshot.reference_tickets ?? []).filter(
+              (tk) => tk.member_id === currentMember.id || tk.member_name === currentMember.full_name
+            );
+            if (myTickets.length === 0) {
+              return <p className="text-xs text-stone-600">No virtual reference questions submitted yet.</p>;
+            }
+            return (
+              <ul className="space-y-2 text-xs">
+                {myTickets.slice(0, 4).map((tk) => (
+                  <li key={tk.id} className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-stone-900">{tk.subject}</span>
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge tone={tk.priority === 'Urgent' ? 'rose' : 'slate'}>
+                          {tk.category}
+                        </StatusBadge>
+                        <StatusBadge tone={tk.status === 'Answered' ? 'emerald' : 'amber'}>
+                          {tk.status}
+                        </StatusBadge>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-stone-600">{tk.auto_triage_note}</p>
+                    {tk.staff_reply && (
+                      <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-[11px] text-emerald-950">
+                        <strong>Librarian Reply:</strong> {tk.staff_reply}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            );
+          })()}
         </section>
       </div>
 

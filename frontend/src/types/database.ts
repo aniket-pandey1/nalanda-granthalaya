@@ -11,6 +11,7 @@ import type {
   CdlLoan,
   ChallengeEntry,
   ClubDiscussion,
+  CoarNotification,
   Copy,
   CopyConditionLog,
   CounterUsageReport,
@@ -43,16 +44,20 @@ import type {
   ReadingChallenge,
   ReadingListItem,
   ReadingLog,
+  ReferenceTicket,
   RepositoryItem,
   Reservation,
+  SavedSearchAlert,
   SerialIssue,
   SerialSubscription,
   SpaceBooking,
   StocktakeAudit,
   StudySpace,
+  SubjectGuide,
   SuggestionUpvote,
   Vendor,
   WebAnnotation,
+  WebArchiveQaEntry,
   WebAuthnCredential,
 } from '../schemas/index.ts';
 
@@ -340,6 +345,31 @@ export interface Database {
         Row: WebAuthnCredential;
         Insert: Omit<WebAuthnCredential, 'id' | 'created_at'> & { id?: string };
         Update: never;
+      };
+      subject_guides: {
+        Row: SubjectGuide;
+        Insert: Omit<SubjectGuide, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<SubjectGuide, 'id' | 'created_at'>>;
+      };
+      coar_notifications: {
+        Row: CoarNotification;
+        Insert: Omit<CoarNotification, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<CoarNotification, 'id' | 'created_at'>>;
+      };
+      reference_tickets: {
+        Row: ReferenceTicket;
+        Insert: Omit<ReferenceTicket, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ReferenceTicket, 'id' | 'created_at'>>;
+      };
+      saved_searches: {
+        Row: SavedSearchAlert;
+        Insert: Omit<SavedSearchAlert, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<SavedSearchAlert, 'id' | 'created_at'>>;
+      };
+      web_archive_qa: {
+        Row: WebArchiveQaEntry;
+        Insert: Omit<WebArchiveQaEntry, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<WebArchiveQaEntry, 'id' | 'created_at'>>;
       };
     };
   };

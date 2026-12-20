@@ -52,12 +52,27 @@ export function appendAudit(
   ];
 }
 
+export function isReservationCurrentlyFrozen(
+  res: Reservation,
+  todayIso: string
+): boolean {
+  if (!res.is_frozen) return false;
+  if (!res.frozen_until) return true;
+  return res.frozen_until > todayIso;
+}
+
 function getNextQueuedReservation(
   reservations: Reservation[],
-  bookId: string
+  bookId: string,
+  todayIso = new Date().toISOString().slice(0, 10)
 ): Reservation | undefined {
   return reservations
-    .filter((r) => r.book_id === bookId && r.status === 'Queued')
+    .filter(
+      (r) =>
+        r.book_id === bookId &&
+        r.status === 'Queued' &&
+        !isReservationCurrentlyFrozen(r, todayIso)
+    )
     .sort((a, b) => a.requested_at.localeCompare(b.requested_at))[0];
 }
 
@@ -196,7 +211,11 @@ export function returnCopy(
     returned_date: returnDate,
   };
 
-  const nextQueued = getNextQueuedReservation(db.reservations, activeLoan.book_id);
+  const nextQueued = getNextQueuedReservation(
+    db.reservations,
+    activeLoan.book_id,
+    returnDate
+  );
   let assignedHold: Reservation | null = null;
   const newNotifications: PatronNotification[] = [...db.notifications];
 

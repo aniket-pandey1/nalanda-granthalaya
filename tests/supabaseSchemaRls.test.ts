@@ -218,6 +218,34 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     expect(m15).toContain('EQ-3DPRINT-01');
     expect(m15).toContain('PDA_Unowned');
 
+    const m16 = fs.readFileSync(
+      path.join(migrationsDir, '202612200016_phase7_consolidate_features.sql'),
+      'utf8',
+    );
+    for (const tbl of [
+      'subject_guides',
+      'coar_notifications',
+      'reference_tickets',
+      'saved_searches',
+      'web_archive_qa',
+    ]) {
+      expect(m16).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+    }
+    expect(m16).toContain('CREATE OR REPLACE FUNCTION public.toggle_hold_freeze');
+    expect(m16).toContain('CREATE OR REPLACE FUNCTION public.rollover_course_reserve');
+    expect(m16).toContain('CREATE OR REPLACE FUNCTION public.increment_repo_mdc_metric');
+
+    const m17 = fs.readFileSync(
+      path.join(migrationsDir, '202612200017_seed_phase7_data.sql'),
+      'utf8',
+    );
+    expect(m17).toContain('Systems Engineering Canon');
+    expect(m17).toContain('gate-cs-systems-path');
+
+    const functionsDir = path.resolve(migrationsDir, '../functions');
+    expect(fs.existsSync(path.join(functionsDir, 'signposting/index.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(functionsDir, 'coar-notify/index.ts'))).toBe(true);
+
     // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
     const m13 = fs.readFileSync(
       path.join(migrationsDir, '202612200013_fix_anon_select_policies.sql'),

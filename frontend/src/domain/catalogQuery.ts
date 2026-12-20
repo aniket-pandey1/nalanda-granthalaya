@@ -43,6 +43,8 @@ export interface CatalogFilterState {
   accessibilityFeature?: string;
   hazardFreeOnly?: boolean;
   serendipityWeight?: number;
+  seriesName?: string;
+  tkLabel?: string;
   yearMin: number | null;
   yearMax: number | null;
   includeArchived: boolean;
@@ -271,6 +273,8 @@ export class CatalogSearchEngine {
     const branches = new Set<string>();
     const moods = new Set<string>();
     const examTracks = new Set<string>();
+    const seriesNames = new Set<string>();
+    const tkLabels = new Set<string>();
     let minYear = Infinity;
     let maxYear = -Infinity;
 
@@ -279,6 +283,8 @@ export class CatalogSearchEngine {
       item.book.genres.forEach((g) => genres.add(g));
       item.book.mood_tags?.forEach((m) => moods.add(m));
       item.book.exam_tracks?.forEach((t) => examTracks.add(t));
+      if (item.book.series_name?.trim()) seriesNames.add(item.book.series_name.trim());
+      item.book.tk_labels?.forEach((lbl) => tkLabels.add(lbl));
       languages.add(item.book.language);
       formats.add(item.book.format);
       for (const copy of item.copies) {
@@ -302,6 +308,8 @@ export class CatalogSearchEngine {
       branches: [...branches].sort((a, b) => a.localeCompare(b)),
       moods: [...moods].sort((a, b) => a.localeCompare(b)),
       examTracks: [...examTracks].sort((a, b) => a.localeCompare(b)),
+      seriesNames: [...seriesNames].sort((a, b) => a.localeCompare(b)),
+      tkLabels: [...tkLabels].sort((a, b) => a.localeCompare(b)),
       yearBounds:
         Number.isFinite(minYear) && Number.isFinite(maxYear)
           ? { min: minYear, max: maxYear }
@@ -431,6 +439,20 @@ export class CatalogSearchEngine {
         if (!hazards.every((h) => h === 'none' || h.startsWith('no'))) {
           return false;
         }
+      }
+      if (
+        filters.seriesName &&
+        filters.seriesName !== 'all' &&
+        (book.series_name ?? '').trim() !== filters.seriesName
+      ) {
+        return false;
+      }
+      if (
+        filters.tkLabel &&
+        filters.tkLabel !== 'all' &&
+        !(book.tk_labels ?? []).includes(filters.tkLabel)
+      ) {
+        return false;
       }
       if (filters.branch && filters.branch !== 'all') {
         const hasBranchCopy = item.copies.some(

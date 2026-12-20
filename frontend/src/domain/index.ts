@@ -10,3 +10,4 @@ export * from './knowledgeGraph.ts';
 export * from './collectionAnalytics.ts';
 export * from './scholarlyIR.ts';
 export * from './transliteration.ts';
+export * from './phase7Discovery.ts';

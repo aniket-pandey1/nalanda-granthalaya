@@ -19,6 +19,8 @@ export const ReservationSchema = z.object({
   transit_status: TransitStatusSchema.optional(),
   requested_at: z.string().min(10),
   expires_at: z.string().nullable().default(null),
+  is_frozen: z.boolean().optional(),
+  frozen_until: z.string().nullable().optional(),
   status: ReservationStatusSchema,
 });
 

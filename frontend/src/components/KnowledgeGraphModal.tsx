@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, GitBranch, MessageSquareText, Sparkles, X } from 'lucide-react';
+import { BookOpen, GitBranch, MessageSquareText, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { EnrichedBook } from '../domain/catalogQuery.ts';
 import {
   answerQuestionFromCollectionGraph,
@@ -11,11 +11,16 @@ import {
   buildMetadataFusedQueryText,
   decomposeAndAnswerRag,
 } from '../domain/scholarlyIR.ts';
-import type { AuthorityTerm, BookRelation } from '../schemas/index.ts';
+import {
+  buildColdStartGraphPicks,
+  redactSensitiveQueryPii,
+} from '../domain/phase7Discovery.ts';
+import type { AuthorityTerm, BookRelation, Loan } from '../schemas/index.ts';
 
 interface KnowledgeGraphModalProps {
   initialBook?: EnrichedBook | null;
   catalog: EnrichedBook[];
+  loans?: Loan[];
   relations: BookRelation[];
   authorityTerms: AuthorityTerm[];
   onSelectBook: (item: EnrichedBook) => void;
@@ -25,6 +30,7 @@ interface KnowledgeGraphModalProps {
 export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
   initialBook = null,
   catalog,
+  loans = [],
   relations,
   authorityTerms,
   onSelectBook,
@@ -60,20 +66,28 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
     [selectedBookId, catalog, relations, authorityTerms]
   );
 
-  const ragResult = useMemo(
-    () =>
-      submittedQuery.trim()
-        ? answerQuestionFromCollectionGraph(submittedQuery, catalog, relations, authorityTerms)
-        : null,
-    [submittedQuery, catalog, relations, authorityTerms]
+  const privacyShield = useMemo(
+    () => (submittedQuery.trim() ? redactSensitiveQueryPii(submittedQuery) : null),
+    [submittedQuery]
   );
 
-  const decomposedRag = useMemo(
-    () =>
-      submittedQuery.trim()
-        ? decomposeAndAnswerRag(submittedQuery, catalog, relations, authorityTerms)
-        : null,
-    [submittedQuery, catalog, relations, authorityTerms]
+  const ragResult = useMemo(() => {
+    const cleanQuery = privacyShield?.redactedQuery.trim() ?? '';
+    return cleanQuery
+      ? answerQuestionFromCollectionGraph(cleanQuery, catalog, relations, authorityTerms)
+      : null;
+  }, [privacyShield, catalog, relations, authorityTerms]);
+
+  const decomposedRag = useMemo(() => {
+    const cleanQuery = privacyShield?.redactedQuery.trim() ?? '';
+    return cleanQuery
+      ? decomposeAndAnswerRag(cleanQuery, catalog, relations, authorityTerms)
+      : null;
+  }, [privacyShield, catalog, relations, authorityTerms]);
+
+  const coldStartPicks = useMemo(
+    () => buildColdStartGraphPicks(catalog, loans, relations, 3),
+    [catalog, loans, relations]
   );
 
   const activeBookEntry = useMemo(
@@ -362,6 +376,19 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
 
               {ragResult && (
                 <div className="space-y-2.5 rounded-xl border border-purple-200 bg-white p-3 text-xs">
+                  {privacyShield && (
+                    <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-950">
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+                        ARoG / Ask Safely Privacy Shield: {privacyShield.redactionsCount === 0 ? '0 PII detected' : `${privacyShield.redactionsCount} PII token(s) scrubbed`}
+                      </span>
+                      {privacyShield.redactionsCount > 0 && (
+                        <span className="font-mono text-[10px] text-emerald-800">
+                          [{privacyShield.redactedKinds.join(', ')}]
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {decomposedRag && (
                     <div className="space-y-1 rounded-lg border border-purple-100 bg-purple-50/50 p-2">
                       <p className="text-[10px] font-bold uppercase tracking-wide text-purple-900">
@@ -404,6 +431,25 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                       })}
                     </div>
                   )}
+                </div>
+              )}
+
+              {coldStartPicks.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-xs">
+                  <p className="font-bold text-amber-950">
+                    ColdRAG Zero-History Inference (arXiv:2505)
+                  </p>
+                  {coldStartPicks.map((pick) => (
+                    <button
+                      key={pick.item.book.id}
+                      type="button"
+                      onClick={() => setSelectedBookId(pick.item.book.id)}
+                      className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-left hover:border-amber-600"
+                    >
+                      <p className="truncate font-semibold text-stone-900">{pick.item.book.title}</p>
+                      <p className="text-[10px] text-amber-900">{pick.coldStartReason}</p>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

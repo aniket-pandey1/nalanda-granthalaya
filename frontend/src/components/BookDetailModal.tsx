@@ -43,12 +43,21 @@ import {
   exportBookToRis,
 } from '../services/bibliographicFormats.ts';
 import { buildConsortiaLookupLinks } from '../services/scholarlyEnrichment.ts';
+import {
+  computeSeriesNeighbors,
+  deriveShelfWayfindingLocation,
+} from '../domain/phase7Discovery.ts';
+import {
+  LOCAL_CONTEXTS_LABELS,
+  buildMementoArchiveUrl,
+} from '../services/fairAndArchiveApis.ts';
 import { DigitalReaderModal } from './DigitalReaderModal.tsx';
 import { ShelfMapModal } from './ShelfMapModal.tsx';
 
 interface BookDetailModalProps {
   item: EnrichedBook | null;
   relatedTitles: EnrichedBook[];
+  allCatalog?: EnrichedBook[];
   workSiblings?: EnrichedBook[];
   reviews: BookReview[];
   currentMember: Member | null;
@@ -113,6 +122,7 @@ function safeExternalUrl(raw: string): string | null {
 export function BookDetailModal({
   item,
   relatedTitles,
+  allCatalog = relatedTitles,
   workSiblings = [],
   reviews,
   currentMember,
@@ -659,6 +669,151 @@ export function BookDetailModal({
                   )}
                 </div>
               )}
+
+              {/* Phase 7: Book Series Sequencer, Local Contexts TK/BC, BKFNDr Wayfinding & Memento URI-M */}
+              {(() => {
+                const seriesNeighbors = computeSeriesNeighbors(item, allCatalog);
+                const wayfinding = deriveShelfWayfindingLocation(
+                  book.call_number,
+                  copies[0]?.shelf_location ?? '',
+                  copies[0]?.branch
+                );
+                const tkCodes = book.tk_labels ?? [];
+                const rawMemento =
+                  book.memento_url ||
+                  (book.digital_url ? buildMementoArchiveUrl(book.digital_url) : '');
+                const safeMemento = rawMemento ? safeExternalUrl(rawMemento) : null;
+                return (
+                  <div className="space-y-2.5">
+                    {(book.series_name || seriesNeighbors.length > 0) && (
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-2.5 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 font-bold text-indigo-950">
+                            <Layers className="h-3.5 w-3.5 text-indigo-700" />
+                            Series Sequence: {book.series_name}
+                            {book.series_position ? ` · Book #${book.series_position}` : ''}
+                          </span>
+                          <span className="text-[10px] text-indigo-800">
+                            {seriesNeighbors.length || 1} volume(s) in catalog
+                          </span>
+                        </div>
+                        {seriesNeighbors.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {seriesNeighbors.map((sib) => {
+                              const isCurrent = sib.book.id === book.id;
+                              return (
+                                <button
+                                  key={sib.book.id}
+                                  type="button"
+                                  disabled={isCurrent}
+                                  onClick={() => onSelectRelated(sib)}
+                                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+                                    isCurrent
+                                      ? 'border-indigo-700 bg-indigo-800 text-white'
+                                      : 'border-indigo-200 bg-white text-indigo-900 hover:bg-indigo-100'
+                                  }`}
+                                >
+                                  #{sib.book.series_position ?? '?'} {sib.book.title}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {tkCodes.length > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 text-[11px]">
+                        <p className="font-bold text-amber-950">
+                          Local Contexts Traditional Knowledge (TK) &amp; Biocultural (BC) Governance
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {tkCodes.map((code) => {
+                            const meta = LOCAL_CONTEXTS_LABELS[code];
+                            return (
+                              <span
+                                key={code}
+                                title={meta?.summary ?? code}
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                  meta?.badgeColor ?? 'bg-amber-900 text-amber-50'
+                                }`}
+                              >
+                                {code} · {meta?.name ?? 'Community Protocol'}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid gap-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-2.5 text-[11px] sm:grid-cols-2">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 font-bold text-emerald-950">
+                            <Compass className="h-3.5 w-3.5 text-emerald-800" />
+                            Stack Wayfinding · Bay {wayfinding.bayNumber}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMapLocation(copies[0]?.shelf_location || book.call_number)
+                            }
+                            className="inline-flex items-center gap-1 font-semibold text-emerald-800 underline"
+                          >
+                            <MapPin className="h-3 w-3" />
+                            Floor Map
+                          </button>
+                        </div>
+                        <p className="mt-0.5 text-[10px] font-semibold text-emerald-900">
+                          {wayfinding.floorLabel} · {wayfinding.wingTitle}
+                        </p>
+                        <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[10px] text-stone-700">
+                          {wayfinding.stepByStep.map((step, i) => (
+                            <li key={i}>{step}</li>
+                          ))}
+                        </ol>
+                      </div>
+
+                      <div className="flex flex-col justify-between gap-1.5 border-t border-emerald-200/70 pt-2 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+                        <div>
+                          <p className="font-bold text-stone-900">
+                            Web Archive Link-Rot &amp; Memento URI-M
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-stone-600">
+                            Link Health:{' '}
+                            <span
+                              className={`font-bold ${
+                                book.external_link_health === 'Broken'
+                                  ? 'text-rose-700'
+                                  : book.external_link_health === 'Redirected'
+                                    ? 'text-amber-700'
+                                    : 'text-emerald-800'
+                              }`}
+                            >
+                              {book.external_link_health ?? 'Healthy'}
+                            </span>
+                          </p>
+                        </div>
+                        {safeMemento ? (
+                          <a
+                            href={safeMemento}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 self-start rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-50"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            Open Memento / Wayback Snapshot
+                          </a>
+                        ) : (
+                          <span className="text-[10px] text-stone-500">
+                            Print &amp; local shelf edition (no external URL snapshot required)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Patron-Driven Acquisition (PDA/DDA) Candidate Card (#33) */}
               {book.pda_model === 'PDA_Unowned' && onRecordPdaPreview && (

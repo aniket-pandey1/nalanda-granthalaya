@@ -226,6 +226,31 @@ interface LibrarianAdminPageProps {
     extent: string;
     scopeNote: string;
   }) => Promise<import('../schemas/index.ts').ArchivalEadNode>;
+  onReplyReferenceTicket?: (
+    ticketId: string,
+    staffReply: string,
+    status?: 'Open' | 'Answered' | 'Closed'
+  ) => Promise<unknown>;
+  onSaveSubjectGuide?: (input: {
+    title: string;
+    subjectArea: string;
+    summary: string;
+    featuredBookIds: string[];
+    externalLinks: Array<{ label: string; url: string }>;
+  }) => Promise<unknown>;
+  onSaveWebArchiveQa?: (input: {
+    title: string;
+    sourceUrl: string;
+    mementoUrl: string;
+    waczChecksum?: string;
+    qaGrade: 'Excellent' | 'Fair' | 'NeedsFix';
+    linkHealth: 'Healthy' | 'Redirected' | 'Broken';
+    qaNotes: string;
+  }) => Promise<unknown>;
+  onBatchUpdateMemberStatus?: (
+    memberIds: string[],
+    status: Member['status']
+  ) => Promise<number>;
 }
 
 export function LibrarianAdminPage({
@@ -271,6 +296,10 @@ export function LibrarianAdminPage({
   onUpdateMakerspaceJobStatus,
   onSaveOralHistory,
   onSaveArchivalEadNode,
+  onReplyReferenceTicket,
+  onSaveSubjectGuide,
+  onSaveWebArchiveQa,
+  onBatchUpdateMemberStatus,
 }: LibrarianAdminPageProps) {
   const { t, l } = useI18n();
   const [subTab, setSubTab] = useState<
@@ -334,6 +363,7 @@ export function LibrarianAdminPage({
   const [newCondition, setNewCondition] = useState<CopyCondition>('New');
 
   const [memberSearch, setMemberSearch] = useState('');
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [fineFilter, setFineFilter] = useState<'all' | 'Unpaid' | 'Paid' | 'Waived'>('Unpaid');
   const [fineAmounts, setFineAmounts] = useState<Record<string, string>>({});
   const [fineNotes, setFineNotes] = useState<Record<string, string>>({});
@@ -665,6 +695,9 @@ export function LibrarianAdminPage({
                 throw new Error('Archival EAD handler unavailable');
               })
             }
+            onReplyReferenceTicket={onReplyReferenceTicket}
+            onSaveSubjectGuide={onSaveSubjectGuide}
+            onSaveWebArchiveQa={onSaveWebArchiveQa}
           />
         </Suspense>
       )}
@@ -2141,19 +2174,75 @@ export function LibrarianAdminPage({
             <h2 className="text-base font-semibold text-stone-900">
               Member Directory ({filteredMembers.length})
             </h2>
-            <input
-              type="search"
-              value={memberSearch}
-              onChange={(e) => setMemberSearch(e.target.value)}
-              placeholder="Filter members by name, code, or email..."
-              className="w-72 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              {onBatchUpdateMemberStatus && selectedMemberIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs">
+                  <span className="font-semibold text-amber-950">
+                    {selectedMemberIds.length} selected:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAction(async () => {
+                        const count = await onBatchUpdateMemberStatus(selectedMemberIds, 'Active');
+                        setSelectedMemberIds([]);
+                        void count;
+                      }, `Batch reactivated ${selectedMemberIds.length} member(s).`)
+                    }
+                    className="rounded-md bg-emerald-800 px-2 py-0.5 font-semibold text-white"
+                  >
+                    Batch Activate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAction(async () => {
+                        await onBatchUpdateMemberStatus(selectedMemberIds, 'Suspended');
+                        setSelectedMemberIds([]);
+                      }, `Batch suspended ${selectedMemberIds.length} member(s).`)
+                    }
+                    className="rounded-md bg-rose-700 px-2 py-0.5 font-semibold text-white"
+                  >
+                    Batch Suspend
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMemberIds([])}
+                    className="text-stone-600 underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+              <input
+                type="search"
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                placeholder="Filter members by name, code, or email..."
+                className="w-72 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm"
+              />
+            </div>
           </div>
 
           <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white shadow-sm">
             <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
               <thead className="bg-stone-50 font-semibold text-stone-700">
                 <tr>
+                  <th className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all filtered members"
+                      checked={
+                        filteredMembers.length > 0 &&
+                        filteredMembers.every((fm) => selectedMemberIds.includes(fm.id))
+                      }
+                      onChange={(e) =>
+                        setSelectedMemberIds(
+                          e.target.checked ? filteredMembers.map((fm) => fm.id) : []
+                        )
+                      }
+                    />
+                  </th>
                   <th className="px-4 py-3">Member</th>
                   <th className="px-4 py-3">Role</th>
                   <th className="px-4 py-3">Active Loans</th>
@@ -2173,6 +2262,20 @@ export function LibrarianAdminPage({
 
                   return (
                     <tr key={m.id}>
+                      <td className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select member ${m.full_name}`}
+                          checked={selectedMemberIds.includes(m.id)}
+                          onChange={(e) =>
+                            setSelectedMemberIds((prev) =>
+                              e.target.checked
+                                ? [...prev, m.id]
+                                : prev.filter((id) => id !== m.id)
+                            )
+                          }
+                        />
+                      </td>
                       <td className="px-4 py-3">
                         <p className="font-semibold text-stone-900">
                           {m.full_name}{' '}

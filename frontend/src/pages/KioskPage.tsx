@@ -24,6 +24,7 @@ import {
   printViaWebUsb,
 } from '../services/hardwareAndAuthApis.ts';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal.tsx';
+import { deriveShelfWayfindingLocation } from '../domain/phase7Discovery.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { useI18n } from '../i18n/translations.ts';
 
@@ -58,6 +59,7 @@ export function KioskPage({
   onOpenAuth,
 }: KioskPageProps) {
   const { t } = useI18n();
+  const [wayfindQuery, setWayfindQuery] = useState('');
   const [memberCode, setMemberCode] = useState(currentMember?.member_code ?? '');
   const [copyBarcode, setCopyBarcode] = useState('');
   const [scannerTarget, setScannerTarget] = useState<'member' | 'copy' | null>(null);
@@ -324,6 +326,22 @@ export function KioskPage({
                   <dd className="font-mono font-bold text-emerald-900">{receipt.due_date}</dd>
                 </div>
               </dl>
+              {(() => {
+                const rb = snapshot.books.find((b) => b.id === receipt.book_id);
+                const rc = snapshot.copies.find((c) => c.id === receipt.copy_id);
+                if (!rb) return null;
+                const wf = deriveShelfWayfindingLocation(
+                  rb.call_number,
+                  rc?.shelf_location ?? '',
+                  rc?.branch
+                );
+                return (
+                  <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] text-emerald-950">
+                    Home Shelf: <strong>{wf.floorLabel}</strong> · {wf.wingTitle} · Bay{' '}
+                    <strong>{wf.bayNumber}</strong>
+                  </p>
+                );
+              })()}
               {escPosReceipt && (
                 <div className="mt-3 space-y-2 border-t border-emerald-200 pt-2.5">
                   <div className="flex flex-wrap gap-2">
@@ -395,6 +413,55 @@ export function KioskPage({
               </p>
             </div>
           )}
+
+          {/* BKFNDr Walk-Up Stack Wayfinding Finder */}
+          <div className="mt-5 rounded-xl border border-stone-200 bg-stone-50/80 p-4 text-xs space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-bold text-stone-900">Walk-Up Shelf Wayfinding (BKFNDr Stack Finder)</p>
+              <span className="text-[11px] text-stone-500">Find bay &amp; walking steps</span>
+            </div>
+            <input
+              type="search"
+              value={wayfindQuery}
+              onChange={(e) => setWayfindQuery(e.target.value)}
+              placeholder="Search title, call number, or author to locate stack bay..."
+              className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
+            />
+            {(() => {
+              const q = wayfindQuery.trim().toLowerCase();
+              const matched = q
+                ? snapshot.books.find(
+                    (b) =>
+                      !b.is_archived &&
+                      (b.title.toLowerCase().includes(q) ||
+                        b.call_number.toLowerCase().includes(q) ||
+                        b.authors.some((a) => a.toLowerCase().includes(q)))
+                  )
+                : snapshot.books.find((b) => !b.is_archived);
+              if (!matched) return <p className="text-stone-500">No stack location matches &ldquo;{wayfindQuery}&rdquo;.</p>;
+              const copy = snapshot.copies.find((c) => c.book_id === matched.id);
+              const wf = deriveShelfWayfindingLocation(
+                matched.call_number,
+                copy?.shelf_location ?? '',
+                copy?.branch
+              );
+              return (
+                <div className="rounded-lg border border-emerald-200 bg-white p-2.5 space-y-1">
+                  <p className="font-semibold text-stone-900">
+                    {matched.title} <span className="font-mono text-emerald-800">({matched.call_number})</span>
+                  </p>
+                  <p className="text-[11px] font-medium text-emerald-900">
+                    {wf.floorLabel} · {wf.wingTitle} · Bay {wf.bayNumber}
+                  </p>
+                  <ol className="list-decimal pl-4 text-[11px] text-stone-600">
+                    {wf.stepByStep.map((s, idx) => (
+                      <li key={idx}>{s}</li>
+                    ))}
+                  </ol>
+                </div>
+              );
+            })()}
+          </div>
         </section>
 
         <div className="space-y-6 lg:col-span-5">

@@ -32,6 +32,12 @@ import {
 } from '../services/openApisExtended.ts';
 import { formatTimeMMSS, parseWebVttCues } from '../services/ocrAndMedia.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
+import {
+  LOCAL_CONTEXTS_LABELS,
+  buildCoarNotifyOfferPayload,
+  buildFairSignpostingLinkset,
+  buildRoCrate13JsonLd,
+} from '../services/fairAndArchiveApis.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { useI18n } from '../i18n/translations.ts';
 
@@ -50,6 +56,8 @@ interface AcademicCommonsPageProps {
   currentMember: Member | null;
   oaiPmhEndpointUrl?: string;
   iso18626EndpointUrl?: string;
+  signpostingEndpointUrl?: string;
+  coarNotifyEndpointUrl?: string;
   onSelectBook: (bookId: string) => void;
   onCreateCourseReserve: (input: {
     courseCode: string;
@@ -62,6 +70,21 @@ interface AcademicCommonsPageProps {
     priority: 'Required' | 'Recommended';
     notes: string;
   }) => Promise<void>;
+  onRolloverCourse?: (
+    courseId: string,
+    newTerm: string,
+    archiveSource?: boolean
+  ) => Promise<void>;
+  onIncrementRepoMetric?: (
+    repositoryItemId: string,
+    metric: 'views' | 'downloads'
+  ) => Promise<void>;
+  onDispatchCoarNotify?: (input: {
+    repositoryItemId: string;
+    targetInbox: string;
+    pattern?: string;
+    payload: Record<string, unknown>;
+  }) => Promise<unknown>;
   onSubmitRepositoryItem: (input: {
     title: string;
     itemType: RepositoryDocType;
@@ -96,8 +119,13 @@ export function AcademicCommonsPage({
   currentMember,
   oaiPmhEndpointUrl,
   iso18626EndpointUrl,
+  signpostingEndpointUrl,
+  coarNotifyEndpointUrl,
   onSelectBook,
   onCreateCourseReserve,
+  onRolloverCourse,
+  onIncrementRepoMetric,
+  onDispatchCoarNotify,
   onSubmitRepositoryItem,
   onReviewRepositoryItem,
   onSubmitIllRequest,
@@ -273,7 +301,33 @@ export function AcademicCommonsPage({
                         {course.department} · {course.instructor_name}
                       </p>
                     </div>
-                    <StatusBadge tone="emerald">{items.length} Reserved Reading(s)</StatusBadge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {course.is_archived && <StatusBadge tone="slate">Archived Term</StatusBadge>}
+                      <StatusBadge tone="emerald">{items.length} Reserved Reading(s)</StatusBadge>
+                      {isStaff && onRolloverCourse && !course.is_archived && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void (async () => {
+                              setBusy(true);
+                              try {
+                                await onRolloverCourse(course.id, '2027-28 Monsoon', true);
+                                setFeedback({
+                                  tone: 'ok',
+                                  text: `Rolled over ${course.course_code} to 2027-28 Monsoon and archived ${course.term}.`,
+                                });
+                              } finally {
+                                setBusy(false);
+                              }
+                            })()
+                          }
+                          className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                        >
+                          Rollover → 2027-28
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-3 space-y-2.5">
                     {items.map((resItem) => {
@@ -473,6 +527,57 @@ export function AcademicCommonsPage({
                   </div>
                 )}
                 <p className="mt-2 leading-relaxed text-stone-700">{item.abstract}</p>
+                {(item.tk_labels ?? []).length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {(item.tk_labels ?? []).map((code) => {
+                      const labelMeta = LOCAL_CONTEXTS_LABELS[code];
+                      return (
+                        <span
+                          key={code}
+                          title={labelMeta?.summary ?? code}
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            labelMeta?.badgeColor ?? 'bg-amber-900 text-amber-50'
+                          }`}
+                        >
+                          {code} · {labelMeta?.name ?? 'Community Protocol'}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-stone-200 bg-stone-50/80 px-2.5 py-1.5 text-[11px] text-stone-700">
+                  <span className="font-semibold text-stone-900">Make Data Count:</span>
+                  <span>{item.views_count ?? 0} view(s)</span>
+                  <span>·</span>
+                  <span>{item.downloads_count ?? 0} download(s)</span>
+                  {onIncrementRepoMetric && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void onIncrementRepoMetric(item.id, 'views')}
+                        className="rounded border border-stone-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold hover:bg-stone-100"
+                      >
+                        +1 View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onIncrementRepoMetric(item.id, 'downloads')}
+                        className="rounded border border-stone-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold hover:bg-stone-100"
+                      >
+                        +1 Download
+                      </button>
+                    </>
+                  )}
+                  {(item.scholix_links ?? []).map((sl, idx) => (
+                    <span
+                      key={idx}
+                      className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-900"
+                    >
+                      SCHOLIX {sl.relationshipType}: {sl.targetIdentifier}
+                    </span>
+                  ))}
+                </div>
                 {item.supplements && item.supplements.length > 0 && (
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] font-semibold text-stone-600">Data/Code Supplements:</span>
@@ -495,7 +600,7 @@ export function AcademicCommonsPage({
                     </pre>
                   )}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-2.5">
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {item.file_url && (
                       <a
                         href={item.file_url}
@@ -508,6 +613,77 @@ export function AcademicCommonsPage({
                     )}
                     {item.doi && (
                       <span className="font-mono text-stone-500">DOI: {item.doi}</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerFileDownload(
+                          `${item.id.slice(0, 8)}-ro-crate-metadata.json`,
+                          JSON.stringify(buildRoCrate13JsonLd(item), null, 2),
+                          'application/ld+json'
+                        )
+                      }
+                      className="rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-50"
+                    >
+                      RO-Crate 1.3
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerFileDownload(
+                          `${item.id.slice(0, 8)}.linkset.json`,
+                          JSON.stringify(buildFairSignpostingLinkset(item), null, 2),
+                          'application/linkset+json'
+                        )
+                      }
+                      className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                    >
+                      FAIR Linkset JSON
+                    </button>
+                    {signpostingEndpointUrl && (
+                      <a
+                        href={`${signpostingEndpointUrl}?id=${encodeURIComponent(item.id)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-800 hover:underline"
+                      >
+                        RFC 9264 Live
+                      </a>
+                    )}
+                    {onDispatchCoarNotify && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void (async () => {
+                            setBusy(true);
+                            try {
+                              const targetInbox =
+                                coarNotifyEndpointUrl ?? 'https://coar-notify.net/inbox/demo';
+                              const payload = buildCoarNotifyOfferPayload(
+                                item,
+                                targetInbox,
+                                item.ror_name || 'Nalanda Institutional Repository'
+                              );
+                              await onDispatchCoarNotify({
+                                repositoryItemId: item.id,
+                                targetInbox,
+                                pattern: 'ReviewActionOffer',
+                                payload,
+                              });
+                              setFeedback({
+                                tone: 'ok',
+                                text: `COAR Notify LDN Offer dispatched for "${item.title}".`,
+                              });
+                            } finally {
+                              setBusy(false);
+                            }
+                          })()
+                        }
+                        className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-950 hover:bg-emerald-100 disabled:opacity-50"
+                      >
+                        COAR Notify Offer
+                      </button>
                     )}
                   </div>
                   {isStaff && item.status === 'PendingReview' && (

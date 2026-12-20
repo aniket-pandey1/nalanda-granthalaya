@@ -383,6 +383,8 @@ export interface Course {
   department: string;
   term: string;
   is_active: boolean;
+  is_archived?: boolean;
+  archived_at?: string | null;
   created_at: string;
 }
 
@@ -504,6 +506,14 @@ export interface RepositoryItem {
   citation_count?: number;
   referenced_dois?: string[];
   supplements?: RepositorySupplement[];
+  views_count?: number;
+  downloads_count?: number;
+  scholix_links?: Array<{
+    targetIdentifier: string;
+    relationshipType: string;
+    dataOrigin: 'primary_data' | 'secondary_data';
+  }>;
+  tk_labels?: string[];
   created_at: string;
 }
 
@@ -558,6 +568,7 @@ export interface OralHistory {
   vtt_transcript: string;
   index_segments: Array<{ timeSec: number; title: string; summary: string }>;
   entities: string[];
+  tk_labels?: string[];
   is_published: boolean;
   created_at: string;
 }
@@ -572,6 +583,7 @@ export interface ArchivalEadNode {
   extent: string;
   scope_note: string;
   iiif_manifest_url: string;
+  tk_labels?: string[];
   sort_order: number;
   created_at: string;
 }
@@ -709,6 +721,80 @@ export interface WebAuthnCredential {
   created_at: string;
 }
 
+export type ReferenceTicketCategory =
+  | 'Research Help'
+  | 'Directional'
+  | 'Technical Access'
+  | 'Acquisitions / ILL';
+
+export interface ReferenceTicket {
+  id: string;
+  member_id: string | null;
+  member_name: string;
+  subject: string;
+  question: string;
+  category: ReferenceTicketCategory;
+  priority: 'Normal' | 'Urgent';
+  status: 'Open' | 'Answered' | 'Closed';
+  auto_triage_note: string;
+  suggested_book_ids: string[];
+  staff_reply: string;
+  responded_at: string | null;
+  created_at: string;
+}
+
+export interface SubjectGuide {
+  id: string;
+  slug: string;
+  title: string;
+  subject_area: string;
+  curator_name: string;
+  summary: string;
+  featured_book_ids: string[];
+  external_links: Array<{ label: string; url: string }>;
+  is_published: boolean;
+  created_at: string;
+}
+
+export interface CoarNotification {
+  id: string;
+  notification_id: string;
+  direction: 'Inbound' | 'Outbound';
+  pattern: string;
+  origin_inbox: string;
+  target_inbox: string;
+  object_uri: string;
+  repository_item_id: string | null;
+  status: 'Received' | 'Dispatched' | 'Accepted' | 'Rejected';
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SavedSearchAlert {
+  id: string;
+  member_id: string;
+  label: string;
+  query_text: string;
+  filters_json: Record<string, unknown>;
+  frequency: 'Daily' | 'Weekly';
+  last_notified_at: string | null;
+  created_at: string;
+}
+
+export interface WebArchiveQaEntry {
+  id: string;
+  title: string;
+  source_url: string;
+  memento_url: string;
+  wacz_checksum: string;
+  qa_grade: 'Excellent' | 'Fair' | 'NeedsFix';
+  link_health: 'Healthy' | 'Redirected' | 'Broken';
+  qa_notes: string;
+  reviewer_name: string;
+  reviewed_at: string;
+  created_at: string;
+}
+
 export interface CrewWeedingCandidate {
   book_id: string;
   title: string;
@@ -777,6 +863,11 @@ export interface LibraryDatabase {
   premis_events?: PremisEvent[];
   makerspace_jobs?: MakerspaceJob[];
   webauthn_credentials?: WebAuthnCredential[];
+  reference_tickets?: ReferenceTicket[];
+  subject_guides?: SubjectGuide[];
+  coar_notifications?: CoarNotification[];
+  saved_searches?: SavedSearchAlert[];
+  web_archive_qa?: WebArchiveQaEntry[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];

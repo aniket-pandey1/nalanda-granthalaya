@@ -98,6 +98,8 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   const [annBody, setAnnBody] = useState<string>('');
   const [annQuote, setAnnQuote] = useState<string>('');
   const [annVisibility, setAnnVisibility] = useState<'Private' | 'Public'>('Public');
+  const [annUseRegion, setAnnUseRegion] = useState<boolean>(false);
+  const [annXywh, setAnnXywh] = useState<string>('12,18,64,22');
 
   const smilSegments = useMemo(
     () => (book.media_overlay_smil ? parseSmilMediaOverlays(book.media_overlay_smil) : []),
@@ -1019,6 +1021,27 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                       <option value="Private">Private Highlight</option>
                     </select>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-sky-900">
+                    <label className="inline-flex items-center gap-1.5 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={annUseRegion}
+                        onChange={(e) => setAnnUseRegion(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-sky-300"
+                      />
+                      Pin 2D Folio Region (<code className="font-mono">#xywh=percent</code>)
+                    </label>
+                    {annUseRegion && (
+                      <input
+                        type="text"
+                        aria-label="Fragment x,y,w,h percentages"
+                        value={annXywh}
+                        onChange={(e) => setAnnXywh(e.target.value)}
+                        placeholder="12,18,64,22"
+                        className="w-32 rounded border border-sky-200 bg-white px-2 py-0.5 font-mono text-[11px]"
+                      />
+                    )}
+                  </div>
                   <div className="flex gap-1.5">
                     <input
                       type="text"
@@ -1035,20 +1058,32 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                           return;
                         }
                         if (!annBody.trim()) return;
+                        const cleanXywh = annXywh.trim().replace(/[^0-9.,]/g, '') || '12,18,64,22';
                         await onSaveWebAnnotation({
                           bookId: book.id,
-                          motivation: annQuote.trim() ? 'highlighting' : 'commenting',
-                          selector: {
-                            type: 'TextQuoteSelector',
-                            exact: annQuote.trim() || undefined,
-                            page: currentPage,
-                          },
+                          motivation: annUseRegion ? 'describing' : annQuote.trim() ? 'highlighting' : 'commenting',
+                          selector: annUseRegion
+                            ? {
+                                type: 'FragmentSelector',
+                                value: `xywh=percent:${cleanXywh}`,
+                                exact: annQuote.trim() || undefined,
+                                page: currentPage,
+                              }
+                            : {
+                                type: 'TextQuoteSelector',
+                                exact: annQuote.trim() || undefined,
+                                page: currentPage,
+                              },
                           bodyValue: annBody.trim(),
                           visibility: annVisibility,
                         });
                         setAnnBody('');
                         setAnnQuote('');
-                        setSavedToast('W3C Web Annotation published!');
+                        setSavedToast(
+                          annUseRegion
+                            ? 'Hypothesis 2D Fragment Annotation published!'
+                            : 'W3C Web Annotation published!'
+                        );
                       }}
                       className="rounded bg-sky-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700"
                     >
@@ -1058,6 +1093,11 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                   {bookAnnotations.slice(0, 3).map((a) => (
                     <div key={a.id} className="rounded border border-sky-100 bg-white p-1.5 text-[11px]">
                       <span className="font-semibold text-sky-900">p.{a.target_selector.page ?? 1}</span>
+                      {a.target_selector.type === 'FragmentSelector' && a.target_selector.value && (
+                        <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] text-amber-900">
+                          {a.target_selector.value}
+                        </span>
+                      )}
                       {a.target_selector.exact && (
                         <span className="italic text-stone-500"> &ldquo;{a.target_selector.exact}&rdquo;</span>
                       )}

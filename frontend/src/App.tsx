@@ -896,6 +896,9 @@ function AppContent() {
                 facetOptions={facetOptions}
                 exhibits={snapshot.library_exhibits ?? []}
                 exhibitItems={snapshot.exhibit_items ?? []}
+                subjectGuides={snapshot.subject_guides ?? []}
+                loans={snapshot.loans ?? []}
+                bookRelations={snapshot.book_relations ?? []}
                 matchedAuthorities={
                   'matchedAuthorities' in searchResult
                     ? (searchResult as { matchedAuthorities?: AuthorityTerm[] }).matchedAuthorities
@@ -960,6 +963,17 @@ function AppContent() {
                     : undefined
                 }
                 onSuggestBook={openSuggestBookFlow}
+                onSaveSearchAlert={async (input) => {
+                  await service.saveSavedSearchAlert(input);
+                  await refreshAll();
+                }}
+                onAskLibrarian={async (input) => {
+                  await service.createReferenceTicket({
+                    ...input,
+                    memberName: currentMember?.full_name,
+                  });
+                  await refreshAll();
+                }}
               />
             )}
 
@@ -983,6 +997,21 @@ function AppContent() {
                   }}
                   onCancelHold={async (reservationId) => {
                     await service.cancelHold(reservationId);
+                    await refreshAll();
+                  }}
+                  onToggleHoldFreeze={async (reservationId, freeze, frozenUntil) => {
+                    await service.toggleHoldFreeze(reservationId, freeze, frozenUntil);
+                    await refreshAll();
+                  }}
+                  onDeleteSearchAlert={async (id) => {
+                    await service.deleteSavedSearchAlert(id);
+                    await refreshAll();
+                  }}
+                  onAskLibrarian={async (input) => {
+                    await service.createReferenceTicket({
+                      ...input,
+                      memberName: currentMember?.full_name,
+                    });
                     await refreshAll();
                   }}
                   onSetReadingShelf={async (bookId, shelf) => {
@@ -1317,6 +1346,23 @@ function AppContent() {
                     await refreshAll();
                     return node;
                   }}
+                  onReplyReferenceTicket={async (ticketId, staffReply, status) => {
+                    await service.replyReferenceTicket(ticketId, staffReply, status);
+                    await refreshAll();
+                  }}
+                  onSaveSubjectGuide={async (input) => {
+                    await service.saveSubjectGuide(input);
+                    await refreshAll();
+                  }}
+                  onSaveWebArchiveQa={async (input) => {
+                    await service.saveWebArchiveQa(input);
+                    await refreshAll();
+                  }}
+                  onBatchUpdateMemberStatus={async (memberIds, status) => {
+                    const count = await service.batchUpdateMemberStatus(memberIds, status);
+                    await refreshAll();
+                    return count;
+                  }}
                 />
               </Suspense>
             )}
@@ -1386,12 +1432,34 @@ function AppContent() {
                       ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/iso-18626`
                       : undefined
                   }
+                  signpostingEndpointUrl={
+                    getRuntimeSupabaseConfig()?.url
+                      ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/signposting`
+                      : undefined
+                  }
+                  coarNotifyEndpointUrl={
+                    getRuntimeSupabaseConfig()?.url
+                      ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/coar-notify`
+                      : undefined
+                  }
                   onSelectBook={(bookId) => {
                     navigateTo('catalog');
                     setTimeout(() => selectCatalogBook(bookId), 50);
                   }}
                   onCreateCourseReserve={async (input) => {
                     await service.createCourseWithReserve(input);
+                    await refreshAll();
+                  }}
+                  onRolloverCourse={async (courseId, newTerm, archiveSource) => {
+                    await service.rolloverCourseReserve(courseId, newTerm, archiveSource);
+                    await refreshAll();
+                  }}
+                  onIncrementRepoMetric={async (repoItemId, metric) => {
+                    await service.incrementRepoMetric(repoItemId, metric);
+                    await refreshAll();
+                  }}
+                  onDispatchCoarNotify={async (input) => {
+                    await service.dispatchCoarNotifyOffer(input);
                     await refreshAll();
                   }}
                   onSubmitRepositoryItem={async (input) => {
@@ -1511,6 +1579,7 @@ function AppContent() {
         <BookDetailModal
           item={selectedEnrichedBook}
           relatedTitles={relatedTitles}
+          allCatalog={localEngine?.getAll() ?? snapshot?.enrichedCatalog ?? []}
           workSiblings={
             selectedEnrichedBook?.book.work_group_id
               ? (localEngine?.getAll() ?? []).filter(
@@ -1726,6 +1795,7 @@ function AppContent() {
           <KnowledgeGraphModal
             initialBook={knowledgeGraphTarget}
             catalog={localEngine?.getAll() ?? snapshot?.enrichedCatalog ?? []}
+            loans={snapshot?.loans ?? []}
             relations={snapshot?.book_relations ?? []}
             authorityTerms={snapshot?.authority_terms ?? []}
             onSelectBook={(item) => selectCatalogBook(item.book.id)}

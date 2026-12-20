@@ -12,6 +12,7 @@ import type {
   CdlLoan,
   ChallengeEntry,
   ClubDiscussion,
+  CoarNotification,
   ConditionSeverity,
   Copy,
   CopyCondition,
@@ -55,10 +56,12 @@ import type {
   ReadingListItem,
   ReadingLog,
   ReadingShelf,
+  ReferenceTicket,
   RepositoryDocType,
   RepositoryItem,
   RepositorySupplement,
   Reservation,
+  SavedSearchAlert,
   SerialFrequency,
   SerialIssue,
   SerialSubscription,
@@ -67,10 +70,12 @@ import type {
   StocktakeAudit,
   StudySlot,
   StudySpace,
+  SubjectGuide,
   SuggestionStatus,
   SuggestionUpvote,
   Vendor,
   WebAnnotation,
+  WebArchiveQaEntry,
   WebAuthnCredential,
 } from '../schemas/index.ts';
 import type { BulkBookImportItem } from './bulkTransfer.ts';
@@ -91,6 +96,7 @@ import {
   returnCopy,
   runDailyOverdueScan,
   submitBorrowRequest,
+  triageReferenceQuestion,
   waiveFine,
   type CatalogFilterState,
   type EnrichedBook,
@@ -171,6 +177,11 @@ export interface LibrarySnapshot {
   premis_events?: PremisEvent[];
   makerspace_jobs?: MakerspaceJob[];
   webauthn_credentials?: WebAuthnCredential[];
+  subject_guides?: SubjectGuide[];
+  coar_notifications?: CoarNotification[];
+  reference_tickets?: ReferenceTicket[];
+  saved_searches?: SavedSearchAlert[];
+  web_archive_qa?: WebArchiveQaEntry[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -637,6 +648,57 @@ export interface LibraryService {
     rpId: string,
     deviceLabel: string
   ): Promise<WebAuthnCredential>;
+  toggleHoldFreeze(
+    reservationId: string,
+    freeze: boolean,
+    frozenUntil?: string | null
+  ): Promise<Reservation>;
+  createReferenceTicket(input: {
+    subject: string;
+    question: string;
+    memberName?: string;
+  }): Promise<ReferenceTicket>;
+  replyReferenceTicket(
+    ticketId: string,
+    staffReply: string,
+    status?: ReferenceTicket['status']
+  ): Promise<ReferenceTicket>;
+  saveSubjectGuide(input: {
+    title: string;
+    subjectArea: string;
+    summary: string;
+    featuredBookIds: string[];
+    externalLinks: Array<{ label: string; url: string }>;
+  }): Promise<SubjectGuide>;
+  dispatchCoarNotifyOffer(input: {
+    repositoryItemId: string;
+    targetInbox: string;
+    pattern?: string;
+    payload: Record<string, unknown>;
+  }): Promise<CoarNotification>;
+  saveSavedSearchAlert(input: {
+    label: string;
+    queryText: string;
+    filtersJson: Record<string, unknown>;
+    frequency?: 'Daily' | 'Weekly';
+  }): Promise<SavedSearchAlert>;
+  deleteSavedSearchAlert(id: string): Promise<void>;
+  saveWebArchiveQa(input: {
+    title: string;
+    sourceUrl: string;
+    mementoUrl: string;
+    waczChecksum?: string;
+    qaGrade: WebArchiveQaEntry['qa_grade'];
+    linkHealth: WebArchiveQaEntry['link_health'];
+    qaNotes: string;
+  }): Promise<WebArchiveQaEntry>;
+  rolloverCourseReserve(
+    courseId: string,
+    newTerm: string,
+    archiveSource?: boolean
+  ): Promise<Course>;
+  incrementRepoMetric(repositoryItemId: string, metric: 'views' | 'downloads'): Promise<void>;
+  batchUpdateMemberStatus(memberIds: string[], status: Member['status']): Promise<number>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -1010,6 +1072,17 @@ export class DemoLibraryService implements LibraryService {
       webauthn_credentials: actor
         ? (this.db.webauthn_credentials ?? []).filter((c) => c.member_id === actor.id)
         : [],
+      subject_guides: (this.db.subject_guides ?? []).filter((g) => isStaff || g.is_published),
+      coar_notifications: this.db.coar_notifications ?? [],
+      reference_tickets: isStaff
+        ? (this.db.reference_tickets ?? [])
+        : actor
+          ? (this.db.reference_tickets ?? []).filter((t) => t.member_id === actor.id)
+          : [],
+      saved_searches: actor
+        ? (this.db.saved_searches ?? []).filter((s) => s.member_id === actor.id)
+        : [],
+      web_archive_qa: this.db.web_archive_qa ?? [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -3385,6 +3458,276 @@ export class DemoLibraryService implements LibraryService {
     });
     return cred;
   }
+
+  async toggleHoldFreeze(
+    reservationId: string,
+    freeze: boolean,
+    frozenUntil: string | null = null
+  ): Promise<Reservation> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to update hold status.');
+    const existing = this.db.reservations.find((r) => r.id === reservationId);
+    if (!existing) throw new Error('Reservation not found.');
+    if (existing.member_id !== actor.id && actor.role === 'patron') {
+      throw new Error('Only the hold owner or staff may freeze/thaw a hold.');
+    }
+    const updated: Reservation = {
+      ...existing,
+      is_frozen: freeze,
+      frozen_until: freeze ? frozenUntil : null,
+    };
+    this.writeDb({
+      ...this.db,
+      reservations: this.db.reservations.map((r) => (r.id === reservationId ? updated : r)),
+    });
+    return updated;
+  }
+
+  async createReferenceTicket(input: {
+    subject: string;
+    question: string;
+    memberName?: string;
+  }): Promise<ReferenceTicket> {
+    const actor = this.currentMemberSync();
+    const engine = new CatalogSearchEngine(this.db);
+    const triage = triageReferenceQuestion(input.subject, input.question, engine.getAll());
+    const ticket: ReferenceTicket = {
+      id: generateUuid(),
+      member_id: actor?.id ?? null,
+      member_name: input.memberName?.trim() || actor?.full_name || 'Guest Reader',
+      subject: input.subject.trim(),
+      question: input.question.trim(),
+      category: triage.category,
+      priority: triage.priority,
+      status: 'Open',
+      auto_triage_note: triage.autoTriageNote,
+      suggested_book_ids: triage.suggestedBookIds,
+      staff_reply: '',
+      responded_at: null,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      reference_tickets: [ticket, ...(this.db.reference_tickets ?? [])],
+    });
+    return ticket;
+  }
+
+  async replyReferenceTicket(
+    ticketId: string,
+    staffReply: string,
+    status: ReferenceTicket['status'] = 'Answered'
+  ): Promise<ReferenceTicket> {
+    this.requireStaff();
+    const target = (this.db.reference_tickets ?? []).find((t) => t.id === ticketId);
+    if (!target) throw new Error('Reference ticket not found.');
+    const updated: ReferenceTicket = {
+      ...target,
+      staff_reply: staffReply.trim(),
+      status,
+      responded_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      reference_tickets: (this.db.reference_tickets ?? []).map((t) =>
+        t.id === ticketId ? updated : t
+      ),
+    });
+    return updated;
+  }
+
+  async saveSubjectGuide(input: {
+    title: string;
+    subjectArea: string;
+    summary: string;
+    featuredBookIds: string[];
+    externalLinks: Array<{ label: string; url: string }>;
+  }): Promise<SubjectGuide> {
+    const actor = this.requireStaff();
+    const slug = `${input.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')}-${Date.now().toString(36)}`;
+    const guide: SubjectGuide = {
+      id: generateUuid(),
+      slug,
+      title: input.title.trim(),
+      subject_area: input.subjectArea.trim() || 'General',
+      curator_name: actor.full_name,
+      summary: input.summary.trim(),
+      featured_book_ids: input.featuredBookIds,
+      external_links: input.externalLinks,
+      is_published: true,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      subject_guides: [guide, ...(this.db.subject_guides ?? [])],
+    });
+    return guide;
+  }
+
+  async dispatchCoarNotifyOffer(input: {
+    repositoryItemId: string;
+    targetInbox: string;
+    pattern?: string;
+    payload: Record<string, unknown>;
+  }): Promise<CoarNotification> {
+    this.requireStaff();
+    const note: CoarNotification = {
+      id: generateUuid(),
+      notification_id: String(input.payload.id ?? `urn:uuid:${generateUuid()}`),
+      direction: 'Outbound',
+      pattern: input.pattern ?? 'Offer / Peer Review Action',
+      origin_inbox: 'https://aniket-pandey1.github.io/nalanda-granthalaya/coar-inbox',
+      target_inbox: input.targetInbox.trim(),
+      object_uri: String((input.payload.object as { id?: string } | undefined)?.id ?? input.repositoryItemId),
+      repository_item_id: input.repositoryItemId,
+      status: 'Dispatched',
+      payload: input.payload,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      coar_notifications: [note, ...(this.db.coar_notifications ?? [])],
+    });
+    return note;
+  }
+
+  async saveSavedSearchAlert(input: {
+    label: string;
+    queryText: string;
+    filtersJson: Record<string, unknown>;
+    frequency?: 'Daily' | 'Weekly';
+  }): Promise<SavedSearchAlert> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to save search alerts.');
+    const alert: SavedSearchAlert = {
+      id: generateUuid(),
+      member_id: actor.id,
+      label: input.label.trim() || input.queryText.trim() || 'Catalog Watch',
+      query_text: input.queryText.trim(),
+      filters_json: input.filtersJson,
+      frequency: input.frequency ?? 'Weekly',
+      last_notified_at: null,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      saved_searches: [alert, ...(this.db.saved_searches ?? [])],
+    });
+    return alert;
+  }
+
+  async deleteSavedSearchAlert(id: string): Promise<void> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required.');
+    this.writeDb({
+      ...this.db,
+      saved_searches: (this.db.saved_searches ?? []).filter(
+        (s) => !(s.id === id && (s.member_id === actor.id || actor.role !== 'patron'))
+      ),
+    });
+  }
+
+  async saveWebArchiveQa(input: {
+    title: string;
+    sourceUrl: string;
+    mementoUrl: string;
+    waczChecksum?: string;
+    qaGrade: WebArchiveQaEntry['qa_grade'];
+    linkHealth: WebArchiveQaEntry['link_health'];
+    qaNotes: string;
+  }): Promise<WebArchiveQaEntry> {
+    const actor = this.requireStaff();
+    const now = new Date().toISOString();
+    const entry: WebArchiveQaEntry = {
+      id: generateUuid(),
+      title: input.title.trim(),
+      source_url: input.sourceUrl.trim(),
+      memento_url: input.mementoUrl.trim(),
+      wacz_checksum: input.waczChecksum?.trim() || 'sha256:pending',
+      qa_grade: input.qaGrade,
+      link_health: input.linkHealth,
+      qa_notes: input.qaNotes.trim(),
+      reviewer_name: actor.full_name,
+      reviewed_at: now,
+      created_at: now,
+    };
+    this.writeDb({
+      ...this.db,
+      web_archive_qa: [entry, ...(this.db.web_archive_qa ?? [])],
+    });
+    return entry;
+  }
+
+  async rolloverCourseReserve(
+    courseId: string,
+    newTerm: string,
+    archiveSource = true
+  ): Promise<Course> {
+    this.requireStaff();
+    const src = (this.db.courses ?? []).find((c) => c.id === courseId);
+    if (!src) throw new Error('Course not found.');
+    const now = new Date().toISOString();
+    const rolled: Course = {
+      ...src,
+      id: generateUuid(),
+      term: newTerm.trim(),
+      is_active: true,
+      is_archived: false,
+      archived_at: null,
+      created_at: now,
+    };
+    const srcReserves = (this.db.course_reserve_items ?? []).filter((r) => r.course_id === courseId);
+    const copiedReserves: CourseReserveItem[] = srcReserves.map((r) => ({
+      ...r,
+      id: generateUuid(),
+      course_id: rolled.id,
+      created_at: now,
+    }));
+    const nextCourses = (this.db.courses ?? []).map((c) =>
+      c.id === courseId && archiveSource
+        ? { ...c, is_active: false, is_archived: true, archived_at: now }
+        : c
+    );
+    this.writeDb({
+      ...this.db,
+      courses: [rolled, ...nextCourses],
+      course_reserve_items: [...copiedReserves, ...(this.db.course_reserve_items ?? [])],
+    });
+    return rolled;
+  }
+
+  async incrementRepoMetric(repositoryItemId: string, metric: 'views' | 'downloads'): Promise<void> {
+    this.writeDb({
+      ...this.db,
+      repository_items: (this.db.repository_items ?? []).map((item) =>
+        item.id === repositoryItemId
+          ? {
+              ...item,
+              views_count: (item.views_count ?? 0) + (metric === 'views' ? 1 : 0),
+              downloads_count: (item.downloads_count ?? 0) + (metric === 'downloads' ? 1 : 0),
+            }
+          : item
+      ),
+    });
+  }
+
+  async batchUpdateMemberStatus(memberIds: string[], status: Member['status']): Promise<number> {
+    this.requireStaff();
+    const idSet = new Set(memberIds);
+    let updated = 0;
+    const nextMembers = this.db.members.map((m) => {
+      if (idSet.has(m.id) && m.status !== status) {
+        updated += 1;
+        return { ...m, status };
+      }
+      return m;
+    });
+    this.writeDb({ ...this.db, members: nextMembers });
+    return updated;
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -3590,11 +3933,16 @@ export class SupabaseLibraryService implements LibraryService {
       premisRes,
       makerspaceJobsRes,
       webauthnRes,
+      guidesRes,
+      coarRes,
+      ticketsRes,
+      savedSearchRes,
+      webArchiveQaRes,
     ] = await Promise.all([
       sb
         .from('books')
         .select(
-          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,created_at,updated_at'
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,created_at,updated_at'
         )
         .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
@@ -3672,6 +4020,11 @@ export class SupabaseLibraryService implements LibraryService {
       isStaff ? sb.from('premis_events').select('*').order('event_at', { ascending: false }).limit(150) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('makerspace_jobs').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
       member ? sb.from('webauthn_credentials').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      sb.from('subject_guides').select('*').order('created_at', { ascending: false }),
+      sb.from('coar_notifications').select('*').order('created_at', { ascending: false }).limit(50),
+      member ? sb.from('reference_tickets').select('*').order('created_at', { ascending: false }).limit(80) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('saved_searches').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      sb.from('web_archive_qa').select('*').order('reviewed_at', { ascending: false }).limit(50),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -3758,6 +4111,11 @@ export class SupabaseLibraryService implements LibraryService {
       premis_events: premisRes.error ? [] : ((premisRes.data ?? []) as PremisEvent[]),
       makerspace_jobs: makerspaceJobsRes.error ? [] : ((makerspaceJobsRes.data ?? []) as MakerspaceJob[]),
       webauthn_credentials: webauthnRes.error ? [] : ((webauthnRes.data ?? []) as WebAuthnCredential[]),
+      subject_guides: guidesRes.error ? [] : ((guidesRes.data ?? []) as SubjectGuide[]),
+      coar_notifications: coarRes.error ? [] : ((coarRes.data ?? []) as CoarNotification[]),
+      reference_tickets: ticketsRes.error ? [] : ((ticketsRes.data ?? []) as ReferenceTicket[]),
+      saved_searches: savedSearchRes.error ? [] : ((savedSearchRes.data ?? []) as SavedSearchAlert[]),
+      web_archive_qa: webArchiveQaRes.error ? [] : ((webArchiveQaRes.data ?? []) as WebArchiveQaEntry[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -5476,5 +5834,196 @@ export class SupabaseLibraryService implements LibraryService {
       device_label: deviceLabel || 'Passkey Authenticator',
       rp_id: rpId,
     });
+  }
+
+  async toggleHoldFreeze(
+    reservationId: string,
+    freeze: boolean,
+    frozenUntil: string | null = null
+  ): Promise<Reservation> {
+    return this.callRpc<Reservation>('toggle_hold_freeze', {
+      p_reservation_id: reservationId,
+      p_freeze: freeze,
+      p_frozen_until: freeze ? frozenUntil : null,
+    });
+  }
+
+  async createReferenceTicket(input: {
+    subject: string;
+    question: string;
+    memberName?: string;
+  }): Promise<ReferenceTicket> {
+    const sb = this.client();
+    const actor = await this.getCurrentMember();
+    const { data: miniBooks } = await sb
+      .from('books')
+      .select('id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,language,format,synopsis,cover_url,digital_url,call_number,is_archived,created_at')
+      .eq('is_archived', false)
+      .limit(30);
+    const pseudoCatalog = ((miniBooks ?? []) as Book[]).map((b) => ({
+      book: b,
+      copies: [],
+      totalCopies: 0,
+      availableCopies: 1,
+      checkedOutCopies: 0,
+      reservedCopies: 0,
+      maintenanceOrLostCopies: 0,
+      nextAvailableDate: null,
+      waitlistCount: 0,
+      totalBorrowCount: 0,
+      averageRating: null,
+      reviewCount: 0,
+    }));
+    const triage = triageReferenceQuestion(input.subject, input.question, pseudoCatalog);
+    return this.insertRow<ReferenceTicket>('reference_tickets', {
+      member_id: actor?.id ?? null,
+      member_name: input.memberName?.trim() || actor?.full_name || 'Guest Reader',
+      subject: input.subject.trim(),
+      question: input.question.trim(),
+      category: triage.category,
+      priority: triage.priority,
+      status: 'Open',
+      auto_triage_note: triage.autoTriageNote,
+      suggested_book_ids: triage.suggestedBookIds,
+      staff_reply: '',
+      responded_at: null,
+    });
+  }
+
+  async replyReferenceTicket(
+    ticketId: string,
+    staffReply: string,
+    status: ReferenceTicket['status'] = 'Answered'
+  ): Promise<ReferenceTicket> {
+    return this.updateRowById<ReferenceTicket>('reference_tickets', ticketId, {
+      staff_reply: staffReply.trim(),
+      status,
+      responded_at: new Date().toISOString(),
+    });
+  }
+
+  async saveSubjectGuide(input: {
+    title: string;
+    subjectArea: string;
+    summary: string;
+    featuredBookIds: string[];
+    externalLinks: Array<{ label: string; url: string }>;
+  }): Promise<SubjectGuide> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Staff authentication required.');
+    const slug = `${input.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')}-${Date.now().toString(36)}`;
+    return this.insertRow<SubjectGuide>('subject_guides', {
+      slug,
+      title: input.title.trim(),
+      subject_area: input.subjectArea.trim() || 'General',
+      curator_name: actor.full_name,
+      summary: input.summary.trim(),
+      featured_book_ids: input.featuredBookIds,
+      external_links: input.externalLinks,
+      is_published: true,
+    });
+  }
+
+  async dispatchCoarNotifyOffer(input: {
+    repositoryItemId: string;
+    targetInbox: string;
+    pattern?: string;
+    payload: Record<string, unknown>;
+  }): Promise<CoarNotification> {
+    return this.insertRow<CoarNotification>('coar_notifications', {
+      notification_id: String(input.payload.id ?? `urn:uuid:${Date.now()}`),
+      direction: 'Outbound',
+      pattern: input.pattern ?? 'Offer / Peer Review Action',
+      origin_inbox: 'https://aniket-pandey1.github.io/nalanda-granthalaya/coar-inbox',
+      target_inbox: input.targetInbox.trim(),
+      object_uri: String((input.payload.object as { id?: string } | undefined)?.id ?? input.repositoryItemId),
+      repository_item_id: input.repositoryItemId,
+      status: 'Dispatched',
+      payload: input.payload,
+    });
+  }
+
+  async saveSavedSearchAlert(input: {
+    label: string;
+    queryText: string;
+    filtersJson: Record<string, unknown>;
+    frequency?: 'Daily' | 'Weekly';
+  }): Promise<SavedSearchAlert> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to save search alerts.');
+    return this.insertRow<SavedSearchAlert>('saved_searches', {
+      member_id: actor.id,
+      label: input.label.trim() || input.queryText.trim() || 'Catalog Watch',
+      query_text: input.queryText.trim(),
+      filters_json: input.filtersJson,
+      frequency: input.frequency ?? 'Weekly',
+      last_notified_at: null,
+    });
+  }
+
+  async deleteSavedSearchAlert(id: string): Promise<void> {
+    const sb = this.client();
+    const { error } = await sb.from('saved_searches').delete().eq('id', id);
+    if (error) throw new Error(error.message);
+  }
+
+  async saveWebArchiveQa(input: {
+    title: string;
+    sourceUrl: string;
+    mementoUrl: string;
+    waczChecksum?: string;
+    qaGrade: WebArchiveQaEntry['qa_grade'];
+    linkHealth: WebArchiveQaEntry['link_health'];
+    qaNotes: string;
+  }): Promise<WebArchiveQaEntry> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Staff authentication required.');
+    return this.insertRow<WebArchiveQaEntry>('web_archive_qa', {
+      title: input.title.trim(),
+      source_url: input.sourceUrl.trim(),
+      memento_url: input.mementoUrl.trim(),
+      wacz_checksum: input.waczChecksum?.trim() || 'sha256:pending',
+      qa_grade: input.qaGrade,
+      link_health: input.linkHealth,
+      qa_notes: input.qaNotes.trim(),
+      reviewer_name: actor.full_name,
+      reviewed_at: new Date().toISOString(),
+    });
+  }
+
+  async rolloverCourseReserve(
+    courseId: string,
+    newTerm: string,
+    archiveSource = true
+  ): Promise<Course> {
+    return this.callRpc<Course>('rollover_course_reserve', {
+      p_course_id: courseId,
+      p_new_term: newTerm,
+      p_archive_source: archiveSource,
+    });
+  }
+
+  async incrementRepoMetric(repositoryItemId: string, metric: 'views' | 'downloads'): Promise<void> {
+    const sb = this.client();
+    await (sb as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ error: { message: string } | null }>;
+    }).rpc('increment_repo_mdc_metric', {
+      p_item_id: repositoryItemId,
+      p_metric: metric,
+    });
+  }
+
+  async batchUpdateMemberStatus(memberIds: string[], status: Member['status']): Promise<number> {
+    const sb = this.client();
+    const { data, error } = await sb
+      .from('members')
+      .update({ status } as never)
+      .in('id', memberIds)
+      .select('id');
+    if (error) throw new Error(error.message);
+    return (data ?? []).length;
   }
 }
