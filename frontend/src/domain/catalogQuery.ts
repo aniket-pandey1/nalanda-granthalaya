@@ -9,6 +9,8 @@ import type {
   Reservation,
 } from '../schemas/index.ts';
 import { rankCatalogSemantically } from './semanticSearch.ts';
+import { expandCrossScriptQueries } from './transliteration.ts';
+import { rerankWithSerendipityILD } from './scholarlyIR.ts';
 
 export interface EnrichedBook {
   book: Book;
@@ -38,6 +40,9 @@ export interface CatalogFilterState {
   mood?: string;
   pace?: 'all' | 'Slow' | 'Medium' | 'Fast';
   examTrack?: string;
+  accessibilityFeature?: string;
+  hazardFreeOnly?: boolean;
+  serendipityWeight?: number;
   yearMin: number | null;
   yearMax: number | null;
   includeArchived: boolean;
@@ -312,14 +317,16 @@ export class CatalogSearchEngine {
   } {
     const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const trimmedQuery = filters.query.trim();
+    const crossScriptVariants = expandCrossScriptQueries(trimmedQuery);
     const { expandedTerms, matchedAuthorities } = expandQueryWithAuthority(
       trimmedQuery,
       this.authorityTerms
     );
+    const mergedTerms = Array.from(new Set([...expandedTerms, ...crossScriptVariants]));
 
     const runLexicalWithAliases = () => {
       const bestById = new Map<string, { item: EnrichedBook; score: number }>();
-      const termsToQuery = expandedTerms.length > 0 ? expandedTerms.slice(0, 6) : [trimmedQuery];
+      const termsToQuery = mergedTerms.length > 0 ? mergedTerms.slice(0, 10) : [trimmedQuery];
       for (const term of termsToQuery) {
         for (const r of this.fuse.search(term)) {
           const score = r.score ?? 1;
@@ -412,6 +419,19 @@ export class CatalogSearchEngine {
       ) {
         return false;
       }
+      if (filters.accessibilityFeature && filters.accessibilityFeature !== 'all') {
+        const legacyTags = book.accessibility_features ?? [];
+        const schemaFeats = book.a11y_schema?.accessibilityFeature ?? [];
+        if (![...legacyTags, ...schemaFeats].includes(filters.accessibilityFeature)) {
+          return false;
+        }
+      }
+      if (filters.hazardFreeOnly) {
+        const hazards = book.a11y_schema?.accessibilityHazard ?? ['none'];
+        if (!hazards.every((h) => h === 'none' || h.startsWith('no'))) {
+          return false;
+        }
+      }
       if (filters.branch && filters.branch !== 'all') {
         const hasBranchCopy = item.copies.some(
           (c) =>
@@ -454,7 +474,11 @@ export class CatalogSearchEngine {
     });
 
     const totalMatches = filtered.length;
-    const allItems = filtered.map((r) => r.item);
+    const sortedItems = filtered.map((r) => r.item);
+    const allItems =
+      filters.serendipityWeight && filters.serendipityWeight > 0
+        ? rerankWithSerendipityILD(sortedItems, filters.serendipityWeight)
+        : sortedItems;
     let pagedItems = allItems;
     if (filters.pageSize && filters.pageSize > 0) {
       const page = Math.max(1, filters.page ?? 1);

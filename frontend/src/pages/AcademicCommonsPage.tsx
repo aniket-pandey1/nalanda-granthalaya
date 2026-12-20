@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BookOpen,
@@ -11,9 +11,11 @@ import {
 } from 'lucide-react';
 import type { LibrarySnapshot } from '../services/libraryService.ts';
 import type {
+  CreditRoleEntry,
   IllStatus,
   Member,
   RepositoryDocType,
+  RepositorySupplement,
 } from '../schemas/index.ts';
 import {
   buildConsortiaLookupLinks,
@@ -22,13 +24,32 @@ import {
   searchOpenAlexWorks,
   type OpenWorkRecord,
 } from '../services/scholarlyEnrichment.ts';
+import {
+  fetchOpenCitationsAndCrossref,
+  searchRorOrganizations,
+  type CitationGraphSummary,
+  type RorOrgHit,
+} from '../services/openApisExtended.ts';
+import { formatTimeMMSS, parseWebVttCues } from '../services/ocrAndMedia.ts';
+import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { useI18n } from '../i18n/translations.ts';
+
+const CREDIT_ROLE_OPTIONS = [
+  'Conceptualization',
+  'Methodology',
+  'Software',
+  'Data Curation',
+  'Writing - Original Draft',
+  'Writing - Review & Editing',
+  'Supervision',
+] as const;
 
 interface AcademicCommonsPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
   oaiPmhEndpointUrl?: string;
+  iso18626EndpointUrl?: string;
   onSelectBook: (bookId: string) => void;
   onCreateCourseReserve: (input: {
     courseCode: string;
@@ -52,6 +73,10 @@ interface AcademicCommonsPageProps {
     doi?: string;
     license: string;
     fileUrl: string;
+    rorId?: string;
+    rorName?: string;
+    creditRoles?: CreditRoleEntry[];
+    supplements?: RepositorySupplement[];
   }) => Promise<void>;
   onReviewRepositoryItem: (itemId: string, status: 'Published' | 'Rejected') => Promise<void>;
   onSubmitIllRequest: (input: {
@@ -70,6 +95,7 @@ export function AcademicCommonsPage({
   snapshot,
   currentMember,
   oaiPmhEndpointUrl,
+  iso18626EndpointUrl,
   onSelectBook,
   onCreateCourseReserve,
   onSubmitRepositoryItem,
@@ -80,9 +106,24 @@ export function AcademicCommonsPage({
 }: AcademicCommonsPageProps) {
   const { t } = useI18n();
   const isStaff = currentMember?.role === 'librarian' || currentMember?.role === 'admin';
-  const [tab, setTab] = useState<'reserves' | 'repository' | 'open_science' | 'ill'>('reserves');
+  const [tab, setTab] = useState<
+    'reserves' | 'repository' | 'open_science' | 'ill' | 'oral_history' | 'archival' | 'citations_irins'
+  >('reserves');
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Extended Repository (CRediT + ROR #29), Citation Graph (#5), OHMS (#10) & Supplements (#39)
+  const [rorQuery, setRorQuery] = useState('');
+  const [rorHits, setRorHits] = useState<RorOrgHit[]>([]);
+  const [selectedRor, setSelectedRor] = useState<RorOrgHit | null>(null);
+  const [selectedCreditRoles, setSelectedCreditRoles] = useState<string[]>(['Conceptualization', 'Software']);
+  const [activeSupplement, setActiveSupplement] = useState<RepositorySupplement | null>(null);
+  const [citationDoi, setCitationDoi] = useState('10.1145/3539618.3591642');
+  const [citationResult, setCitationResult] = useState<CitationGraphSummary | null>(null);
+  const [citationBusy, setCitationBusy] = useState(false);
+  const ohAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [ohCurrentSec, setOhCurrentSec] = useState(0);
+  const [ohEntityFilter, setOhEntityFilter] = useState('all');
 
   // Course Reserves state
   const [courseCode, setCourseCode] = useState('');
@@ -177,6 +218,9 @@ export function AcademicCommonsPage({
           {[
             { id: 'reserves', label: `Course Reserves (${courses.length})` },
             { id: 'repository', label: `Theses & Exam Bank (${repoItems.length})` },
+            { id: 'oral_history', label: `Oral History OHMS (${(snapshot.oral_histories ?? []).length})` },
+            { id: 'archival', label: `Archival EAD3 (${(snapshot.archival_ead_nodes ?? []).length})` },
+            { id: 'citations_irins', label: 'OpenCitations · IRINS Profiles' },
             { id: 'open_science', label: 'OpenAlex · DOAB · DOAJ · INFLIBNET' },
             { id: 'ill', label: `Interlibrary Loan (${illList.length})` },
           ].map((item) => (
@@ -414,8 +458,42 @@ export function AcademicCommonsPage({
                 <p className="mt-0.5 text-stone-600">
                   {item.authors.join(', ')}
                   {item.orcid_ids.length > 0 ? ` · ORCID ${item.orcid_ids.join(', ')}` : ''} · {item.department}
+                  {item.ror_name ? ` · ${item.ror_name}` : ''}
                 </p>
+                {item.credit_roles && item.credit_roles.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {item.credit_roles.map((cr) => (
+                      <span
+                        key={cr.name}
+                        className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-900"
+                      >
+                        CRediT ({cr.name}): {cr.roles.join(', ')}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <p className="mt-2 leading-relaxed text-stone-700">{item.abstract}</p>
+                {item.supplements && item.supplements.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-stone-600">Data/Code Supplements:</span>
+                    {item.supplements.map((sup) => (
+                      <button
+                        key={sup.name}
+                        type="button"
+                        onClick={() => setActiveSupplement(activeSupplement?.name === sup.name ? null : sup)}
+                        className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                      >
+                        Preview {sup.name} ({sup.kind})
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {activeSupplement &&
+                  item.supplements?.some((s) => s.name === activeSupplement.name) && (
+                    <pre className="mt-2 overflow-x-auto rounded-lg border border-stone-200 bg-stone-50 p-2.5 font-mono text-[10px] text-stone-800">
+                      {activeSupplement.previewText}
+                    </pre>
+                  )}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-2.5">
                   <div className="flex flex-wrap gap-2">
                     {item.file_url && (
@@ -485,6 +563,15 @@ export function AcademicCommonsPage({
                         doi: repDoi.trim(),
                         license: 'CC-BY-4.0',
                         fileUrl: repUrl,
+                        rorId: selectedRor?.rorId,
+                        rorName: selectedRor?.name,
+                        creditRoles: [
+                          {
+                            name: repAuthor || currentMember.full_name,
+                            orcid: repOrcid.trim() || undefined,
+                            roles: selectedCreditRoles,
+                          },
+                        ],
                       });
                       setRepTitle('');
                       setRepAbstract('');
@@ -551,6 +638,82 @@ export function AcademicCommonsPage({
                   placeholder="Open-Access URL (https://...)"
                   className="w-full rounded-lg border border-stone-300 px-3 py-1.5"
                 />
+                <div className="space-y-1.5 rounded-lg border border-stone-200 bg-stone-50 p-2">
+                  <div className="flex gap-1.5">
+                    <input
+                      value={rorQuery}
+                      onChange={(e) => setRorQuery(e.target.value)}
+                      placeholder="Lookup Institution ROR ID (e.g. IIT Bombay)"
+                      className="flex-1 rounded border border-stone-300 bg-white px-2 py-1 text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void searchRorOrganizations(rorQuery)
+                          .then(setRorHits)
+                          .catch((err) =>
+                            setFeedback({
+                              tone: 'err',
+                              text: err instanceof Error ? err.message : 'ROR lookup failed.',
+                            })
+                          )
+                      }
+                      className="rounded bg-stone-800 px-2.5 py-1 text-[11px] font-semibold text-white"
+                    >
+                      ROR Lookup
+                    </button>
+                  </div>
+                  {selectedRor && (
+                    <p className="font-mono text-[10px] text-emerald-900">
+                      Selected: {selectedRor.name} ({selectedRor.rorId})
+                    </p>
+                  )}
+                  {rorHits.length > 0 && !selectedRor && (
+                    <div className="flex flex-wrap gap-1">
+                      {rorHits.slice(0, 4).map((r) => (
+                        <button
+                          key={r.rorId}
+                          type="button"
+                          onClick={() => {
+                            setSelectedRor(r);
+                            setRorHits([]);
+                          }}
+                          className="rounded border border-stone-300 bg-white px-2 py-0.5 text-[10px] hover:border-emerald-700"
+                        >
+                          {r.name} ({r.country})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div>
+                    <span className="text-[10px] font-semibold text-stone-600">
+                      CRediT Contributor Roles (ANSI/NISO Z39.104):
+                    </span>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {CREDIT_ROLE_OPTIONS.map((role) => {
+                        const checked = selectedCreditRoles.includes(role);
+                        return (
+                          <button
+                            key={role}
+                            type="button"
+                            onClick={() =>
+                              setSelectedCreditRoles((prev) =>
+                                checked ? prev.filter((x) => x !== role) : [...prev, role]
+                              )
+                            }
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              checked
+                                ? 'bg-indigo-800 text-white'
+                                : 'border border-stone-300 bg-white text-stone-700'
+                            }`}
+                          >
+                            {role}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
                 <textarea
                   rows={3}
                   required
@@ -797,6 +960,273 @@ export function AcademicCommonsPage({
                 </button>
               </form>
             )}
+            {iso18626EndpointUrl && (
+              <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3 text-[11px] text-stone-700">
+                <p className="font-bold text-stone-900">ISO 18626:2021 Machine-to-Machine ILL Webhook</p>
+                <p className="mt-0.5 break-all font-mono text-[10px] text-emerald-900">{iso18626EndpointUrl}</p>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: OHMS Oral History & Lecture WebVTT Synchronizer (#10) */}
+      {tab === 'oral_history' && (
+        <div className="space-y-4">
+          {(snapshot.oral_histories ?? []).map((oh) => {
+            const cues = parseWebVttCues(oh.vtt_transcript || '');
+            const filteredCues =
+              ohEntityFilter === 'all'
+                ? cues
+                : cues.filter((c) => c.text.toLowerCase().includes(ohEntityFilter.toLowerCase()));
+            return (
+              <div key={oh.id} className="rounded-2xl border border-stone-200 bg-white p-6 shadow-2xs space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-bold text-stone-900">{oh.title}</h2>
+                    <p className="text-xs text-stone-600">
+                      Interviewee: <strong>{oh.interviewee}</strong> · Interviewer: {oh.interviewer} · Recorded {oh.recorded_date ?? '2025'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOhEntityFilter('all')}
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        ohEntityFilter === 'all' ? 'bg-emerald-900 text-white' : 'bg-stone-100 text-stone-700'
+                      }`}
+                    >
+                      All Cues
+                    </button>
+                    {oh.entities.map((ent) => (
+                      <button
+                        key={ent}
+                        type="button"
+                        onClick={() => setOhEntityFilter(ent)}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          ohEntityFilter === ent ? 'bg-emerald-900 text-white' : 'bg-emerald-50 text-emerald-900'
+                        }`}
+                      >
+                        {ent}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <audio
+                  ref={ohAudioRef}
+                  controls
+                  src={oh.media_url}
+                  onTimeUpdate={(e) => setOhCurrentSec(e.currentTarget.currentTime)}
+                  className="w-full"
+                />
+                <div className="grid gap-4 lg:grid-cols-12">
+                  <div className="space-y-2 lg:col-span-5">
+                    <p className="text-xs font-bold uppercase tracking-wide text-stone-600">
+                      OHMS Bidirectional Index Chapters
+                    </p>
+                    {oh.index_segments.map((seg) => (
+                      <button
+                        key={seg.title}
+                        type="button"
+                        onClick={() => {
+                          if (ohAudioRef.current) {
+                            ohAudioRef.current.currentTime = seg.timeSec;
+                            void ohAudioRef.current.play().catch(() => {});
+                          }
+                          setOhCurrentSec(seg.timeSec);
+                        }}
+                        className="block w-full rounded-xl border border-stone-200 bg-stone-50 p-3 text-left text-xs hover:border-emerald-700"
+                      >
+                        <p className="font-bold text-emerald-900">
+                          [{formatTimeMMSS(seg.timeSec)}] {seg.title}
+                        </p>
+                        <p className="mt-0.5 text-stone-600">{seg.summary}</p>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-2 lg:col-span-7">
+                    <p className="text-xs font-bold uppercase tracking-wide text-stone-600">
+                      Synchronized WebVTT Transcript ({filteredCues.length} cues)
+                    </p>
+                    <div className="max-h-60 space-y-1.5 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs">
+                      {filteredCues.map((cue) => {
+                        const active = ohCurrentSec >= cue.startSec && ohCurrentSec <= cue.endSec;
+                        return (
+                          <button
+                            key={cue.id}
+                            type="button"
+                            onClick={() => {
+                              if (ohAudioRef.current) ohAudioRef.current.currentTime = cue.startSec;
+                              setOhCurrentSec(cue.startSec);
+                            }}
+                            className={`block w-full rounded-lg p-2 text-left transition ${
+                              active ? 'bg-amber-100 ring-1 ring-amber-400' : 'bg-white hover:bg-stone-100'
+                            }`}
+                          >
+                            <span className="font-mono text-[10px] font-bold text-emerald-800">
+                              {formatTimeMMSS(cue.startSec)}
+                            </span>{' '}
+                            {cue.speaker && <strong className="text-stone-900">{cue.speaker}: </strong>}
+                            <span className="text-stone-800">{cue.text}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* TAB 6: Archival EAD3 Finding Aids Explorer (#13) */}
+      {tab === 'archival' && (
+        <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-stone-900">
+                Archival EAD3 Hierarchical Finding Aids
+              </h2>
+              <p className="text-xs text-stone-600">
+                Encoded Archival Description hierarchy linking Collection, Series, Box, and IIIF-digitized Folder units.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const nodes = snapshot.archival_ead_nodes ?? [];
+                const xml =
+                  `<?xml version="1.0" encoding="UTF-8"?>\n<ead xmlns="http://ead3.archivists.org/schema/">\n` +
+                  nodes
+                    .map(
+                      (n) =>
+                        `  <c level="${n.level}" id="${n.id}"><did><unittitle>${n.unit_title}</unittitle><unitdate>${n.unit_date}</unitdate></did><scopecontent><p>${n.scope_note}</p></scopecontent></c>`
+                    )
+                    .join('\n') +
+                  '\n</ead>';
+                triggerFileDownload(xml, 'nalanda-archival-ead3.xml', 'application/xml');
+              }}
+              className="rounded-lg border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+            >
+              Export EAD3 XML
+            </button>
+          </div>
+          <div className="space-y-2">
+            {(snapshot.archival_ead_nodes ?? []).map((node) => (
+              <div
+                key={node.id}
+                style={{ marginLeft: node.level === 'collection' ? 0 : node.level === 'series' ? 20 : 40 }}
+                className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge tone="sky">{node.level.toUpperCase()}</StatusBadge>
+                    <strong className="text-sm text-stone-900">{node.unit_title}</strong>
+                  </div>
+                  <span className="font-mono text-stone-500">
+                    {node.collection_code} · {node.unit_date} ({node.extent})
+                  </span>
+                </div>
+                {node.scope_note && <p className="mt-1 text-stone-700">{node.scope_note}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 7: OpenCitations COCI & INFLIBNET IRINS/VIDWAN Researcher Portal (#5, #38) */}
+      {tab === 'citations_irins' && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4 lg:col-span-6">
+            <h2 className="text-base font-bold text-stone-900">
+              OpenCitations (COCI) &amp; Crossref Scholarly Citation Graph
+            </h2>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setCitationBusy(true);
+                void fetchOpenCitationsAndCrossref(citationDoi)
+                  .then(setCitationResult)
+                  .catch((err) =>
+                    setFeedback({
+                      tone: 'err',
+                      text: err instanceof Error ? err.message : 'Citation graph query failed.',
+                    })
+                  )
+                  .finally(() => setCitationBusy(false));
+              }}
+              className="flex gap-2 text-xs"
+            >
+              <input
+                value={citationDoi}
+                onChange={(e) => setCitationDoi(e.target.value)}
+                placeholder="Enter DOI (e.g. 10.1145/3539618.3591642)"
+                className="flex-1 rounded-lg border border-stone-300 px-3 py-2 font-mono"
+              />
+              <button
+                type="submit"
+                disabled={citationBusy}
+                className="rounded-lg bg-emerald-900 px-4 py-2 font-semibold text-white hover:bg-emerald-800"
+              >
+                {citationBusy ? 'Tracing…' : 'Trace Citations'}
+              </button>
+            </form>
+            {citationResult && (
+              <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-4 text-xs">
+                <p className="font-bold text-stone-900">{citationResult.title}</p>
+                <p className="text-emerald-900">
+                  Total Open Citations: <strong>{citationResult.citationCount}</strong> · Outgoing References:{' '}
+                  <strong>{citationResult.outgoingReferences.length}</strong>
+                </p>
+                {citationResult.incomingCitations.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="font-semibold text-stone-700">Recent Citing Works (COCI):</p>
+                    {citationResult.incomingCitations.slice(0, 5).map((ic) => (
+                      <p key={ic.citingDoi} className="font-mono text-[11px] text-indigo-800">
+                        ← doi:{ic.citingDoi} ({ic.creationDate || 'date n/a'})
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+            <h2 className="text-base font-bold text-stone-900">
+              INFLIBNET IRINS / VIDWAN Department Research Footprint
+            </h2>
+            <p className="text-xs text-stone-600">
+              Aggregates researcher outputs, ORCID IDs, ROR institutional affiliations, CRediT roles, and open citation metrics.
+            </p>
+            {Array.from(
+              repoItems.reduce<Map<string, { works: number; citations: number; orcids: Set<string> }>>(
+                (acc, item) => {
+                  const dept = item.department || 'General Research';
+                  const cur = acc.get(dept) ?? { works: 0, citations: 0, orcids: new Set<string>() };
+                  cur.works += 1;
+                  cur.citations += item.citation_count ?? 0;
+                  item.orcid_ids.forEach((o) => cur.orcids.add(o));
+                  acc.set(dept, cur);
+                  return acc;
+                },
+                new Map()
+              ).entries()
+            ).map(([dept, stats]) => (
+              <div key={dept} className="flex items-center justify-between rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs">
+                <div>
+                  <p className="font-bold text-stone-900">{dept}</p>
+                  <p className="text-[11px] text-stone-500">
+                    ORCID Profiles Linked: {stats.orcids.size}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="font-bold text-emerald-900">{stats.works} Deposit(s)</p>
+                  <p className="text-[11px] text-indigo-800">{stats.citations} Citations</p>
+                </div>
+              </div>
+            ))}
           </section>
         </div>
       )}

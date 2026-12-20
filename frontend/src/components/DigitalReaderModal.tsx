@@ -13,13 +13,28 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { Book, Member, PatronBookNote } from '../schemas/index.ts';
+import type { Book, Member, PatronBookNote, WebAnnotation } from '../schemas/index.ts';
+import {
+  formatTimeMMSS,
+  parseSmilMediaOverlays,
+  searchOcrPages,
+} from '../services/ocrAndMedia.ts';
+import { saveBookToOpfsCabinet } from '../services/opfsOfflineCabinet.ts';
+import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import { useI18n } from '../i18n/translations.ts';
 
 interface DigitalReaderModalProps {
   book: Book;
   member: Member | null;
   existingNote: PatronBookNote | null;
+  webAnnotations?: WebAnnotation[];
+  onSaveWebAnnotation?: (input: {
+    bookId: string;
+    motivation: WebAnnotation['motivation'];
+    selector: WebAnnotation['target_selector'];
+    bodyValue: string;
+    visibility: 'Private' | 'Public';
+  }) => Promise<WebAnnotation>;
   onSaveNote: (input: {
     bookId: string;
     currentPage: number;
@@ -43,6 +58,8 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   book,
   member,
   existingNote,
+  webAnnotations = [],
+  onSaveWebAnnotation,
   onSaveNote,
   onOpenAuth,
   onClose,
@@ -75,6 +92,27 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
   const [ttsSpeaking, setTtsSpeaking] = useState<boolean>(false);
   const [iiifZoom, setIiifZoom] = useState<number>(1);
+  const [iiifSearchQuery, setIiifSearchQuery] = useState<string>('');
+  const [allmapsOpacity, setAllmapsOpacity] = useState<number>(75);
+  const [activeSmilIdx, setActiveSmilIdx] = useState<number>(0);
+  const [annBody, setAnnBody] = useState<string>('');
+  const [annQuote, setAnnQuote] = useState<string>('');
+  const [annVisibility, setAnnVisibility] = useState<'Private' | 'Public'>('Public');
+
+  const smilSegments = useMemo(
+    () => (book.media_overlay_smil ? parseSmilMediaOverlays(book.media_overlay_smil) : []),
+    [book.media_overlay_smil]
+  );
+
+  const ocrHits = useMemo(
+    () => searchOcrPages(book.ocr_pages ?? [], iiifSearchQuery),
+    [book.ocr_pages, iiifSearchQuery]
+  );
+
+  const bookAnnotations = useMemo(
+    () => webAnnotations.filter((a) => a.book_id === book.id),
+    [webAnnotations, book.id]
+  );
 
   useEffect(() => {
     if (sleepTimerMins <= 0) return;
@@ -378,6 +416,46 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
               >
                 {ttsSpeaking ? 'Stop Audio TTS' : t('ttsReadAloudLabel')}
               </button>
+              {book.print_page_map && book.print_page_map.length > 0 && (
+                <select
+                  aria-label="Print Edition Page-List Sync"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const chosen = book.print_page_map?.find((p) => p.printPage === e.target.value);
+                    if (chosen) {
+                      const num = Number.parseInt(chosen.printPage, 10);
+                      setCurrentPage(Number.isFinite(num) ? Math.max(1, num) : 1);
+                      setSavedToast(`Jumped to Print p.${chosen.printPage}: ${chosen.label}`);
+                    }
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold"
+                >
+                  <option value="">Print Page Sync</option>
+                  {book.print_page_map.map((pm) => (
+                    <option key={pm.printPage} value={pm.printPage}>
+                      p.{pm.printPage} — {pm.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  await saveBookToOpfsCabinet(
+                    {
+                      bookId: book.id,
+                      title: book.title,
+                      format: book.format,
+                      sourceUrl: book.digital_url || '',
+                    },
+                    `${book.title}\n${book.authors.join(', ')}\n\n${book.synopsis}`
+                  );
+                  setSavedToast('Cached edition offline in browser OPFS cabinet!');
+                }}
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 font-semibold text-emerald-900 hover:bg-emerald-100"
+              >
+                Save OPFS
+              </button>
             </div>
 
             {mediaMode === 'audio' ? (
@@ -563,12 +641,20 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                       )}
                     </p>
                     {book.iiif_manifest_url && (
-                      <div className="mt-4 rounded-lg border border-amber-200 bg-white p-3 text-slate-800">
-                        <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="mt-4 rounded-lg border border-amber-200 bg-white p-3 text-slate-800 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-semibold text-amber-900">
-                            IIIF Archival Folio Viewer ({Math.round(iiifZoom * 100)}%)
+                            IIIF Archival Folio &amp; Content Search ({Math.round(iiifZoom * 100)}%)
                           </span>
                           <div className="flex items-center gap-1">
+                            <input
+                              type="search"
+                              value={iiifSearchQuery}
+                              onChange={(e) => setIiifSearchQuery(e.target.value)}
+                              placeholder="Search OCR inside plate..."
+                              aria-label="IIIF Content Search inside volume"
+                              className="w-36 rounded border border-amber-300 px-2 py-0.5 text-[11px]"
+                            />
                             <button
                               type="button"
                               onClick={() => setIiifZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
@@ -593,13 +679,116 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                             </a>
                           </div>
                         </div>
-                        <div className="mt-2 max-h-40 overflow-auto rounded border border-slate-200 bg-stone-50 p-2 text-center">
-                          <img
-                            src={book.cover_url}
-                            alt={`IIIF deep zoom plate for ${book.title}`}
+                        <div className="relative max-h-44 overflow-auto rounded border border-slate-200 bg-stone-50 p-2 text-center">
+                          <div
+                            className="relative mx-auto inline-block transition-transform"
                             style={{ transform: `scale(${iiifZoom})`, transformOrigin: 'center top' }}
-                            className="mx-auto h-32 rounded object-contain transition-transform"
-                          />
+                          >
+                            <img
+                              src={book.cover_url}
+                              alt={`IIIF deep zoom plate for ${book.title}`}
+                              className="h-36 rounded object-contain"
+                            />
+                            {ocrHits.flatMap((h) => h.boxes).map((box, bIdx) => (
+                              <div
+                                key={`${box.text}-${bIdx}`}
+                                title={`OCR Hit: "${box.text}"`}
+                                style={{
+                                  left: `${box.x}%`,
+                                  top: `${box.y}%`,
+                                  width: `${box.w}%`,
+                                  height: `${box.h}%`,
+                                }}
+                                className="pointer-events-none absolute rounded-xs border border-amber-500 bg-yellow-300/50"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        {iiifSearchQuery.trim() && (
+                          <p className="text-[11px] text-amber-900">
+                            {ocrHits.length > 0
+                              ? `${ocrHits.length} folio hit(s): ${ocrHits[0]?.snippet ?? ''}`
+                              : 'No OCR text hits on stored folios (try "Consensus", "factory", or "Raft").'}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* EPUB 3 SMIL Media Overlay Synchronized Read-Along (#16) */}
+                    {smilSegments.length > 0 && (
+                      <div className="mt-4 rounded-lg border border-indigo-200 bg-white p-3 text-xs text-slate-800 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-indigo-900">
+                            EPUB 3 SMIL Media Overlay Read-Along
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {smilSegments.map((seg, sIdx) => (
+                              <button
+                                key={seg.id}
+                                type="button"
+                                onClick={() => setActiveSmilIdx(sIdx)}
+                                className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                                  activeSmilIdx === sIdx
+                                    ? 'bg-indigo-800 text-white'
+                                    : 'bg-indigo-50 text-indigo-900'
+                                }`}
+                              >
+                                {formatTimeMMSS(seg.clipBeginSec)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          {smilSegments.map((seg, sIdx) => (
+                            <p
+                              key={seg.id}
+                              onClick={() => setActiveSmilIdx(sIdx)}
+                              className={`cursor-pointer rounded px-2 py-1 transition ${
+                                activeSmilIdx === sIdx
+                                  ? 'bg-amber-100 font-semibold text-stone-900 ring-1 ring-amber-400'
+                                  : 'text-stone-600 hover:bg-stone-50'
+                              }`}
+                            >
+                              <span className="mr-1.5 font-mono text-[10px] text-indigo-700">
+                                [{formatTimeMMSS(seg.clipBeginSec)}–{formatTimeMMSS(seg.clipEndSec)}]
+                              </span>
+                              {seg.excerpt}
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Allmaps Historical Map Georeferencing Tie-Points Overlay (#11) */}
+                    {book.georef_gcps && book.georef_gcps.length > 0 && (
+                      <div className="mt-4 rounded-lg border border-teal-200 bg-white p-3 text-xs text-slate-800 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-teal-900">
+                            Allmaps Historical Georeferenced Overlay ({book.georef_gcps.length} GCPs)
+                          </span>
+                          <label className="flex items-center gap-1.5 text-[11px]">
+                            Opacity {allmapsOpacity}%
+                            <input
+                              type="range"
+                              min={10}
+                              max={100}
+                              value={allmapsOpacity}
+                              onChange={(e) => setAllmapsOpacity(Number(e.target.value))}
+                            />
+                          </label>
+                        </div>
+                        <div className="grid gap-1.5 sm:grid-cols-3" style={{ opacity: allmapsOpacity / 100 }}>
+                          {book.georef_gcps.map((gcp) => (
+                            <div
+                              key={gcp.label}
+                              className="rounded border border-teal-100 bg-teal-50/60 p-2 text-[11px]"
+                            >
+                              <p className="font-semibold text-teal-950">{gcp.label}</p>
+                              <p className="font-mono text-[10px] text-teal-800">
+                                {gcp.lonLat[1].toFixed(4)}°N, {gcp.lonLat[0].toFixed(4)}°E
+                              </p>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -777,6 +966,106 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                   className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-800"
                 />
               </label>
+
+              {/* W3C Web Annotations (oa:Annotation JSON-LD #8) */}
+              {onSaveWebAnnotation && (
+                <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/50 p-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-sky-950">
+                      W3C Web Annotations ({bookAnnotations.length})
+                    </span>
+                    {bookAnnotations.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerFileDownload(
+                            JSON.stringify(
+                              bookAnnotations.map((a) => ({
+                                '@context': 'http://www.w3.org/ns/anno.jsonld',
+                                id: `urn:uuid:${a.id}`,
+                                type: 'Annotation',
+                                motivation: a.motivation,
+                                body: { type: 'TextualBody', value: a.body_value, format: a.body_format },
+                                target: { source: book.id, selector: a.target_selector },
+                              })),
+                              null,
+                              2
+                            ),
+                            `${book.id.slice(0, 8)}-annotations.jsonld`,
+                            'application/ld+json'
+                          )
+                        }
+                        className="font-semibold text-sky-800 underline"
+                      >
+                        Export JSON-LD
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={annQuote}
+                      onChange={(e) => setAnnQuote(e.target.value)}
+                      placeholder="Selected quote / fragment"
+                      className="rounded border border-sky-200 bg-white px-2 py-1 text-[11px]"
+                    />
+                    <select
+                      aria-label="Annotation visibility"
+                      value={annVisibility}
+                      onChange={(e) => setAnnVisibility(e.target.value as 'Private' | 'Public')}
+                      className="rounded border border-sky-200 bg-white px-2 py-1 text-[11px]"
+                    >
+                      <option value="Public">Public Scholarly Note</option>
+                      <option value="Private">Private Highlight</option>
+                    </select>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={annBody}
+                      onChange={(e) => setAnnBody(e.target.value)}
+                      placeholder="Commentary or tag..."
+                      className="flex-1 rounded border border-sky-200 bg-white px-2 py-1 text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!member) {
+                          onOpenAuth();
+                          return;
+                        }
+                        if (!annBody.trim()) return;
+                        await onSaveWebAnnotation({
+                          bookId: book.id,
+                          motivation: annQuote.trim() ? 'highlighting' : 'commenting',
+                          selector: {
+                            type: 'TextQuoteSelector',
+                            exact: annQuote.trim() || undefined,
+                            page: currentPage,
+                          },
+                          bodyValue: annBody.trim(),
+                          visibility: annVisibility,
+                        });
+                        setAnnBody('');
+                        setAnnQuote('');
+                        setSavedToast('W3C Web Annotation published!');
+                      }}
+                      className="rounded bg-sky-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700"
+                    >
+                      Annotate
+                    </button>
+                  </div>
+                  {bookAnnotations.slice(0, 3).map((a) => (
+                    <div key={a.id} className="rounded border border-sky-100 bg-white p-1.5 text-[11px]">
+                      <span className="font-semibold text-sky-900">p.{a.target_selector.page ?? 1}</span>
+                      {a.target_selector.exact && (
+                        <span className="italic text-stone-500"> &ldquo;{a.target_selector.exact}&rdquo;</span>
+                      )}
+                      <p className="text-stone-800">{a.body_value}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">

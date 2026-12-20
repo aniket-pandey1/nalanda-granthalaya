@@ -28,13 +28,18 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     expect(hasHorizontalOverflow).toBe(false);
     await expect(page.getByRole('button', { name: /Semantic AI Search/i })).toBeVisible();
 
-    // Toggle Semantic AI Search
+    // Toggle Semantic AI Search + Serendipity Mix + IFLA AI Governance Card
     await page.getByRole('button', { name: /Semantic AI Search/i }).click();
     await expect(page.getByText(/Try natural language/i)).toBeVisible();
+    await page.getByRole('button', { name: /Serendipity Mix/i }).click();
+    await page.getByRole('button', { name: /IFLA AI Card/i }).click();
+    await expect(page.getByText(/IFLA AI Transparency & Ethics Governance Card/i)).toBeVisible();
+    await page.getByRole('button', { name: /IFLA AI Card/i }).click();
 
-    // Open Filter drawer and check multi-branch facet
+    // Open Filter drawer and check multi-branch + Accessibility facets
     await page.getByRole('button', { name: /^Filters/i }).click();
     await expect(page.locator('#facet-branch')).toBeVisible();
+    await expect(page.getByText(/WCAG Hazard-Free Only/i)).toBeVisible();
 
     // Switch language to Hindi and verify localized header
     await page.getByRole('button', { name: /हिन्दी में देखें/i }).click();
@@ -54,11 +59,21 @@ test.describe('Nalanda Library — Critical Path Smoke Tests', () => {
     await page.getByRole('button', { name: /Spaces & Clubs/i }).first().click();
     await expect(page.getByRole('heading', { name: /Reading Rooms & Study Pods/i })).toBeVisible();
 
-    // Navigate to Self-Kiosk & Academic Commons
+    // Navigate to Self-Kiosk & verify Seed Library + Makerspace Queue
     await page.getByRole('button', { name: /Self-Kiosk/i }).first().click();
     await expect(page.getByRole('heading', { name: /Self-Checkout Touch Kiosk/i })).toBeVisible();
+    await expect(page.getByText(/Community Heirloom Seed Library/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Makerspace Queue & Filament Estimator/i })).toBeVisible();
+
+    // Navigate to Academic Commons & verify OHMS, Archival EAD3 & OpenCitations tabs
     await page.getByRole('button', { name: /Academic Commons/i }).first().click();
     await expect(page.getByRole('heading', { name: /Academic Commons, Course Reserves & Theses/i })).toBeVisible();
+    await page.getByRole('button', { name: /Oral History OHMS/i }).click();
+    await expect(page.getByText(/OHMS Bidirectional Index Chapters/i)).toBeVisible();
+    await page.getByRole('button', { name: /Archival EAD3/i }).click();
+    await expect(page.getByRole('heading', { name: /Archival EAD3 Hierarchical Finding Aids/i })).toBeVisible();
+    await page.getByRole('button', { name: /OpenCitations/i }).click();
+    await expect(page.getByRole('heading', { name: /OpenCitations \(COCI\) & Crossref Scholarly Citation Graph/i })).toBeVisible();
 
     // Navigate to Auth & Password Reset entry point
     await page.getByRole('button', { name: /User Login/i }).first().click();

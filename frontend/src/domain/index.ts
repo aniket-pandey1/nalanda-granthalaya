@@ -8,3 +8,5 @@ export * from './semanticSearch.ts';
 export * from './readingBadges.ts';
 export * from './knowledgeGraph.ts';
 export * from './collectionAnalytics.ts';
+export * from './scholarlyIR.ts';
+export * from './transliteration.ts';

@@ -16,6 +16,13 @@ import {
   removeQueuedOfflineAction,
   type OfflineQueuedAction,
 } from '../services/offlineOutbox.ts';
+import {
+  buildEscPosPlainPreview,
+  enrollBrowserPasskey,
+  isWebAuthnSupported,
+  isWebUsbSupported,
+  printViaWebUsb,
+} from '../services/hardwareAndAuthApis.ts';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { useI18n } from '../i18n/translations.ts';
@@ -25,6 +32,18 @@ interface KioskPageProps {
   currentMember: Member | null;
   onKioskCheckout: (memberCode: string, copyBarcode: string) => Promise<Loan>;
   onCheckoutEquipment: (equipmentId: string) => Promise<void>;
+  onSignEquipmentWaiver?: (
+    equipmentId: string,
+    signerName: string,
+    signatureDataUrl: string
+  ) => Promise<unknown>;
+  onSubmitMakerspaceJob?: (input: {
+    equipmentId: string;
+    jobTitle: string;
+    estimatedMinutes: number;
+    materialGrams: number;
+  }) => Promise<unknown>;
+  onRegisterPasskey?: (credId: string, rpId: string, deviceLabel: string) => Promise<unknown>;
   onOpenAuth: () => void;
 }
 
@@ -33,6 +52,9 @@ export function KioskPage({
   currentMember,
   onKioskCheckout,
   onCheckoutEquipment,
+  onSignEquipmentWaiver,
+  onSubmitMakerspaceJob,
+  onRegisterPasskey,
   onOpenAuth,
 }: KioskPageProps) {
   const { t } = useI18n();
@@ -43,6 +65,12 @@ export function KioskPage({
   const [receipt, setReceipt] = useState<Loan | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [outbox, setOutbox] = useState<OfflineQueuedAction[]>([]);
+  const [waiverTargetId, setWaiverTargetId] = useState<string | null>(null);
+  const [waiverSigner, setWaiverSigner] = useState(currentMember?.full_name ?? '');
+  const [showThermalPreview, setShowThermalPreview] = useState(false);
+  const [makerJobTitle, setMakerJobTitle] = useState('');
+  const [makerMinutes, setMakerMinutes] = useState(45);
+  const [makerGrams, setMakerGrams] = useState(22);
 
   useEffect(() => {
     if (currentMember && !memberCode) {
@@ -132,7 +160,31 @@ export function KioskPage({
   };
 
   const sampleAvailableCopy = snapshot.copies.find((c) => c.status === 'Available');
+  const seedPackets = snapshot.copies.filter((c) => c.item_kind === 'SeedPacket');
   const equipmentItems = snapshot.equipment_items ?? [];
+  const signedWaiverEquipIds = new Set(
+    (snapshot.equipment_waivers ?? [])
+      .filter((w) => currentMember && w.member_id === currentMember.id && w.accepted_terms)
+      .map((w) => w.equipment_id)
+  );
+  const makerspaceTool = equipmentItems.find((e) => e.is_makerspace_tool);
+  const myMakerJobs = (snapshot.makerspace_jobs ?? []).slice(0, 4);
+
+  const escPosReceipt = receipt
+    ? {
+        libraryName: snapshot.library_settings.library_name || 'Nalanda Library',
+        receiptType: 'CHECKOUT' as const,
+        memberName: currentMember?.full_name || memberCode || 'Patron',
+        memberCode: memberCode || currentMember?.member_code || 'SELF',
+        itemTitle:
+          snapshot.books.find((b) => b.id === receipt.book_id)?.title ?? receipt.book_id,
+        barcode: copyBarcode || receipt.copy_id || receipt.id.slice(0, 8),
+        branch: snapshot.copies.find((c) => c.id === receipt.copy_id)?.current_branch || 'Main Granthalaya',
+        dueDateLabel: receipt.due_date || '14 Days',
+        transactionId: receipt.id,
+      }
+    : null;
+
   const sip2PayloadPreview = JSON.stringify(
     {
       command: '11',
@@ -272,6 +324,67 @@ export function KioskPage({
                   <dd className="font-mono font-bold text-emerald-900">{receipt.due_date}</dd>
                 </div>
               </dl>
+              {escPosReceipt && (
+                <div className="mt-3 space-y-2 border-t border-emerald-200 pt-2.5">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowThermalPreview((v) => !v)}
+                      className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-semibold text-emerald-950 hover:bg-emerald-100"
+                    >
+                      {showThermalPreview ? 'Hide 80mm Receipt Slip' : '80mm ESC/POS Slip Preview'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void printViaWebUsb(escPosReceipt).catch((err) =>
+                          setMessage({
+                            tone: 'err',
+                            text: err instanceof Error ? err.message : 'Thermal printer unavailable.',
+                          })
+                        )
+                      }
+                      className="rounded-lg bg-emerald-900 px-2.5 py-1 font-semibold text-white hover:bg-emerald-800"
+                    >
+                      Print via WebUSB {isWebUsbSupported() ? '(Ready)' : '(Chrome/Edge)'}
+                    </button>
+                  </div>
+                  {showThermalPreview && (
+                    <pre className="overflow-x-auto rounded-lg bg-stone-950 p-3 font-mono text-[11px] text-emerald-300">
+                      {buildEscPosPlainPreview(escPosReceipt)}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Community Seed Library Cabinet (#24) */}
+          {seedPackets.length > 0 && (
+            <div className="mt-5 rounded-xl border border-lime-200 bg-lime-50/70 p-4 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-bold text-lime-950">Community Heirloom Seed Library (Zero Late Fines)</p>
+                <span className="rounded-full bg-lime-200 px-2 py-0.5 text-[10px] font-bold text-lime-950">
+                  {seedPackets.length} lot(s)
+                </span>
+              </div>
+              {seedPackets.map((sp) => (
+                <div key={sp.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lime-200 bg-white p-2.5">
+                  <div>
+                    <p className="font-semibold text-stone-900">{sp.seed_variety || sp.copy_code}</p>
+                    <p className="text-[11px] text-stone-600">
+                      Harvest {sp.seed_harvest_year ?? 2026} · {sp.germination_notes}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCopyBarcode(sp.barcode)}
+                    className="rounded-lg bg-lime-800 px-2.5 py-1 font-semibold text-white hover:bg-lime-700"
+                  >
+                    Fill Seed Barcode ({sp.barcode})
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -308,29 +421,42 @@ export function KioskPage({
                   </div>
                   {eq.status === 'Available' ? (
                     currentMember ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          void (async () => {
-                            setBusy(true);
-                            try {
-                              await onCheckoutEquipment(eq.id);
-                              setMessage({ tone: 'ok', text: `Checked out ${eq.name} (${eq.asset_code}).` });
-                            } catch (err) {
-                              setMessage({
-                                tone: 'err',
-                                text: err instanceof Error ? err.message : 'Unable to borrow equipment.',
-                              });
-                            } finally {
-                              setBusy(false);
-                            }
-                          })()
-                        }
-                        className="shrink-0 rounded-lg bg-stone-900 px-2.5 py-1.5 font-semibold text-white hover:bg-stone-800"
-                      >
-                        Borrow
-                      </button>
+                      eq.requires_waiver && !signedWaiverEquipIds.has(eq.id) && onSignEquipmentWaiver ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWaiverSigner(currentMember.full_name);
+                            setWaiverTargetId(eq.id);
+                          }}
+                          className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 font-semibold text-white hover:bg-amber-700"
+                        >
+                          Sign Waiver
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void (async () => {
+                              setBusy(true);
+                              try {
+                                await onCheckoutEquipment(eq.id);
+                                setMessage({ tone: 'ok', text: `Checked out ${eq.name} (${eq.asset_code}).` });
+                              } catch (err) {
+                                setMessage({
+                                  tone: 'err',
+                                  text: err instanceof Error ? err.message : 'Unable to borrow equipment.',
+                                });
+                              } finally {
+                                setBusy(false);
+                              }
+                            })()
+                          }
+                          className="shrink-0 rounded-lg bg-stone-900 px-2.5 py-1.5 font-semibold text-white hover:bg-stone-800"
+                        >
+                          Borrow
+                        </button>
+                      )
                     ) : (
                       <button
                         type="button"
@@ -347,6 +473,104 @@ export function KioskPage({
               ))}
             </div>
           </section>
+
+          {/* Makerspace 3D Print Queue & WebAuthn Quick Unlock (#41, #42) */}
+          {makerspaceTool && onSubmitMakerspaceJob && (
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-stone-900">
+                  Makerspace Queue &amp; Filament Estimator ({makerspaceTool.name})
+                </h2>
+                {onRegisterPasskey && currentMember && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void (async () => {
+                        try {
+                          const cred = await enrollBrowserPasskey(
+                            currentMember.id,
+                            currentMember.full_name,
+                            currentMember.email
+                          );
+                          await onRegisterPasskey(cred.credentialId, cred.rpId, 'Kiosk Passkey');
+                          setMessage({ tone: 'ok', text: 'FIDO2 / WebAuthn passkey enrolled!' });
+                        } catch (err) {
+                          setMessage({
+                            tone: 'err',
+                            text: err instanceof Error ? err.message : 'Passkey setup failed.',
+                          });
+                        }
+                      })()
+                    }
+                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900"
+                  >
+                    Enroll Passkey ({isWebAuthnSupported() ? 'Ready' : 'HTTPS'})
+                  </button>
+                )}
+              </div>
+              {currentMember && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!makerJobTitle.trim()) return;
+                    void (async () => {
+                      await onSubmitMakerspaceJob({
+                        equipmentId: makerspaceTool.id,
+                        jobTitle: makerJobTitle,
+                        estimatedMinutes: makerMinutes,
+                        materialGrams: makerGrams,
+                      });
+                      setMakerJobTitle('');
+                      setMessage({ tone: 'ok', text: 'Makerspace job added to print queue!' });
+                    })();
+                  }}
+                  className="grid gap-2 text-xs sm:grid-cols-5"
+                >
+                  <input
+                    required
+                    value={makerJobTitle}
+                    onChange={(e) => setMakerJobTitle(e.target.value)}
+                    placeholder="STL / Prototype Name"
+                    className="sm:col-span-2 rounded-lg border border-stone-300 px-2.5 py-1.5"
+                  />
+                  <input
+                    type="number"
+                    min={5}
+                    value={makerMinutes}
+                    onChange={(e) => setMakerMinutes(Number(e.target.value))}
+                    aria-label="Estimated minutes"
+                    title="Estimated print time (minutes)"
+                    className="rounded-lg border border-stone-300 px-2 py-1.5"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={makerGrams}
+                    onChange={(e) => setMakerGrams(Number(e.target.value))}
+                    aria-label="Filament grams"
+                    title="Filament mass (grams)"
+                    className="rounded-lg border border-stone-300 px-2 py-1.5"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-emerald-900 px-3 py-1.5 font-semibold text-white hover:bg-emerald-800"
+                  >
+                    Queue ({Math.round((makerMinutes / 60) * 45 + makerGrams * 0.8)} INR)
+                  </button>
+                </form>
+              )}
+              {myMakerJobs.length > 0 && (
+                <div className="space-y-1 text-[11px]">
+                  {myMakerJobs.map((job) => (
+                    <div key={job.id} className="flex items-center justify-between rounded bg-stone-50 px-2.5 py-1">
+                      <span>{job.job_title} ({job.estimated_minutes}m · INR {job.calculated_fee})</span>
+                      <StatusBadge tone="sky">{job.status}</StatusBadge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* HTTPS SIP2 RFID Bridge Payload Preview (#33) */}
           <section className="rounded-2xl border border-stone-200 bg-stone-950 p-4 text-stone-100 shadow-sm">
@@ -373,6 +597,56 @@ export function KioskPage({
         }}
         onClose={() => setScannerTarget(null)}
       />
+
+      {waiverTargetId && onSignEquipmentWaiver && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Digital Equipment Liability Waiver"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl space-y-4">
+            <h2 className="text-base font-bold text-stone-900">
+              Digital Hardware &amp; Makerspace Liability Waiver
+            </h2>
+            <p className="rounded-lg bg-stone-50 p-3 text-xs text-stone-700">
+              {equipmentItems.find((e) => e.id === waiverTargetId)?.waiver_template ||
+                'I accept responsibility for safe care and timely return of this library equipment.'}
+            </p>
+            <input
+              type="text"
+              value={waiverSigner}
+              onChange={(e) => setWaiverSigner(e.target.value)}
+              placeholder="Type your full legal name as digital signature"
+              className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setWaiverTargetId(null)}
+                className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onSignEquipmentWaiver(
+                    waiverTargetId,
+                    waiverSigner || currentMember?.full_name || 'Patron',
+                    `signed:${new Date().toISOString()}`
+                  );
+                  setWaiverTargetId(null);
+                  setMessage({ tone: 'ok', text: 'Digital waiver signed! You may now borrow this equipment.' });
+                }}
+                className="rounded-lg bg-emerald-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                Accept &amp; Sign Waiver
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

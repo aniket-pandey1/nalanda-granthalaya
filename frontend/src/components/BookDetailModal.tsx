@@ -27,9 +27,11 @@ import type {
   Member,
   PatronBookNote,
   ReadingShelf,
+  WebAnnotation,
 } from '../schemas/index.ts';
 import { StatusBadge, copyStatusTone } from './StatusBadge.tsx';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
+import { saveBookToOpfsCabinet } from '../services/opfsOfflineCabinet.ts';
 import { formatCitation } from '../services/barcodePrint.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
 import {
@@ -77,6 +79,19 @@ interface BookDetailModalProps {
   onPlaceHold: (bookId: string) => Promise<void>;
   onAcquireCdlSeat?: (bookId: string) => Promise<void>;
   onReleaseCdlSeat?: (cdlLoanId: string) => Promise<void>;
+  onRecordPdaPreview?: (bookId: string) => Promise<{
+    pdaPreviewCount: number;
+    pdaThreshold: number;
+    autoPoTriggered: boolean;
+  }>;
+  webAnnotations?: WebAnnotation[];
+  onSaveWebAnnotation?: (input: {
+    bookId: string;
+    motivation: WebAnnotation['motivation'];
+    selector: WebAnnotation['target_selector'];
+    bodyValue: string;
+    visibility: 'Private' | 'Public';
+  }) => Promise<WebAnnotation>;
   onOpenKnowledgeGraph?: (item: EnrichedBook) => void;
   onEditBook?: (item: EnrichedBook) => void;
   onOpenAuth: () => void;
@@ -117,6 +132,9 @@ export function BookDetailModal({
   onPlaceHold,
   onAcquireCdlSeat,
   onReleaseCdlSeat,
+  onRecordPdaPreview,
+  webAnnotations = [],
+  onSaveWebAnnotation,
   onOpenKnowledgeGraph,
   onEditBook,
   onOpenAuth,
@@ -583,9 +601,96 @@ export function BookDetailModal({
                     <a href={links.shodhgangaUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-800 underline">
                       Shodhganga Theses
                     </a>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const content = `${book.title}\nBy ${book.authors.join(', ')}\nCall #: ${book.call_number}\n\n${book.synopsis}`;
+                          await saveBookToOpfsCabinet(
+                            {
+                              bookId: book.id,
+                              title: book.title,
+                              format: book.format,
+                              sourceUrl: book.digital_url || window.location.href,
+                            },
+                            content
+                          );
+                          setFeedback({
+                            tone: 'ok',
+                            text: 'Saved offline inside your browser Origin Private File System (OPFS) cabinet!',
+                          });
+                        } catch (err) {
+                          setFeedback({
+                            tone: 'err',
+                            text: err instanceof Error ? err.message : 'Failed to cache offline.',
+                          });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                    >
+                      Save Offline (OPFS)
+                    </button>
                   </div>
                 );
               })()}
+
+              {/* EPUB Accessibility 1.1 & IFLA LRM Metadata Strip (#15, #28) */}
+              {(book.a11y_schema || book.lrm_work_uri) && (
+                <div className="grid gap-2 rounded-xl border border-stone-200 bg-stone-50/80 p-2.5 text-[11px] text-stone-700 sm:grid-cols-2">
+                  {book.a11y_schema && (
+                    <div>
+                      <p className="font-bold text-stone-900">EPUB Accessibility 1.1 Compliance</p>
+                      <p className="text-emerald-900">{book.a11y_schema.conformsTo ?? 'WCAG 2.1 AA'}</p>
+                      <p className="text-[10px] text-stone-500">
+                        Modes: {(book.a11y_schema.accessMode ?? ['textual']).join(', ')} · Hazards:{' '}
+                        {(book.a11y_schema.accessibilityHazard ?? ['none']).join(', ')}
+                      </p>
+                    </div>
+                  )}
+                  {book.lrm_work_uri && (
+                    <div>
+                      <p className="font-bold text-stone-900">IFLA LRM Work → Expression → Item</p>
+                      <p className="truncate font-mono text-[10px] text-indigo-800">{book.lrm_work_uri}</p>
+                      <p className="text-[10px] text-stone-500">
+                        Role: {book.lrm_relator_role ?? 'author'} ·{' '}
+                        {book.lrm_expression_notes || `${book.language} ${book.format}`}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Patron-Driven Acquisition (PDA/DDA) Candidate Card (#33) */}
+              {book.pda_model === 'PDA_Unowned' && onRecordPdaPreview && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-950">
+                  <span>
+                    <strong>Patron-Driven Acquisition (PDA):</strong> {book.pda_preview_count ?? 0} of{' '}
+                    {book.pda_threshold ?? 3} previews logged before automatic acquisition order.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!currentMember) {
+                        onOpenAuth();
+                        return;
+                      }
+                      void handleAction(async () => {
+                        const res = await onRecordPdaPreview(book.id);
+                        setFeedback({
+                          tone: 'ok',
+                          text: res.autoPoTriggered
+                            ? `Threshold (${res.pdaThreshold}) reached! Purchase Order automatically staged.`
+                            : `Preview recorded (${res.pdaPreviewCount}/${res.pdaThreshold} toward automatic purchase).`,
+                        });
+                      }, 'PDA demand recorded!');
+                    }}
+                    className="rounded-lg bg-amber-700 px-3 py-1 font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
+                  >
+                    Preview &amp; Vote to Acquire
+                  </button>
+                </div>
+              )}
 
               {/* Real-Time Circulation Status & Patron Action */}
               <div className="rounded-xl border border-stone-200 bg-[#faf8f5] p-4">
@@ -764,9 +869,24 @@ export function BookDetailModal({
                         </td>
                         <td className="px-3 py-2 text-stone-700">{copy.condition}</td>
                         <td className="px-3 py-2">
-                          <StatusBadge tone={copyStatusTone(copy.status)}>
-                            {copy.status}
-                          </StatusBadge>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <StatusBadge tone={copyStatusTone(copy.status)}>
+                              {copy.status}
+                            </StatusBadge>
+                            {copy.is_floating && (
+                              <StatusBadge tone="sky">Floating</StatusBadge>
+                            )}
+                            {copy.transit_status === 'InTransit' && (
+                              <StatusBadge tone="amber">
+                                Transit {copy.transit_slip_code ?? ''}
+                              </StatusBadge>
+                            )}
+                            {copy.item_kind === 'SeedPacket' && (
+                              <StatusBadge tone="emerald">
+                                Seed Packet {copy.seed_variety ? `(${copy.seed_variety.split(' ')[0]})` : ''}
+                              </StatusBadge>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -968,6 +1088,8 @@ export function BookDetailModal({
           book={book}
           member={currentMember}
           existingNote={patronNote}
+          webAnnotations={webAnnotations}
+          onSaveWebAnnotation={onSaveWebAnnotation}
           onSaveNote={async (input) => {
             if (!onSavePatronNote) return;
             await onSavePatronNote(input);

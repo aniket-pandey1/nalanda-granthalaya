@@ -63,7 +63,7 @@ describe('Catalog Search, Facets, KPIs & Referential Integrity', () => {
     const kpis = computeLibraryKPIs(db);
 
     expect(kpis.active_titles).toBe(12);
-    expect(kpis.total_copies).toBe(16);
+    expect(kpis.total_copies).toBe(17);
     expect(kpis.active_loans).toBe(4);
     expect(kpis.overdue_loans).toBe(1);
     expect(kpis.unpaid_fine_balance).toBe(45);

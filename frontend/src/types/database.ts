@@ -2,6 +2,7 @@ import type {
   AnonymousCirculationStat,
   AuditLogEntry,
   AuthorityTerm,
+  ArchivalEadNode,
   Book,
   BookDonation,
   BookRelation,
@@ -12,25 +13,36 @@ import type {
   ClubDiscussion,
   Copy,
   CopyConditionLog,
+  CounterUsageReport,
   Course,
   CourseReserveItem,
   EquipmentItem,
   EquipmentLoan,
+  EquipmentWaiver,
+  ErmLicense,
   EventRsvp,
   ExhibitItem,
   Fine,
   FiscalBudget,
+  HomeboundDelivery,
   IllRequest,
+  KbartHolding,
   LibraryEvent,
   LibraryExhibit,
   LibrarySettings,
   Loan,
+  MakerspaceJob,
+  MarcStagingBatch,
   Member,
+  OralHistory,
   PatronBookNote,
   PatronNotification,
+  PremisEvent,
+  PreservationObject,
   PurchaseOrder,
   ReadingChallenge,
   ReadingListItem,
+  ReadingLog,
   RepositoryItem,
   Reservation,
   SerialIssue,
@@ -40,6 +52,8 @@ import type {
   StudySpace,
   SuggestionUpvote,
   Vendor,
+  WebAnnotation,
+  WebAuthnCredential,
 } from '../schemas/index.ts';
 
 export interface Database {
@@ -256,6 +270,76 @@ export interface Database {
         Row: IllRequest;
         Insert: Omit<IllRequest, 'id' | 'created_at' | 'updated_at'> & { id?: string };
         Update: Partial<Omit<IllRequest, 'id' | 'created_at'>>;
+      };
+      web_annotations: {
+        Row: WebAnnotation;
+        Insert: Omit<WebAnnotation, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<WebAnnotation, 'id' | 'created_at'>>;
+      };
+      oral_histories: {
+        Row: OralHistory;
+        Insert: Omit<OralHistory, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<OralHistory, 'id' | 'created_at'>>;
+      };
+      archival_ead_nodes: {
+        Row: ArchivalEadNode;
+        Insert: Omit<ArchivalEadNode, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ArchivalEadNode, 'id' | 'created_at'>>;
+      };
+      reading_logs: {
+        Row: ReadingLog;
+        Insert: Omit<ReadingLog, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ReadingLog, 'id' | 'created_at'>>;
+      };
+      equipment_waivers: {
+        Row: EquipmentWaiver;
+        Insert: Omit<EquipmentWaiver, 'id' | 'signed_at'> & { id?: string };
+        Update: never;
+      };
+      homebound_deliveries: {
+        Row: HomeboundDelivery;
+        Insert: Omit<HomeboundDelivery, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<HomeboundDelivery, 'id' | 'created_at'>>;
+      };
+      marc_staging_batches: {
+        Row: MarcStagingBatch;
+        Insert: Omit<MarcStagingBatch, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<MarcStagingBatch, 'id' | 'created_at'>>;
+      };
+      erm_licenses: {
+        Row: ErmLicense;
+        Insert: Omit<ErmLicense, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ErmLicense, 'id' | 'created_at'>>;
+      };
+      kbart_holdings: {
+        Row: KbartHolding;
+        Insert: Omit<KbartHolding, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<KbartHolding, 'id' | 'created_at'>>;
+      };
+      counter_usage_reports: {
+        Row: CounterUsageReport;
+        Insert: Omit<CounterUsageReport, 'id' | 'harvested_at'> & { id?: string };
+        Update: never;
+      };
+      preservation_objects: {
+        Row: PreservationObject;
+        Insert: Omit<PreservationObject, 'id' | 'created_at' | 'last_fixity_check_at'> & { id?: string };
+        Update: Partial<Omit<PreservationObject, 'id' | 'created_at'>>;
+      };
+      premis_events: {
+        Row: PremisEvent;
+        Insert: Omit<PremisEvent, 'id' | 'event_at'> & { id?: string };
+        Update: never;
+      };
+      makerspace_jobs: {
+        Row: MakerspaceJob;
+        Insert: Omit<MakerspaceJob, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<MakerspaceJob, 'id' | 'created_at'>>;
+      };
+      webauthn_credentials: {
+        Row: WebAuthnCredential;
+        Insert: Omit<WebAuthnCredential, 'id' | 'created_at'> & { id?: string };
+        Update: never;
       };
     };
   };

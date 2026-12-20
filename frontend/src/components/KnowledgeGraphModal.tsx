@@ -6,6 +6,11 @@ import {
   buildBookNeighborhood,
   formatRelationLabel,
 } from '../domain/knowledgeGraph.ts';
+import {
+  buildExplainableRecommendations,
+  buildMetadataFusedQueryText,
+  decomposeAndAnswerRag,
+} from '../domain/scholarlyIR.ts';
 import type { AuthorityTerm, BookRelation } from '../schemas/index.ts';
 
 interface KnowledgeGraphModalProps {
@@ -34,6 +39,7 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
       : 'Which books help with UPSC or GATE CS distributed systems?'
   );
   const [submittedQuery, setSubmittedQuery] = useState<string>('');
+  const [showMetadataPrefix, setShowMetadataPrefix] = useState<boolean>(false);
 
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
@@ -60,6 +66,24 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
         ? answerQuestionFromCollectionGraph(submittedQuery, catalog, relations, authorityTerms)
         : null,
     [submittedQuery, catalog, relations, authorityTerms]
+  );
+
+  const decomposedRag = useMemo(
+    () =>
+      submittedQuery.trim()
+        ? decomposeAndAnswerRag(submittedQuery, catalog, relations, authorityTerms)
+        : null,
+    [submittedQuery, catalog, relations, authorityTerms]
+  );
+
+  const activeBookEntry = useMemo(
+    () => catalog.find((c) => c.book.id === selectedBookId) ?? initialBook ?? null,
+    [catalog, selectedBookId, initialBook]
+  );
+
+  const explainableRecs = useMemo(
+    () => (activeBookEntry ? buildExplainableRecommendations(activeBookEntry, catalog, relations, 4) : []),
+    [activeBookEntry, catalog, relations]
   );
 
   const radialLayout = useMemo(() => {
@@ -239,6 +263,50 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                 })}
               </div>
             )}
+
+            {explainableRecs.length > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <p className="font-bold text-emerald-950">
+                    XGPRec Explainable Graph Recommendations
+                  </p>
+                  {activeBookEntry && (
+                    <button
+                      type="button"
+                      onClick={() => setShowMetadataPrefix((v) => !v)}
+                      className="text-[11px] font-semibold text-emerald-800 underline"
+                    >
+                      {showMetadataPrefix ? 'Hide Prefix Prompt' : 'Show arXiv:2601 Metadata Prefix'}
+                    </button>
+                  )}
+                </div>
+                {showMetadataPrefix && activeBookEntry && (
+                  <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-white p-2 font-mono text-[10px] text-stone-700">
+                    {buildMetadataFusedQueryText(activeBookEntry.book)}
+                  </pre>
+                )}
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {explainableRecs.map((rec) => (
+                    <button
+                      key={rec.item.book.id}
+                      type="button"
+                      onClick={() => setSelectedBookId(rec.item.book.id)}
+                      className="rounded-lg border border-emerald-200 bg-white p-2 text-left hover:border-emerald-700"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-semibold text-stone-900">{rec.item.book.title}</span>
+                        <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
+                          {rec.score}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10px] text-stone-600">
+                        Why: {rec.pathRationale.join(' · ')}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Grounded KG-RAG "Ask the Collection" */}
@@ -294,10 +362,24 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
 
               {ragResult && (
                 <div className="space-y-2.5 rounded-xl border border-purple-200 bg-white p-3 text-xs">
-                  <p className="leading-relaxed text-stone-800">{ragResult.answer}</p>
+                  {decomposedRag && (
+                    <div className="space-y-1 rounded-lg border border-purple-100 bg-purple-50/50 p-2">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-purple-900">
+                        Decomposed Multi-Hop RAG Trace (arXiv:2606.29645)
+                      </p>
+                      {decomposedRag.steps.map((st) => (
+                        <p key={st.stepNumber} className="text-[11px] text-stone-700">
+                          <strong>{st.stepNumber}. {st.label}:</strong> {st.detail}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                  <p className="leading-relaxed text-stone-800">
+                    {decomposedRag?.answerSummary || ragResult.answer}
+                  </p>
                   {ragResult.citations.length > 0 && (
                     <div className="space-y-1.5 pt-1">
-                      <p className="font-semibold text-stone-700">Verified Citations:</p>
+                      <p className="font-semibold text-stone-700">Verified Source Citations:</p>
                       {ragResult.citations.map((cit) => {
                         const found = catalog.find((c) => c.book.id === cit.bookId);
                         return (

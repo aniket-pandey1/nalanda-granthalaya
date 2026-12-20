@@ -906,6 +906,11 @@ function AppContent() {
                     ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/opds`
                     : undefined
                 }
+                opds2FeedUrl={
+                  getRuntimeSupabaseConfig()?.url
+                    ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/opds-v2`
+                    : undefined
+                }
                 currentMember={currentMember}
                 bookmarkedBookIds={bookmarkedIds}
                 onFiltersChange={setFilters}
@@ -1054,6 +1059,22 @@ function AppContent() {
                   }}
                   onToggleSuggestionUpvote={async (suggestionId) => {
                     await service.toggleSuggestionUpvote(suggestionId);
+                    await refreshAll();
+                  }}
+                  onLogReadingSession={async (input) => {
+                    await service.logReadingSession(input);
+                    await refreshAll();
+                  }}
+                  onLinkHouseholdMember={async (memberCode, role) => {
+                    await service.linkHouseholdMember(memberCode, role);
+                    await refreshAll();
+                  }}
+                  onRequestHomebound={async (input) => {
+                    await service.requestHomeboundDelivery(input);
+                    await refreshAll();
+                  }}
+                  onRegisterPasskey={async (credId, rpId, deviceLabel) => {
+                    await service.registerWebAuthnCredential(credId, rpId, deviceLabel);
                     await refreshAll();
                   }}
                 />
@@ -1241,6 +1262,61 @@ function AppContent() {
                     await service.saveAuthorityTerm(input);
                     await refreshAll();
                   }}
+                  sushiEndpointUrl={
+                    getRuntimeSupabaseConfig()?.url
+                      ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/sushi-counter`
+                      : undefined
+                  }
+                  onReturnCopyWithBranch={async (copyId, returnBranch) => {
+                    const res = await service.returnCopyWithBranch(copyId, returnBranch);
+                    await refreshAll();
+                    return res;
+                  }}
+                  onStageMarcRecords={async (filename, rawFormat, records) => {
+                    const batch = await service.stageMarcRecords(filename, rawFormat, records);
+                    await refreshAll();
+                    return batch;
+                  }}
+                  onSaveErmLicense={async (input) => {
+                    const lic = await service.saveErmLicense(input);
+                    await refreshAll();
+                    return lic;
+                  }}
+                  onImportKbartHoldings={async (licenseId, rows) => {
+                    const count = await service.importKbartHoldings(licenseId, rows);
+                    await refreshAll();
+                    return count;
+                  }}
+                  onRunPremisAudit={async () => {
+                    const res = await service.runPremisFixityAudit();
+                    await refreshAll();
+                    return res;
+                  }}
+                  onVerifyMarrakeshMember={async (memberId, docNote) => {
+                    const m = await service.verifyMarrakeshMember(memberId, docNote);
+                    await refreshAll();
+                    return m;
+                  }}
+                  onUpdateHomeboundStatus={async (deliveryId, status) => {
+                    const d = await service.updateHomeboundStatus(deliveryId, status);
+                    await refreshAll();
+                    return d;
+                  }}
+                  onUpdateMakerspaceJobStatus={async (jobId, status) => {
+                    const j = await service.updateMakerspaceJobStatus(jobId, status);
+                    await refreshAll();
+                    return j;
+                  }}
+                  onSaveOralHistory={async (input) => {
+                    const oh = await service.saveOralHistory(input);
+                    await refreshAll();
+                    return oh;
+                  }}
+                  onSaveArchivalEadNode={async (input) => {
+                    const node = await service.saveArchivalEadNode(input);
+                    await refreshAll();
+                    return node;
+                  }}
                 />
               </Suspense>
             )}
@@ -1263,6 +1339,29 @@ function AppContent() {
                     await service.checkoutEquipment(equipmentId);
                     await refreshAll();
                   }}
+                  onSignEquipmentWaiver={async (equipmentId, signerName, signatureDataUrl) => {
+                    const res = await service.signEquipmentWaiver(
+                      equipmentId,
+                      signerName,
+                      signatureDataUrl
+                    );
+                    await refreshAll();
+                    return res;
+                  }}
+                  onSubmitMakerspaceJob={async (input) => {
+                    const res = await service.submitMakerspaceJob(input);
+                    await refreshAll();
+                    return res;
+                  }}
+                  onRegisterPasskey={async (credId, rpId, deviceLabel) => {
+                    const res = await service.registerWebAuthnCredential(
+                      credId,
+                      rpId,
+                      deviceLabel
+                    );
+                    await refreshAll();
+                    return res;
+                  }}
                   onOpenAuth={() => openAuthPage('user', 'signin')}
                 />
               </Suspense>
@@ -1280,6 +1379,11 @@ function AppContent() {
                   oaiPmhEndpointUrl={
                     getRuntimeSupabaseConfig()?.url
                       ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/oai-pmh`
+                      : undefined
+                  }
+                  iso18626EndpointUrl={
+                    getRuntimeSupabaseConfig()?.url
+                      ? `${getRuntimeSupabaseConfig()!.url}/functions/v1/iso-18626`
                       : undefined
                   }
                   onSelectBook={(bookId) => {
@@ -1530,6 +1634,17 @@ function AppContent() {
           onReleaseCdlSeat={async (bookId) => {
             await service.releaseCdlSeat(bookId);
             await refreshAll();
+          }}
+          onRecordPdaPreview={async (bookId) => {
+            const res = await service.recordPdaPreview(bookId);
+            await refreshAll();
+            return res;
+          }}
+          webAnnotations={snapshot?.web_annotations ?? []}
+          onSaveWebAnnotation={async (input) => {
+            const saved = await service.saveWebAnnotation(input);
+            await refreshAll();
+            return saved;
           }}
           onOpenKnowledgeGraph={(item) => setKnowledgeGraphTarget(item)}
           onEditBook={(item) => {

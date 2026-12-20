@@ -10,14 +10,22 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'zod', 'fuse.js'],
-          supabase: ['@supabase/supabase-js'],
-          scanner: ['html5-qrcode'],
-          epub: ['epubjs'],
-          csv: ['papaparse'],
-          qr: ['qrcode'],
-          icons: ['lucide-react'],
+        manualChunks(id) {
+          if (/[\\/]node_modules[\\/]/.test(id)) {
+            if (/[\\/]@supabase[\\/]/.test(id)) return 'supabase';
+            if (/[\\/]html5-qrcode[\\/]/.test(id)) return 'scanner';
+            if (/[\\/]epubjs[\\/]/.test(id)) return 'epub';
+            if (/[\\/]papaparse[\\/]/.test(id)) return 'csv';
+            if (/[\\/]qrcode[\\/]/.test(id)) return 'qr';
+            if (/[\\/]lucide-react[\\/]/.test(id)) return 'icons';
+            if (/[\\/](react|react-dom|scheduler|zod|fuse\.js)[\\/]/.test(id)) {
+              return 'vendor';
+            }
+          }
+          if (/[\\/]src[\\/]services[\\/]demoSeed\.ts/.test(id)) {
+            return 'demo-seed';
+          }
+          return undefined;
         },
       },
     },

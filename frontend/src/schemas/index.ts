@@ -354,6 +354,11 @@ export interface EquipmentItem {
   condition: Copy['condition'];
   status: EquipmentStatus;
   max_loan_hours: number;
+  requires_waiver?: boolean;
+  waiver_template?: string;
+  is_makerspace_tool?: boolean;
+  required_cert?: string;
+  filament_fee_per_hour?: number;
   notes: string;
   created_at: string;
 }
@@ -397,6 +402,9 @@ export interface Vendor {
   contact_email: string;
   currency: string;
   discount_percent: number;
+  avg_lead_days?: number;
+  fulfillment_rate?: number;
+  price_variance_pct?: number;
   notes: string;
   created_at: string;
 }
@@ -462,6 +470,19 @@ export interface SerialIssue {
 
 export type RepositoryDocType = 'Thesis' | 'Preprint' | 'Dataset' | 'ExamPaper' | 'Report';
 
+export interface CreditRoleEntry {
+  name: string;
+  orcid?: string;
+  roles: string[];
+}
+
+export interface RepositorySupplement {
+  name: string;
+  kind: 'csv' | 'markdown' | 'geojson';
+  previewText: string;
+  url?: string;
+}
+
 export interface RepositoryItem {
   id: string;
   title: string;
@@ -477,6 +498,12 @@ export interface RepositoryItem {
   embargo_until?: string | null;
   status: 'PendingReview' | 'Published' | 'Rejected';
   submitted_by?: string | null;
+  credit_roles?: CreditRoleEntry[];
+  ror_id?: string;
+  ror_name?: string;
+  citation_count?: number;
+  referenced_dois?: string[];
+  supplements?: RepositorySupplement[];
   created_at: string;
 }
 
@@ -497,8 +524,189 @@ export interface IllRequest {
   direction: 'IntraBranchTransit' | 'ExternalILL';
   status: IllStatus;
   staff_notes: string;
+  iso18626_message_id?: string;
+  iso18626_payload?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface WebAnnotation {
+  id: string;
+  book_id: string;
+  member_id: string;
+  motivation: 'highlighting' | 'commenting' | 'tagging' | 'describing';
+  target_selector: {
+    type: 'FragmentSelector' | 'TextQuoteSelector' | 'EpubCfiSelector';
+    value?: string;
+    exact?: string;
+    page?: number;
+  };
+  body_value: string;
+  body_format: string;
+  visibility: 'Private' | 'Public';
+  created_at: string;
+}
+
+export interface OralHistory {
+  id: string;
+  title: string;
+  interviewee: string;
+  interviewer: string;
+  recorded_date: string | null;
+  duration_seconds: number;
+  media_url: string;
+  vtt_transcript: string;
+  index_segments: Array<{ timeSec: number; title: string; summary: string }>;
+  entities: string[];
+  is_published: boolean;
+  created_at: string;
+}
+
+export interface ArchivalEadNode {
+  id: string;
+  collection_code: string;
+  parent_id: string | null;
+  level: 'collection' | 'series' | 'box' | 'folder' | 'item';
+  unit_title: string;
+  unit_date: string;
+  extent: string;
+  scope_note: string;
+  iiif_manifest_url: string;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface ReadingLog {
+  id: string;
+  member_id: string;
+  book_id: string | null;
+  log_date: string;
+  minutes_read: number;
+  pages_read: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface EquipmentWaiver {
+  id: string;
+  member_id: string;
+  equipment_id: string;
+  waiver_version: string;
+  signer_name: string;
+  signature_data_url: string;
+  accepted_terms: boolean;
+  signed_at: string;
+}
+
+export interface HomeboundDelivery {
+  id: string;
+  member_id: string;
+  copy_id: string | null;
+  book_title: string;
+  route_name: string;
+  tracking_number: string;
+  status: 'Queued' | 'Packed' | 'Dispatched' | 'Delivered' | 'ReturnRequested';
+  scheduled_for: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface MarcStagingBatch {
+  id: string;
+  uploaded_by: string | null;
+  source_filename: string;
+  raw_format: 'ISO2709' | 'MARCXML';
+  records_json: Array<Record<string, unknown>>;
+  matched_count: number;
+  status: 'Staged' | 'Committed' | 'Discarded';
+  created_at: string;
+}
+
+export interface ErmLicense {
+  id: string;
+  package_name: string;
+  vendor_id: string | null;
+  vendor_name: string;
+  start_date: string;
+  end_date: string;
+  annual_cost: number;
+  ill_electronic_permitted: boolean;
+  perpetual_access: boolean;
+  status: 'Active' | 'RenewalDue' | 'Expired';
+  terms_summary: string;
+  created_at: string;
+}
+
+export interface KbartHolding {
+  id: string;
+  license_id: string | null;
+  publication_title: string;
+  print_identifier: string;
+  online_identifier: string;
+  date_first_issue_online: string;
+  coverage_depth: string;
+  embargo_info: string;
+  access_type: 'Controlled' | 'OA_Gold' | 'Free_To_Read';
+  ill_electronic_permitted: boolean;
+  created_at: string;
+}
+
+export interface CounterUsageReport {
+  id: string;
+  report_id: 'TR_B1' | 'TR_J1' | 'IR';
+  package_name: string;
+  title: string;
+  access_type: 'Controlled' | 'OA_Gold' | 'Free_To_Read';
+  metric_type: string;
+  reporting_period: string;
+  request_count: number;
+  cost_per_use: number | null;
+  harvested_at: string;
+}
+
+export interface PreservationObject {
+  id: string;
+  book_id: string | null;
+  repository_item_id: string | null;
+  object_label: string;
+  storage_path: string;
+  sha256_checksum: string;
+  mime_type: string;
+  byte_size: number;
+  fixity_status: 'Verified' | 'Warning' | 'Failed';
+  last_fixity_check_at: string;
+  created_at: string;
+}
+
+export interface PremisEvent {
+  id: string;
+  preservation_object_id: string;
+  event_type: 'Ingest' | 'FixityCheck' | 'Migration' | 'BagItExport';
+  outcome: string;
+  agent: string;
+  detail: string;
+  event_at: string;
+}
+
+export interface MakerspaceJob {
+  id: string;
+  equipment_id: string;
+  member_id: string;
+  job_title: string;
+  estimated_minutes: number;
+  material_grams: number;
+  calculated_fee: number;
+  status: 'Queued' | 'Printing' | 'ReadyForPickup' | 'Completed' | 'Cancelled';
+  created_at: string;
+}
+
+export interface WebAuthnCredential {
+  id: string;
+  member_id: string;
+  credential_id: string;
+  device_label: string;
+  rp_id: string;
+  created_at: string;
 }
 
 export interface CrewWeedingCandidate {
@@ -555,6 +763,20 @@ export interface LibraryDatabase {
   serial_issues?: SerialIssue[];
   repository_items?: RepositoryItem[];
   ill_requests?: IllRequest[];
+  web_annotations?: WebAnnotation[];
+  oral_histories?: OralHistory[];
+  archival_ead_nodes?: ArchivalEadNode[];
+  reading_logs?: ReadingLog[];
+  equipment_waivers?: EquipmentWaiver[];
+  homebound_deliveries?: HomeboundDelivery[];
+  marc_staging_batches?: MarcStagingBatch[];
+  erm_licenses?: ErmLicense[];
+  kbart_holdings?: KbartHolding[];
+  counter_usage_reports?: CounterUsageReport[];
+  preservation_objects?: PreservationObject[];
+  premis_events?: PremisEvent[];
+  makerspace_jobs?: MakerspaceJob[];
+  webauthn_credentials?: WebAuthnCredential[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];

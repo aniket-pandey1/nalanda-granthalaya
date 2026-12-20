@@ -33,6 +33,7 @@ import type {
   Member,
 } from '../schemas/index.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
+import { IFLA_AI_MODEL_CARD } from '../domain/scholarlyIR.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import { buildCoinsTitleAttr } from '../services/bibliographicFormats.ts';
 import { useI18n } from '../i18n/translations.ts';
@@ -58,6 +59,7 @@ interface CatalogPageProps {
   exhibitItems?: ExhibitItem[];
   matchedAuthorities?: AuthorityTerm[];
   opdsFeedUrl?: string;
+  opds2FeedUrl?: string;
   currentMember: Member | null;
   bookmarkedBookIds: Set<string>;
   onFiltersChange: (next: CatalogFilterState) => void;
@@ -81,6 +83,7 @@ export function CatalogPage({
   exhibitItems = [],
   matchedAuthorities = [],
   opdsFeedUrl,
+  opds2FeedUrl,
   currentMember,
   bookmarkedBookIds,
   onFiltersChange,
@@ -92,6 +95,7 @@ export function CatalogPage({
 }: CatalogPageProps) {
   const { t, l } = useI18n();
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [showIflaAiCard, setShowIflaAiCard] = useState(false);
 
   const pageSize = filters.pageSize ?? 6;
   const page = filters.page ?? 1;
@@ -120,6 +124,9 @@ export function CatalogPage({
     (filters.mood ?? 'all') !== 'all',
     (filters.pace ?? 'all') !== 'all',
     (filters.examTrack ?? 'all') !== 'all',
+    (filters.accessibilityFeature ?? 'all') !== 'all',
+    Boolean(filters.hazardFreeOnly),
+    Boolean(filters.serendipityWeight && filters.serendipityWeight > 0),
     filters.yearMin !== null,
     filters.yearMax !== null,
     filters.includeArchived,
@@ -176,6 +183,25 @@ export function CatalogPage({
                   {t('opdsFeedLabel')}
                 </a>
               )}
+              {opds2FeedUrl && (
+                <a
+                  href={opds2FeedUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+                >
+                  <Rss className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                  OPDS 2.0 JSON
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowIflaAiCard((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/20"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                IFLA AI Card
+              </button>
               {onOpenKnowledgeGraph && (
                 <button
                   type="button"
@@ -281,6 +307,26 @@ export function CatalogPage({
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                 {t('frbrGroupLabel')}
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={Boolean(filters.serendipityWeight && filters.serendipityWeight > 0)}
+                onClick={() =>
+                  updateFilters({
+                    serendipityWeight:
+                      filters.serendipityWeight && filters.serendipityWeight > 0 ? 0 : 0.55,
+                  })
+                }
+                title="SIGIR/JCDL Intra-List Diversity & Long-Tail Serendipity Re-Ranker"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                  filters.serendipityWeight && filters.serendipityWeight > 0
+                    ? 'border-amber-700 bg-amber-700 text-white shadow-xs'
+                    : 'border-stone-300 bg-white text-stone-800 hover:bg-stone-50'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Serendipity Mix
               </button>
 
               <button
@@ -589,7 +635,7 @@ export function CatalogPage({
               </div>
 
               {(facetOptions.moods?.length || facetOptions.examTracks?.length) && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
                   <div>
                     <label htmlFor="facet-mood" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
                       StoryGraph Mood
@@ -644,6 +690,35 @@ export function CatalogPage({
                       ))}
                     </select>
                   </div>
+                  <div>
+                    <label htmlFor="facet-a11y" className="block text-[11px] font-semibold uppercase tracking-wide text-stone-600">
+                      EPUB A11y 1.1 Feature
+                    </label>
+                    <select
+                      id="facet-a11y"
+                      value={filters.accessibilityFeature ?? 'all'}
+                      onChange={(e) => updateFilters({ accessibilityFeature: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                    >
+                      <option value="all">Any Accessibility</option>
+                      <option value="Screen-Reader Ready">Screen-Reader Ready</option>
+                      <option value="structuredNavigation">Structured Navigation</option>
+                      <option value="pageNavigation">Print Page-List Sync</option>
+                      <option value="Audio Read-Along">SMIL Audio Read-Along</option>
+                      <option value="Dyslexia-Friendly Flow">Dyslexia-Friendly</option>
+                    </select>
+                  </div>
+                  <div className="flex items-end pb-1">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-700">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(filters.hazardFreeOnly)}
+                        onChange={(e) => updateFilters({ hazardFreeOnly: e.target.checked })}
+                        className="h-3.5 w-3.5 rounded border-stone-300"
+                      />
+                      WCAG Hazard-Free Only
+                    </label>
+                  </div>
                 </div>
               )}
 
@@ -664,6 +739,44 @@ export function CatalogPage({
           )}
         </div>
       </section>
+
+      {showIflaAiCard && (
+        <section
+          aria-label="IFLA Entry Point for Libraries and AI Transparency Card"
+          className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 shadow-xs"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-emerald-950">
+                IFLA AI Transparency &amp; Ethics Governance Card (2025 Standard)
+              </h2>
+              <p className="mt-0.5 text-xs text-stone-600">
+                Discloses retrieval architecture, privacy boundaries, popularity debiasing, and human-in-the-loop cataloging safeguards.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowIflaAiCard(false)}
+              className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-900"
+            >
+              Close
+            </button>
+          </div>
+          <div className="mt-3 grid gap-2.5 md:grid-cols-5">
+            {IFLA_AI_MODEL_CARD.map((item) => (
+              <div key={item.id} className="rounded-xl border border-emerald-200 bg-white p-3 text-xs">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-bold text-stone-900">{item.principle}</span>
+                </div>
+                <span className="mt-1 inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                  {item.status}
+                </span>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-stone-600">{item.evidence}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Curated Digital Exhibits Gallery (#20) */}
       {exhibits.filter((e) => e.is_published).length > 0 && !hasActiveFilters && page === 1 && (
@@ -841,6 +954,11 @@ export function CatalogPage({
                       )}
                       {item.rrfScore !== undefined && (
                         <StatusBadge tone="sky">RRF {item.rrfScore}</StatusBadge>
+                      )}
+                      {book.pda_model === 'PDA_Unowned' && (
+                        <StatusBadge tone="amber">
+                          PDA ({book.pda_preview_count ?? 0}/{book.pda_threshold ?? 3})
+                        </StatusBadge>
                       )}
                       {item.averageRating !== null && (
                         <span

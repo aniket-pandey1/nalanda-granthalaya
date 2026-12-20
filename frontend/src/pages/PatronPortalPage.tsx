@@ -39,6 +39,15 @@ import { buildUpiPaymentUri, generateQrDataUrl } from '../services/barcodePrint.
 import { lookupBookByIsbn } from '../services/isbnLookup.ts';
 import { parseGoodreadsExportCsv, type GoodreadsImportPreview } from '../services/goodreadsImport.ts';
 import {
+  listOfflineCachedBooks,
+  removeBookFromOpfsCabinet,
+  type OfflineCachedBookMeta,
+} from '../services/opfsOfflineCabinet.ts';
+import {
+  enrollBrowserPasskey,
+  isWebAuthnSupported,
+} from '../services/hardwareAndAuthApis.ts';
+import {
   disableBrowserAlerts,
   downloadIcsEvent,
   enableBrowserAlerts,
@@ -81,6 +90,15 @@ interface PatronPortalPageProps {
     notes: string;
   }) => Promise<void>;
   onToggleSuggestionUpvote: (suggestionId: string) => Promise<void>;
+  onLogReadingSession?: (input: {
+    bookId?: string | null;
+    minutesRead: number;
+    pagesRead: number;
+    notes?: string;
+  }) => Promise<unknown>;
+  onLinkHouseholdMember?: (memberCode: string, role?: 'Adult' | 'Youth' | 'Minor') => Promise<unknown>;
+  onRequestHomebound?: (input: { bookTitle: string; routeName?: string; notes?: string }) => Promise<unknown>;
+  onRegisterPasskey?: (credId: string, rpId: string, deviceLabel: string) => Promise<unknown>;
 }
 
 const SHELF_META: Record<ReadingShelf, string> = {
@@ -105,6 +123,10 @@ export function PatronPortalPage({
   onToggleChallengeSlot,
   onSubmitSuggestion,
   onToggleSuggestionUpvote,
+  onLogReadingSession,
+  onLinkHouseholdMember,
+  onRequestHomebound,
+  onRegisterPasskey,
 }: PatronPortalPageProps) {
   const { t, l, lang, setLang } = useI18n();
   const [fullName, setFullName] = useState('');
@@ -133,6 +155,15 @@ export function PatronPortalPage({
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [logMinutes, setLogMinutes] = useState(25);
+  const [logPages, setLogPages] = useState(18);
+  const [logNotes, setLogNotes] = useState('');
+  const [householdMemberCode, setHouseholdMemberCode] = useState('MEM-006');
+  const [homeboundTitle, setHomeboundTitle] = useState('');
+  const [homeboundRoute, setHomeboundRoute] = useState('Senior Outreach South Loop');
+  const [offlineCabinet, setOfflineCabinet] = useState<OfflineCachedBookMeta[]>(() =>
+    listOfflineCachedBooks()
+  );
 
   useEffect(() => {
     if (currentMember) {
@@ -1654,6 +1685,228 @@ export function PatronPortalPage({
           </div>
         </div>
       </section>
+
+      {/* Phase 4-6 Patron Suite: Reading Streaks (#22), Family Cards (#21), OPFS (#18), Marrakesh (#19), Homebound (#25) & Passkeys (#42) */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 text-base font-bold text-stone-900">
+              <Flame className="h-4 w-4 text-amber-600" />
+              Reading Streaks &amp; Session Log ({currentMember.age_tier ?? 'Adult'} Tier)
+            </h2>
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-950">
+              {currentMember.reading_streak_days ?? 0}-Day Streak
+            </span>
+          </div>
+          {onLogReadingSession && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runAction(
+                  'log-session',
+                  async () => {
+                    await onLogReadingSession({
+                      minutesRead: logMinutes,
+                      pagesRead: logPages,
+                      notes: logNotes,
+                    });
+                    setLogNotes('');
+                  },
+                  'Reading session logged & streak updated!'
+                );
+              }}
+              className="grid gap-2 text-xs sm:grid-cols-4"
+            >
+              <input
+                type="number"
+                min={1}
+                value={logMinutes}
+                onChange={(e) => setLogMinutes(Number(e.target.value))}
+                aria-label="Minutes read"
+                placeholder="Minutes"
+                className="rounded-lg border border-stone-300 px-2.5 py-1.5"
+              />
+              <input
+                type="number"
+                min={1}
+                value={logPages}
+                onChange={(e) => setLogPages(Number(e.target.value))}
+                aria-label="Pages read"
+                placeholder="Pages"
+                className="rounded-lg border border-stone-300 px-2.5 py-1.5"
+              />
+              <input
+                type="text"
+                value={logNotes}
+                onChange={(e) => setLogNotes(e.target.value)}
+                placeholder="Book / chapter note"
+                className="rounded-lg border border-stone-300 px-2.5 py-1.5"
+              />
+              <button
+                type="submit"
+                disabled={busyId === 'log-session'}
+                className="rounded-lg bg-emerald-900 px-3 py-1.5 font-semibold text-white hover:bg-emerald-800"
+              >
+                Log Minutes
+              </button>
+            </form>
+          )}
+          <div className="space-y-1 text-xs">
+            {(snapshot.reading_logs ?? [])
+              .filter((r) => r.member_id === currentMember.id)
+              .slice(0, 4)
+              .map((r) => (
+                <div key={r.id} className="flex justify-between rounded-lg bg-stone-50 px-3 py-1.5">
+                  <span className="text-stone-800">
+                    {r.log_date} · <strong>{r.minutes_read}m</strong> / {r.pages_read} pages
+                  </span>
+                  <span className="truncate text-stone-500">{r.notes || 'Daily reading'}</span>
+                </div>
+              ))}
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3 lg:col-span-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-base font-bold text-stone-900">
+              <User className="h-4 w-4 text-emerald-800" />
+              Household Cards, Accessibility &amp; Offline Shelf
+            </h2>
+            {currentMember.marrakesh_verified && (
+              <StatusBadge tone="emerald">Marrakesh Treaty Verified</StatusBadge>
+            )}
+          </div>
+
+          <div className="grid gap-3 text-xs sm:grid-cols-2">
+            <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
+              <p className="font-bold text-stone-900">Linked Family Cards</p>
+              {snapshot.members
+                .filter((m) => m.household_id === currentMember.id)
+                .map((dep) => (
+                  <p key={dep.id} className="text-[11px] text-stone-700">
+                    {dep.full_name} ({dep.member_code} · {dep.household_role})
+                    {dep.household_privacy_lock ? ' 🔒 Teen Privacy' : ''}
+                  </p>
+                ))}
+              {onLinkHouseholdMember && (
+                <div className="flex gap-1.5">
+                  <input
+                    value={householdMemberCode}
+                    onChange={(e) => setHouseholdMemberCode(e.target.value)}
+                    placeholder="MEM-006"
+                    className="w-24 rounded border border-stone-300 bg-white px-2 py-1 font-mono text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runAction(
+                        'link-household',
+                        async () => {
+                          await onLinkHouseholdMember(householdMemberCode, 'Youth');
+                        },
+                        'Linked family card!'
+                      )
+                    }
+                    className="rounded bg-stone-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+                  >
+                    Link Card
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
+              <div className="flex items-center justify-between">
+                <p className="font-bold text-stone-900">OPFS Offline Cabinet ({offlineCabinet.length})</p>
+                {onRegisterPasskey && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runAction(
+                        'enroll-passkey',
+                        async () => {
+                          const cred = await enrollBrowserPasskey(
+                            currentMember.id,
+                            currentMember.full_name,
+                            currentMember.email
+                          );
+                          await onRegisterPasskey(cred.credentialId, cred.rpId, 'Browser Passkey');
+                        },
+                        'WebAuthn Passkey registered!'
+                      )
+                    }
+                    className="rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-900"
+                  >
+                    Passkey ({isWebAuthnSupported() ? 'FIDO2' : 'HTTPS'})
+                  </button>
+                )}
+              </div>
+              {offlineCabinet.length === 0 ? (
+                <p className="text-[11px] text-stone-500">
+                  Save any ebook offline via Book Details → Save Offline (OPFS).
+                </p>
+              ) : (
+                offlineCabinet.slice(0, 3).map((item) => (
+                  <div key={item.bookId} className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate font-medium text-stone-800">{item.title}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void removeBookFromOpfsCabinet(item.bookId).then(() =>
+                          setOfflineCabinet(listOfflineCachedBooks())
+                        )
+                      }
+                      className="text-rose-700 underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {onRequestHomebound && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!homeboundTitle.trim()) return;
+                void runAction(
+                  'homebound-req',
+                  async () => {
+                    await onRequestHomebound({
+                      bookTitle: homeboundTitle,
+                      routeName: homeboundRoute,
+                    });
+                    setHomeboundTitle('');
+                  },
+                  'Homebound mail-order delivery queued!'
+                );
+              }}
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs"
+            >
+              <span className="font-semibold text-stone-800">Homebound Delivery:</span>
+              <input
+                value={homeboundTitle}
+                onChange={(e) => setHomeboundTitle(e.target.value)}
+                placeholder="Book title for doorstep dispatch"
+                className="flex-1 rounded border border-stone-300 bg-white px-2.5 py-1"
+              />
+              <input
+                value={homeboundRoute}
+                onChange={(e) => setHomeboundRoute(e.target.value)}
+                className="w-40 rounded border border-stone-300 bg-white px-2 py-1"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-900 px-3 py-1 font-semibold text-white hover:bg-emerald-800"
+              >
+                Request Mail
+              </button>
+            </form>
+          )}
+        </section>
+      </div>
 
       {/* Annual Reading Certificate Printable Modal (F2) */}
       {showCertificateModal && (

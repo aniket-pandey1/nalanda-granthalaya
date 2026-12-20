@@ -194,8 +194,17 @@ export function exportCatalogToCsv(books: Book[], copies: Copy[]): string {
   return Papa.unparse(rows);
 }
 
-export function triggerFileDownload(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
+export function triggerFileDownload(
+  filename: string,
+  content: string | Blob | Uint8Array,
+  mimeType: string
+): void {
+  const blob =
+    content instanceof Blob
+      ? content
+      : new Blob([content instanceof Uint8Array ? new Uint8Array(content) : content], {
+          type: mimeType,
+        });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

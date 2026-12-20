@@ -50,6 +50,54 @@ export const BookSchema = z.object({
   reading_level: z.enum(['School', 'UG', 'PG', 'Research', 'General']).optional(),
   is_cdl_restricted: z.boolean().optional(),
   translit_search: z.string().trim().nullable().optional(),
+  a11y_schema: z
+    .object({
+      accessMode: z.array(z.string()).optional(),
+      accessModeSufficient: z.array(z.string()).optional(),
+      accessibilityFeature: z.array(z.string()).optional(),
+      accessibilityHazard: z.array(z.string()).optional(),
+      conformsTo: z.string().optional(),
+      summary: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
+  page_list_count: z.number().int().nonnegative().optional(),
+  print_page_map: z
+    .array(z.object({ printPage: z.string(), cfi: z.string(), label: z.string() }))
+    .optional(),
+  media_overlay_smil: z.string().optional(),
+  lrm_work_uri: z.string().optional(),
+  lrm_expression_notes: z.string().optional(),
+  lrm_relator_role: z.string().optional(),
+  pda_model: z.enum(['Owned', 'PDA_Unowned', 'EBA_Pool']).optional(),
+  pda_preview_count: z.number().int().nonnegative().optional(),
+  pda_threshold: z.number().int().positive().optional(),
+  ocr_pages: z
+    .array(
+      z.object({
+        page: z.number().int(),
+        text: z.string(),
+        boxes: z.array(
+          z.object({
+            x: z.number(),
+            y: z.number(),
+            w: z.number(),
+            h: z.number(),
+            text: z.string(),
+          })
+        ),
+      })
+    )
+    .optional(),
+  georef_gcps: z
+    .array(
+      z.object({
+        label: z.string(),
+        pixel: z.tuple([z.number(), z.number()]),
+        lonLat: z.tuple([z.number(), z.number()]),
+      })
+    )
+    .optional(),
   created_at: z.string().min(10),
   updated_at: z.string().min(10).optional(),
 });

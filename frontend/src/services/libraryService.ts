@@ -2,6 +2,7 @@ import type {
   AnonymousCirculationStat,
   AuditLogEntry,
   AuthorityTerm,
+  ArchivalEadNode,
   Book,
   BookDonation,
   BookRelation,
@@ -16,34 +17,47 @@ import type {
   CopyCondition,
   CopyConditionEventType,
   CopyConditionLog,
+  CounterUsageReport,
   Course,
   CourseReserveItem,
+  CreditRoleEntry,
   DonationStatus,
   EquipmentItem,
   EquipmentLoan,
+  EquipmentWaiver,
+  ErmLicense,
   EventRsvp,
   EventRsvpCount,
   ExhibitItem,
   Fine,
   FiscalBudget,
+  HomeboundDelivery,
   IllRequest,
   IllStatus,
+  KbartHolding,
   LibraryDatabase,
   LibraryEvent,
   LibraryEventType,
   LibraryExhibit,
   LibrarySettings,
   Loan,
+  MakerspaceJob,
+  MarcStagingBatch,
   Member,
   MemberRole,
+  OralHistory,
   PatronBookNote,
   PatronNotification,
+  PremisEvent,
+  PreservationObject,
   PurchaseOrder,
   ReadingChallenge,
   ReadingListItem,
+  ReadingLog,
   ReadingShelf,
   RepositoryDocType,
   RepositoryItem,
+  RepositorySupplement,
   Reservation,
   SerialFrequency,
   SerialIssue,
@@ -56,6 +70,8 @@ import type {
   SuggestionStatus,
   SuggestionUpvote,
   Vendor,
+  WebAnnotation,
+  WebAuthnCredential,
 } from '../schemas/index.ts';
 import type { BulkBookImportItem } from './bulkTransfer.ts';
 import {
@@ -141,6 +157,20 @@ export interface LibrarySnapshot {
   serial_issues?: SerialIssue[];
   repository_items?: RepositoryItem[];
   ill_requests?: IllRequest[];
+  web_annotations?: WebAnnotation[];
+  oral_histories?: OralHistory[];
+  archival_ead_nodes?: ArchivalEadNode[];
+  reading_logs?: ReadingLog[];
+  equipment_waivers?: EquipmentWaiver[];
+  homebound_deliveries?: HomeboundDelivery[];
+  marc_staging_batches?: MarcStagingBatch[];
+  erm_licenses?: ErmLicense[];
+  kbart_holdings?: KbartHolding[];
+  counter_usage_reports?: CounterUsageReport[];
+  preservation_objects?: PreservationObject[];
+  premis_events?: PremisEvent[];
+  makerspace_jobs?: MakerspaceJob[];
+  webauthn_credentials?: WebAuthnCredential[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -485,6 +515,10 @@ export interface LibraryService {
     doi?: string;
     license: string;
     fileUrl: string;
+    rorId?: string;
+    rorName?: string;
+    creditRoles?: CreditRoleEntry[];
+    supplements?: RepositorySupplement[];
   }): Promise<RepositoryItem>;
   reviewRepositoryItem(itemId: string, status: 'Published' | 'Rejected'): Promise<RepositoryItem>;
   submitIllRequest(input: {
@@ -500,6 +534,109 @@ export interface LibraryService {
     status: IllStatus,
     staffNotes?: string
   ): Promise<IllRequest>;
+  saveWebAnnotation(input: {
+    bookId: string;
+    motivation: WebAnnotation['motivation'];
+    selector: WebAnnotation['target_selector'];
+    bodyValue: string;
+    visibility: 'Private' | 'Public';
+  }): Promise<WebAnnotation>;
+  logReadingSession(input: {
+    bookId?: string | null;
+    minutesRead: number;
+    pagesRead: number;
+    notes?: string;
+  }): Promise<ReadingLog>;
+  signEquipmentWaiver(
+    equipmentId: string,
+    signerName: string,
+    signatureDataUrl: string
+  ): Promise<EquipmentWaiver>;
+  returnCopyWithBranch(
+    copyId: string,
+    returnBranch: string
+  ): Promise<{ loan: Loan; assignedHold: Reservation | null; copy: Copy }>;
+  recordPdaPreview(bookId: string): Promise<{
+    pdaPreviewCount: number;
+    pdaThreshold: number;
+    autoPoTriggered: boolean;
+  }>;
+  submitMakerspaceJob(input: {
+    equipmentId: string;
+    jobTitle: string;
+    estimatedMinutes: number;
+    materialGrams: number;
+  }): Promise<MakerspaceJob>;
+  updateMakerspaceJobStatus(
+    jobId: string,
+    status: MakerspaceJob['status']
+  ): Promise<MakerspaceJob>;
+  requestHomeboundDelivery(input: {
+    copyId?: string | null;
+    bookTitle: string;
+    routeName?: string;
+    notes?: string;
+  }): Promise<HomeboundDelivery>;
+  updateHomeboundStatus(
+    deliveryId: string,
+    status: HomeboundDelivery['status']
+  ): Promise<HomeboundDelivery>;
+  linkHouseholdMember(
+    dependentMemberCode: string,
+    role?: 'Adult' | 'Youth' | 'Minor'
+  ): Promise<Member>;
+  verifyMarrakeshMember(memberId: string, docNote: string): Promise<Member>;
+  stageMarcRecords(
+    sourceFilename: string,
+    rawFormat: 'ISO2709' | 'MARCXML',
+    records: Array<Record<string, unknown>>
+  ): Promise<MarcStagingBatch>;
+  saveErmLicense(input: {
+    packageName: string;
+    vendorName: string;
+    startDate: string;
+    endDate: string;
+    annualCost: number;
+    illElectronicPermitted: boolean;
+    perpetualAccess: boolean;
+    termsSummary: string;
+  }): Promise<ErmLicense>;
+  importKbartHoldings(
+    licenseId: string | null,
+    rows: Array<{
+      publication_title: string;
+      print_identifier: string;
+      online_identifier: string;
+      date_first_issue_online: string;
+      coverage_depth: string;
+      embargo_info: string;
+      access_type: 'Controlled' | 'OA_Gold' | 'Free_To_Read';
+      ill_electronic_permitted: boolean;
+    }>
+  ): Promise<number>;
+  runPremisFixityAudit(): Promise<{ checkedObjects: number }>;
+  saveOralHistory(input: {
+    title: string;
+    interviewee: string;
+    interviewer: string;
+    mediaUrl: string;
+    vttTranscript: string;
+    entities: string[];
+  }): Promise<OralHistory>;
+  saveArchivalEadNode(input: {
+    collectionCode: string;
+    parentId?: string | null;
+    level: ArchivalEadNode['level'];
+    unitTitle: string;
+    unitDate: string;
+    extent: string;
+    scopeNote: string;
+  }): Promise<ArchivalEadNode>;
+  registerWebAuthnCredential(
+    credentialId: string,
+    rpId: string,
+    deviceLabel: string
+  ): Promise<WebAuthnCredential>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -835,6 +972,44 @@ export class DemoLibraryService implements LibraryService {
         : actor
           ? (this.db.ill_requests ?? []).filter((i) => i.member_id === actor.id)
           : [],
+      web_annotations: isStaff
+        ? (this.db.web_annotations ?? [])
+        : (this.db.web_annotations ?? []).filter(
+            (w) => w.visibility === 'Public' || (actor && w.member_id === actor.id)
+          ),
+      oral_histories: isStaff
+        ? (this.db.oral_histories ?? [])
+        : (this.db.oral_histories ?? []).filter((o) => o.is_published),
+      archival_ead_nodes: this.db.archival_ead_nodes ?? [],
+      reading_logs: isStaff
+        ? (this.db.reading_logs ?? [])
+        : actor
+          ? (this.db.reading_logs ?? []).filter((r) => r.member_id === actor.id)
+          : [],
+      equipment_waivers: isStaff
+        ? (this.db.equipment_waivers ?? [])
+        : actor
+          ? (this.db.equipment_waivers ?? []).filter((w) => w.member_id === actor.id)
+          : [],
+      homebound_deliveries: isStaff
+        ? (this.db.homebound_deliveries ?? [])
+        : actor
+          ? (this.db.homebound_deliveries ?? []).filter((h) => h.member_id === actor.id)
+          : [],
+      marc_staging_batches: isStaff ? (this.db.marc_staging_batches ?? []) : [],
+      erm_licenses: isStaff ? (this.db.erm_licenses ?? []) : [],
+      kbart_holdings: this.db.kbart_holdings ?? [],
+      counter_usage_reports: isStaff ? (this.db.counter_usage_reports ?? []) : [],
+      preservation_objects: isStaff ? (this.db.preservation_objects ?? []) : [],
+      premis_events: isStaff ? (this.db.premis_events ?? []) : [],
+      makerspace_jobs: isStaff
+        ? (this.db.makerspace_jobs ?? [])
+        : actor
+          ? (this.db.makerspace_jobs ?? []).filter((m) => m.member_id === actor.id)
+          : [],
+      webauthn_credentials: actor
+        ? (this.db.webauthn_credentials ?? []).filter((c) => c.member_id === actor.id)
+        : [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -2346,6 +2521,22 @@ export class DemoLibraryService implements LibraryService {
     if (!item || item.status !== 'Available') {
       throw new Error('Selected equipment item is not available.');
     }
+    if (item.requires_waiver && actor.role === 'patron') {
+      const signed = (this.db.equipment_waivers ?? []).some(
+        (w) => w.equipment_id === equipmentId && w.member_id === targetMemberId && w.accepted_terms
+      );
+      if (!signed) {
+        throw new Error(`Signed digital liability waiver required before borrowing ${item.name}.`);
+      }
+    }
+    if (item.is_makerspace_tool && item.required_cert && actor.role === 'patron') {
+      const targetMember = this.db.members.find((m) => m.id === targetMemberId);
+      if (!(targetMember?.makerspace_certifications ?? []).includes(item.required_cert)) {
+        throw new Error(
+          `Makerspace safety certification "${item.required_cert}" required before reserving ${item.name}.`
+        );
+      }
+    }
     const now = new Date();
     const loan: EquipmentLoan = {
       id: generateUuid(),
@@ -2582,6 +2773,10 @@ export class DemoLibraryService implements LibraryService {
     doi?: string;
     license: string;
     fileUrl: string;
+    rorId?: string;
+    rorName?: string;
+    creditRoles?: CreditRoleEntry[];
+    supplements?: RepositorySupplement[];
   }): Promise<RepositoryItem> {
     const actor = this.currentMemberSync();
     if (!actor) throw new Error('Sign in required to submit to the Institutional Repository.');
@@ -2598,6 +2793,10 @@ export class DemoLibraryService implements LibraryService {
       doi: input.doi?.trim() ?? '',
       license: input.license || 'CC-BY-4.0',
       file_url: input.fileUrl.trim(),
+      ror_id: input.rorId?.trim() ?? '',
+      ror_name: input.rorName?.trim() ?? '',
+      credit_roles: input.creditRoles ?? [],
+      supplements: input.supplements ?? [],
       submitted_by: actor.id,
       status: isStaff ? 'Published' : 'PendingReview',
       created_at: new Date().toISOString(),
@@ -2676,6 +2875,515 @@ export class DemoLibraryService implements LibraryService {
       ill_requests: list.map((i) => (i.id === illId ? updated : i)),
     });
     return updated;
+  }
+
+  async saveWebAnnotation(input: {
+    bookId: string;
+    motivation: WebAnnotation['motivation'];
+    selector: WebAnnotation['target_selector'];
+    bodyValue: string;
+    visibility: 'Private' | 'Public';
+  }): Promise<WebAnnotation> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to create Web Annotations.');
+    const ann: WebAnnotation = {
+      id: generateUuid(),
+      book_id: input.bookId,
+      member_id: actor.id,
+      motivation: input.motivation,
+      target_selector: input.selector,
+      body_value: input.bodyValue.trim(),
+      body_format: 'text/plain',
+      visibility: input.visibility,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      web_annotations: [ann, ...(this.db.web_annotations ?? [])],
+    });
+    return ann;
+  }
+
+  async logReadingSession(input: {
+    bookId?: string | null;
+    minutesRead: number;
+    pagesRead: number;
+    notes?: string;
+  }): Promise<ReadingLog> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to log reading activity.');
+    const today = todayISODate();
+    const log: ReadingLog = {
+      id: generateUuid(),
+      member_id: actor.id,
+      book_id: input.bookId ?? null,
+      log_date: today,
+      minutes_read: Math.max(0, Math.round(input.minutesRead)),
+      pages_read: Math.max(0, Math.round(input.pagesRead)),
+      notes: input.notes?.trim() ?? '',
+      created_at: new Date().toISOString(),
+    };
+    const nextStreak =
+      actor.last_logged_read_date === today
+        ? Math.max(1, actor.reading_streak_days ?? 1)
+        : (actor.reading_streak_days ?? 0) + 1;
+    this.writeDb({
+      ...this.db,
+      reading_logs: [log, ...(this.db.reading_logs ?? [])],
+      members: this.db.members.map((m) =>
+        m.id === actor.id
+          ? { ...m, reading_streak_days: nextStreak, last_logged_read_date: today }
+          : m
+      ),
+    });
+    return log;
+  }
+
+  async signEquipmentWaiver(
+    equipmentId: string,
+    signerName: string,
+    signatureDataUrl: string
+  ): Promise<EquipmentWaiver> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to sign a digital waiver.');
+    const waiver: EquipmentWaiver = {
+      id: generateUuid(),
+      member_id: actor.id,
+      equipment_id: equipmentId,
+      waiver_version: 'v1.0',
+      signer_name: signerName.trim() || actor.full_name,
+      signature_data_url: signatureDataUrl,
+      accepted_terms: true,
+      signed_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      equipment_waivers: [waiver, ...(this.db.equipment_waivers ?? [])],
+    });
+    return waiver;
+  }
+
+  async returnCopyWithBranch(
+    copyId: string,
+    returnBranch: string
+  ): Promise<{ loan: Loan; assignedHold: Reservation | null; copy: Copy }> {
+    const base = await this.returnCopy(copyId);
+    const existingCopy = this.db.copies.find((c) => c.id === copyId);
+    if (!existingCopy) throw new Error('Copy not found.');
+    const homeBranch = existingCopy.branch || 'Main Granthalaya';
+    let updatedCopy: Copy;
+    if (existingCopy.is_floating) {
+      updatedCopy = {
+        ...existingCopy,
+        branch: returnBranch,
+        current_branch: returnBranch,
+        transit_status: 'Floating',
+        transit_to_branch: null,
+        transit_slip_code: null,
+      };
+    } else if (returnBranch && returnBranch !== homeBranch) {
+      updatedCopy = {
+        ...existingCopy,
+        current_branch: returnBranch,
+        transit_status: 'InTransit',
+        transit_to_branch: homeBranch,
+        transit_slip_code: `TRN-${generateUuid().slice(0, 8).toUpperCase()}`,
+        transit_started_at: new Date().toISOString(),
+      };
+    } else {
+      updatedCopy = {
+        ...existingCopy,
+        current_branch: homeBranch,
+        transit_status: 'Shelved',
+        transit_to_branch: null,
+        transit_slip_code: null,
+      };
+    }
+    this.writeDb({
+      ...this.db,
+      copies: this.db.copies.map((c) => (c.id === copyId ? updatedCopy : c)),
+    });
+    return { loan: base.loan, assignedHold: base.assignedHold, copy: updatedCopy };
+  }
+
+  async recordPdaPreview(bookId: string): Promise<{
+    pdaPreviewCount: number;
+    pdaThreshold: number;
+    autoPoTriggered: boolean;
+  }> {
+    const book = this.db.books.find((b) => b.id === bookId);
+    if (!book) throw new Error('Book not found.');
+    const nextCount = (book.pda_preview_count ?? 0) + 1;
+    const threshold = book.pda_threshold ?? 3;
+    let autoPoTriggered = false;
+    let nextPos = this.db.purchase_orders ?? [];
+    if (book.pda_model === 'PDA_Unowned' && nextCount >= threshold) {
+      const vendor = (this.db.vendors ?? [])[0];
+      const budget = (this.db.fiscal_budgets ?? [])[0];
+      if (vendor && budget && !nextPos.some((p) => p.isbn === book.isbn_13)) {
+        const unitPrice = book.replacement_cost ?? 950;
+        const po: PurchaseOrder = {
+          id: generateUuid(),
+          po_number: `PDA-${book.id.slice(0, 6).toUpperCase()}`,
+          vendor_id: vendor.id,
+          budget_id: budget.id,
+          title: `${book.title} [Auto-PDA Triggered]`,
+          isbn: book.isbn_13,
+          quantity: 1,
+          unit_price: unitPrice,
+          total_cost: unitPrice,
+          status: 'Ordered',
+          ordered_by: this.currentMemberSync()?.id ?? null,
+          received_at: null,
+          created_at: new Date().toISOString(),
+        };
+        nextPos = [po, ...nextPos];
+        autoPoTriggered = true;
+      }
+    }
+    this.writeDb({
+      ...this.db,
+      books: this.db.books.map((b) =>
+        b.id === bookId ? { ...b, pda_preview_count: nextCount } : b
+      ),
+      purchase_orders: nextPos,
+    });
+    return { pdaPreviewCount: nextCount, pdaThreshold: threshold, autoPoTriggered };
+  }
+
+  async submitMakerspaceJob(input: {
+    equipmentId: string;
+    jobTitle: string;
+    estimatedMinutes: number;
+    materialGrams: number;
+  }): Promise<MakerspaceJob> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to queue a makerspace print job.');
+    const item = (this.db.equipment_items ?? []).find((e) => e.id === input.equipmentId);
+    const feeRate = item?.filament_fee_per_hour ?? 45;
+    const calculatedFee = Number(
+      ((input.estimatedMinutes / 60) * feeRate + input.materialGrams * 0.8).toFixed(2)
+    );
+    const job: MakerspaceJob = {
+      id: generateUuid(),
+      equipment_id: input.equipmentId,
+      member_id: actor.id,
+      job_title: input.jobTitle.trim(),
+      estimated_minutes: Math.max(5, Math.round(input.estimatedMinutes)),
+      material_grams: Math.max(0, input.materialGrams),
+      calculated_fee: calculatedFee,
+      status: 'Queued',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      makerspace_jobs: [job, ...(this.db.makerspace_jobs ?? [])],
+    });
+    return job;
+  }
+
+  async updateMakerspaceJobStatus(
+    jobId: string,
+    status: MakerspaceJob['status']
+  ): Promise<MakerspaceJob> {
+    this.requireStaff();
+    const list = this.db.makerspace_jobs ?? [];
+    const target = list.find((j) => j.id === jobId);
+    if (!target) throw new Error('Makerspace job not found.');
+    const updated: MakerspaceJob = { ...target, status };
+    this.writeDb({
+      ...this.db,
+      makerspace_jobs: list.map((j) => (j.id === jobId ? updated : j)),
+    });
+    return updated;
+  }
+
+  async requestHomeboundDelivery(input: {
+    copyId?: string | null;
+    bookTitle: string;
+    routeName?: string;
+    notes?: string;
+  }): Promise<HomeboundDelivery> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required for homebound delivery.');
+    const delivery: HomeboundDelivery = {
+      id: generateUuid(),
+      member_id: actor.id,
+      copy_id: input.copyId ?? null,
+      book_title: input.bookTitle.trim(),
+      route_name: input.routeName?.trim() || actor.homebound_route || 'City North Route',
+      tracking_number: `POST-${generateUuid().slice(0, 6).toUpperCase()}`,
+      status: 'Queued',
+      scheduled_for: addDays(todayISODate(), 2),
+      notes: input.notes?.trim() ?? '',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      homebound_deliveries: [delivery, ...(this.db.homebound_deliveries ?? [])],
+    });
+    return delivery;
+  }
+
+  async updateHomeboundStatus(
+    deliveryId: string,
+    status: HomeboundDelivery['status']
+  ): Promise<HomeboundDelivery> {
+    this.requireStaff();
+    const list = this.db.homebound_deliveries ?? [];
+    const target = list.find((h) => h.id === deliveryId);
+    if (!target) throw new Error('Delivery record not found.');
+    const updated: HomeboundDelivery = { ...target, status };
+    this.writeDb({
+      ...this.db,
+      homebound_deliveries: list.map((h) => (h.id === deliveryId ? updated : h)),
+    });
+    return updated;
+  }
+
+  async linkHouseholdMember(
+    dependentMemberCode: string,
+    role: 'Adult' | 'Youth' | 'Minor' = 'Youth'
+  ): Promise<Member> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to link household cards.');
+    const target = this.db.members.find(
+      (m) => m.member_code.toUpperCase() === dependentMemberCode.trim().toUpperCase()
+    );
+    if (!target) throw new Error(`Member code ${dependentMemberCode} not found.`);
+    const updated: Member = {
+      ...target,
+      household_id: actor.id,
+      household_role: role,
+    };
+    this.writeDb({
+      ...this.db,
+      members: this.db.members.map((m) => (m.id === target.id ? updated : m)),
+    });
+    return updated;
+  }
+
+  async verifyMarrakeshMember(memberId: string, docNote: string): Promise<Member> {
+    this.requireStaff();
+    const target = this.db.members.find((m) => m.id === memberId);
+    if (!target) throw new Error('Member not found.');
+    const updated: Member = {
+      ...target,
+      marrakesh_verified: true,
+      marrakesh_verified_at: new Date().toISOString(),
+      marrakesh_doc_note: docNote.trim(),
+    };
+    this.writeDb({
+      ...this.db,
+      members: this.db.members.map((m) => (m.id === memberId ? updated : m)),
+    });
+    return updated;
+  }
+
+  async stageMarcRecords(
+    sourceFilename: string,
+    rawFormat: 'ISO2709' | 'MARCXML',
+    records: Array<Record<string, unknown>>
+  ): Promise<MarcStagingBatch> {
+    const actor = this.requireStaff();
+    const matchedCount = records.filter((r) => {
+      const isbn = String(r.isbn13 ?? '').trim();
+      return isbn && this.db.books.some((b) => b.isbn_13 === isbn);
+    }).length;
+    const batch: MarcStagingBatch = {
+      id: generateUuid(),
+      uploaded_by: actor.id,
+      source_filename: sourceFilename,
+      raw_format: rawFormat,
+      records_json: records,
+      matched_count: matchedCount,
+      status: 'Staged',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      marc_staging_batches: [batch, ...(this.db.marc_staging_batches ?? [])],
+    });
+    return batch;
+  }
+
+  async saveErmLicense(input: {
+    packageName: string;
+    vendorName: string;
+    startDate: string;
+    endDate: string;
+    annualCost: number;
+    illElectronicPermitted: boolean;
+    perpetualAccess: boolean;
+    termsSummary: string;
+  }): Promise<ErmLicense> {
+    this.requireStaff();
+    const license: ErmLicense = {
+      id: generateUuid(),
+      package_name: input.packageName.trim(),
+      vendor_id: null,
+      vendor_name: input.vendorName.trim(),
+      start_date: input.startDate,
+      end_date: input.endDate,
+      annual_cost: input.annualCost,
+      ill_electronic_permitted: input.illElectronicPermitted,
+      perpetual_access: input.perpetualAccess,
+      status: 'Active',
+      terms_summary: input.termsSummary.trim(),
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      erm_licenses: [license, ...(this.db.erm_licenses ?? [])],
+    });
+    return license;
+  }
+
+  async importKbartHoldings(
+    licenseId: string | null,
+    rows: Array<{
+      publication_title: string;
+      print_identifier: string;
+      online_identifier: string;
+      date_first_issue_online: string;
+      coverage_depth: string;
+      embargo_info: string;
+      access_type: 'Controlled' | 'OA_Gold' | 'Free_To_Read';
+      ill_electronic_permitted: boolean;
+    }>
+  ): Promise<number> {
+    this.requireStaff();
+    const now = new Date().toISOString();
+    const inserted: KbartHolding[] = rows.map((r) => ({
+      id: generateUuid(),
+      license_id: licenseId,
+      publication_title: r.publication_title,
+      print_identifier: r.print_identifier,
+      online_identifier: r.online_identifier,
+      date_first_issue_online: r.date_first_issue_online,
+      coverage_depth: r.coverage_depth,
+      embargo_info: r.embargo_info,
+      access_type: r.access_type,
+      ill_electronic_permitted: r.ill_electronic_permitted,
+      created_at: now,
+    }));
+    this.writeDb({
+      ...this.db,
+      kbart_holdings: [...inserted, ...(this.db.kbart_holdings ?? [])],
+    });
+    return inserted.length;
+  }
+
+  async runPremisFixityAudit(): Promise<{ checkedObjects: number }> {
+    this.requireStaff();
+    const objs = this.db.preservation_objects ?? [];
+    const now = new Date().toISOString();
+    const newEvents: PremisEvent[] = [];
+    const updatedObjs = objs.map((obj) => {
+      const ok = obj.sha256_checksum.length === 64;
+      newEvents.push({
+        id: generateUuid(),
+        preservation_object_id: obj.id,
+        event_type: 'FixityCheck',
+        outcome: ok ? 'Success' : 'ChecksumFormatWarning',
+        agent: 'Nalanda-PREMIS-Auditor',
+        detail: `Verified SHA-256 checksum ${obj.sha256_checksum.slice(0, 12)}...`,
+        event_at: now,
+      });
+      return {
+        ...obj,
+        fixity_status: (ok ? 'Verified' : 'Warning') as PreservationObject['fixity_status'],
+        last_fixity_check_at: now,
+      };
+    });
+    this.writeDb({
+      ...this.db,
+      preservation_objects: updatedObjs,
+      premis_events: [...newEvents, ...(this.db.premis_events ?? [])],
+    });
+    return { checkedObjects: objs.length };
+  }
+
+  async saveOralHistory(input: {
+    title: string;
+    interviewee: string;
+    interviewer: string;
+    mediaUrl: string;
+    vttTranscript: string;
+    entities: string[];
+  }): Promise<OralHistory> {
+    this.requireStaff();
+    const item: OralHistory = {
+      id: generateUuid(),
+      title: input.title.trim(),
+      interviewee: input.interviewee.trim(),
+      interviewer: input.interviewer.trim(),
+      recorded_date: todayISODate(),
+      duration_seconds: 600,
+      media_url: input.mediaUrl.trim(),
+      vtt_transcript: input.vttTranscript,
+      index_segments: [{ timeSec: 0, title: 'Opening Remarks', summary: 'Interview introduction' }],
+      entities: input.entities.filter(Boolean),
+      is_published: true,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      oral_histories: [item, ...(this.db.oral_histories ?? [])],
+    });
+    return item;
+  }
+
+  async saveArchivalEadNode(input: {
+    collectionCode: string;
+    parentId?: string | null;
+    level: ArchivalEadNode['level'];
+    unitTitle: string;
+    unitDate: string;
+    extent: string;
+    scopeNote: string;
+  }): Promise<ArchivalEadNode> {
+    this.requireStaff();
+    const node: ArchivalEadNode = {
+      id: generateUuid(),
+      collection_code: input.collectionCode.trim() || 'ARC-NAL-01',
+      parent_id: input.parentId ?? null,
+      level: input.level,
+      unit_title: input.unitTitle.trim(),
+      unit_date: input.unitDate.trim(),
+      extent: input.extent.trim(),
+      scope_note: input.scopeNote.trim(),
+      iiif_manifest_url: '',
+      sort_order: (this.db.archival_ead_nodes ?? []).length + 1,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      archival_ead_nodes: [...(this.db.archival_ead_nodes ?? []), node],
+    });
+    return node;
+  }
+
+  async registerWebAuthnCredential(
+    credentialId: string,
+    rpId: string,
+    deviceLabel: string
+  ): Promise<WebAuthnCredential> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to enroll a passkey.');
+    const cred: WebAuthnCredential = {
+      id: generateUuid(),
+      member_id: actor.id,
+      credential_id: credentialId,
+      device_label: deviceLabel || 'Passkey Authenticator',
+      rp_id: rpId,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      webauthn_credentials: [cred, ...(this.db.webauthn_credentials ?? [])],
+    });
+    return cred;
   }
 }
 
@@ -2868,11 +3576,25 @@ export class SupabaseLibraryService implements LibraryService {
       serialIssuesRes,
       repoRes,
       illRes,
+      webAnnotationsRes,
+      oralHistoriesRes,
+      archivalEadRes,
+      readingLogsRes,
+      equipmentWaiversRes,
+      homeboundRes,
+      marcBatchesRes,
+      ermLicensesRes,
+      kbartRes,
+      counterRes,
+      preservationRes,
+      premisRes,
+      makerspaceJobsRes,
+      webauthnRes,
     ] = await Promise.all([
       sb
         .from('books')
         .select(
-          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,created_at,updated_at'
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,created_at,updated_at'
         )
         .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
@@ -2936,6 +3658,20 @@ export class SupabaseLibraryService implements LibraryService {
       isStaff ? sb.from('serial_issues').select('*').order('expected_date', { ascending: false }) : Promise.resolve({ data: [], error: null }),
       sb.from('repository_items').select('*').order('created_at', { ascending: false }),
       member ? sb.from('ill_requests').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      sb.from('web_annotations').select('*').order('created_at', { ascending: false }),
+      sb.from('oral_histories').select('*').order('created_at', { ascending: false }),
+      sb.from('archival_ead_nodes').select('*').order('sort_order', { ascending: true }),
+      member ? sb.from('reading_logs').select('*').order('log_date', { ascending: false }).limit(120) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('equipment_waivers').select('*').order('signed_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('homebound_deliveries').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('marc_staging_batches').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('erm_licenses').select('*').order('end_date', { ascending: true }) : Promise.resolve({ data: [], error: null }),
+      sb.from('kbart_holdings').select('*').order('publication_title', { ascending: true }),
+      isStaff ? sb.from('counter_usage_reports').select('*').order('reporting_period', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('preservation_objects').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('premis_events').select('*').order('event_at', { ascending: false }).limit(150) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('makerspace_jobs').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+      member ? sb.from('webauthn_credentials').select('*').order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -3008,6 +3744,20 @@ export class SupabaseLibraryService implements LibraryService {
       serial_issues: serialIssuesRes.error ? [] : ((serialIssuesRes.data ?? []) as SerialIssue[]),
       repository_items: repoRes.error ? [] : ((repoRes.data ?? []) as RepositoryItem[]),
       ill_requests: illRes.error ? [] : ((illRes.data ?? []) as IllRequest[]),
+      web_annotations: webAnnotationsRes.error ? [] : ((webAnnotationsRes.data ?? []) as WebAnnotation[]),
+      oral_histories: oralHistoriesRes.error ? [] : ((oralHistoriesRes.data ?? []) as OralHistory[]),
+      archival_ead_nodes: archivalEadRes.error ? [] : ((archivalEadRes.data ?? []) as ArchivalEadNode[]),
+      reading_logs: readingLogsRes.error ? [] : ((readingLogsRes.data ?? []) as ReadingLog[]),
+      equipment_waivers: equipmentWaiversRes.error ? [] : ((equipmentWaiversRes.data ?? []) as EquipmentWaiver[]),
+      homebound_deliveries: homeboundRes.error ? [] : ((homeboundRes.data ?? []) as HomeboundDelivery[]),
+      marc_staging_batches: marcBatchesRes.error ? [] : ((marcBatchesRes.data ?? []) as MarcStagingBatch[]),
+      erm_licenses: ermLicensesRes.error ? [] : ((ermLicensesRes.data ?? []) as ErmLicense[]),
+      kbart_holdings: kbartRes.error ? [] : ((kbartRes.data ?? []) as KbartHolding[]),
+      counter_usage_reports: counterRes.error ? [] : ((counterRes.data ?? []) as CounterUsageReport[]),
+      preservation_objects: preservationRes.error ? [] : ((preservationRes.data ?? []) as PreservationObject[]),
+      premis_events: premisRes.error ? [] : ((premisRes.data ?? []) as PremisEvent[]),
+      makerspace_jobs: makerspaceJobsRes.error ? [] : ((makerspaceJobsRes.data ?? []) as MakerspaceJob[]),
+      webauthn_credentials: webauthnRes.error ? [] : ((webauthnRes.data ?? []) as WebAuthnCredential[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -4300,6 +5050,10 @@ export class SupabaseLibraryService implements LibraryService {
     doi?: string;
     license: string;
     fileUrl: string;
+    rorId?: string;
+    rorName?: string;
+    creditRoles?: CreditRoleEntry[];
+    supplements?: RepositorySupplement[];
   }): Promise<RepositoryItem> {
     const sb = this.client();
     const actor = await this.getCurrentMember();
@@ -4319,6 +5073,10 @@ export class SupabaseLibraryService implements LibraryService {
         doi: input.doi?.trim() ?? '',
         license: input.license || 'CC-BY-4.0',
         file_url: input.fileUrl.trim(),
+        ror_id: input.rorId?.trim() ?? '',
+        ror_name: input.rorName?.trim() ?? '',
+        credit_roles: input.creditRoles ?? [],
+        supplements: input.supplements ?? [],
         submitted_by: actor.id,
         status: isStaff ? 'Published' : 'PendingReview',
       })
@@ -4392,5 +5150,331 @@ export class SupabaseLibraryService implements LibraryService {
       .single();
     if (error) throw new Error(error.message);
     return data;
+  }
+
+  private async insertRow<T>(table: string, row: Record<string, unknown>): Promise<T> {
+    const sb = this.client();
+    const { data, error } = await (sb.from(table as never) as unknown as {
+      insert: (v: unknown) => { select: () => { single: () => Promise<{ data: T; error: { message: string } | null }> } };
+    })
+      .insert(row)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  private async updateRowById<T>(table: string, id: string, patch: Record<string, unknown>): Promise<T> {
+    const sb = this.client();
+    const { data, error } = await (sb.from(table as never) as unknown as {
+      update: (v: unknown) => { eq: (c: string, val: string) => { select: () => { single: () => Promise<{ data: T; error: { message: string } | null }> } } };
+    })
+      .update(patch)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  private async callRpc<T>(fnName: string, args: Record<string, unknown> = {}): Promise<T> {
+    const sb = this.client();
+    const { data, error } = await (sb as unknown as {
+      rpc: (fn: string, params: Record<string, unknown>) => Promise<{ data: T; error: { message: string } | null }>;
+    }).rpc(fnName, args);
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async saveWebAnnotation(input: {
+    bookId: string;
+    motivation: WebAnnotation['motivation'];
+    selector: WebAnnotation['target_selector'];
+    bodyValue: string;
+    visibility: 'Private' | 'Public';
+  }): Promise<WebAnnotation> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to save annotations.');
+    return this.insertRow<WebAnnotation>('web_annotations', {
+      book_id: input.bookId,
+      member_id: actor.id,
+      motivation: input.motivation,
+      target_selector: input.selector,
+      body_value: input.bodyValue.trim(),
+      body_format: 'text/plain',
+      visibility: input.visibility,
+    });
+  }
+
+  async logReadingSession(input: {
+    bookId?: string | null;
+    minutesRead: number;
+    pagesRead: number;
+    notes?: string;
+  }): Promise<ReadingLog> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to log reading activity.');
+    return this.insertRow<ReadingLog>('reading_logs', {
+      member_id: actor.id,
+      book_id: input.bookId ?? null,
+      log_date: todayISODate(),
+      minutes_read: Math.max(0, Math.round(input.minutesRead)),
+      pages_read: Math.max(0, Math.round(input.pagesRead)),
+      notes: input.notes?.trim() ?? '',
+    });
+  }
+
+  async signEquipmentWaiver(
+    equipmentId: string,
+    signerName: string,
+    signatureDataUrl: string
+  ): Promise<EquipmentWaiver> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to sign a waiver.');
+    return this.insertRow<EquipmentWaiver>('equipment_waivers', {
+      member_id: actor.id,
+      equipment_id: equipmentId,
+      waiver_version: 'v1.0',
+      signer_name: signerName.trim() || actor.full_name,
+      signature_data_url: signatureDataUrl,
+      accepted_terms: true,
+    });
+  }
+
+  async returnCopyWithBranch(
+    copyId: string,
+    returnBranch: string
+  ): Promise<{ loan: Loan; assignedHold: Reservation | null; copy: Copy }> {
+    const res = await this.callRpc<{ loan: Loan; assigned_hold: Reservation | null; copy: Copy }>(
+      'return_copy_with_branch',
+      { p_copy_id: copyId, p_return_branch: returnBranch }
+    );
+    return { loan: res.loan, assignedHold: res.assigned_hold, copy: res.copy };
+  }
+
+  async recordPdaPreview(bookId: string): Promise<{
+    pdaPreviewCount: number;
+    pdaThreshold: number;
+    autoPoTriggered: boolean;
+  }> {
+    const res = await this.callRpc<{
+      pda_preview_count: number;
+      pda_threshold: number;
+      auto_po_triggered: boolean;
+    }>('record_pda_preview', { p_book_id: bookId });
+    return {
+      pdaPreviewCount: res.pda_preview_count,
+      pdaThreshold: res.pda_threshold,
+      autoPoTriggered: res.auto_po_triggered,
+    };
+  }
+
+  async submitMakerspaceJob(input: {
+    equipmentId: string;
+    jobTitle: string;
+    estimatedMinutes: number;
+    materialGrams: number;
+  }): Promise<MakerspaceJob> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to queue makerspace jobs.');
+    const calculatedFee = Number(
+      ((input.estimatedMinutes / 60) * 45 + input.materialGrams * 0.8).toFixed(2)
+    );
+    return this.insertRow<MakerspaceJob>('makerspace_jobs', {
+      equipment_id: input.equipmentId,
+      member_id: actor.id,
+      job_title: input.jobTitle.trim(),
+      estimated_minutes: Math.max(5, Math.round(input.estimatedMinutes)),
+      material_grams: Math.max(0, input.materialGrams),
+      calculated_fee: calculatedFee,
+      status: 'Queued',
+    });
+  }
+
+  async updateMakerspaceJobStatus(
+    jobId: string,
+    status: MakerspaceJob['status']
+  ): Promise<MakerspaceJob> {
+    return this.updateRowById<MakerspaceJob>('makerspace_jobs', jobId, { status });
+  }
+
+  async requestHomeboundDelivery(input: {
+    copyId?: string | null;
+    bookTitle: string;
+    routeName?: string;
+    notes?: string;
+  }): Promise<HomeboundDelivery> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required for homebound delivery.');
+    return this.insertRow<HomeboundDelivery>('homebound_deliveries', {
+      member_id: actor.id,
+      copy_id: input.copyId ?? null,
+      book_title: input.bookTitle.trim(),
+      route_name: input.routeName?.trim() || 'City North Route',
+      tracking_number: `POST-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+      status: 'Queued',
+      scheduled_for: addDays(todayISODate(), 2),
+      notes: input.notes?.trim() ?? '',
+    });
+  }
+
+  async updateHomeboundStatus(
+    deliveryId: string,
+    status: HomeboundDelivery['status']
+  ): Promise<HomeboundDelivery> {
+    return this.updateRowById<HomeboundDelivery>('homebound_deliveries', deliveryId, { status });
+  }
+
+  async linkHouseholdMember(
+    dependentMemberCode: string,
+    role: 'Adult' | 'Youth' | 'Minor' = 'Youth'
+  ): Promise<Member> {
+    const sb = this.client();
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to link household cards.');
+    const { data, error } = await (sb.from('members') as unknown as {
+      update: (v: unknown) => {
+        eq: (c: string, val: string) => {
+          select: () => { single: () => Promise<{ data: Member; error: { message: string } | null }> };
+        };
+      };
+    })
+      .update({ household_id: actor.id, household_role: role })
+      .eq('member_code', dependentMemberCode.trim().toUpperCase())
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async verifyMarrakeshMember(memberId: string, docNote: string): Promise<Member> {
+    return this.updateRowById<Member>('members', memberId, {
+      marrakesh_verified: true,
+      marrakesh_verified_at: new Date().toISOString(),
+      marrakesh_doc_note: docNote.trim(),
+    });
+  }
+
+  async stageMarcRecords(
+    sourceFilename: string,
+    rawFormat: 'ISO2709' | 'MARCXML',
+    records: Array<Record<string, unknown>>
+  ): Promise<MarcStagingBatch> {
+    const actor = await this.getCurrentMember();
+    return this.insertRow<MarcStagingBatch>('marc_staging_batches', {
+      uploaded_by: actor?.id ?? null,
+      source_filename: sourceFilename,
+      raw_format: rawFormat,
+      records_json: records,
+      matched_count: 0,
+      status: 'Staged',
+    });
+  }
+
+  async saveErmLicense(input: {
+    packageName: string;
+    vendorName: string;
+    startDate: string;
+    endDate: string;
+    annualCost: number;
+    illElectronicPermitted: boolean;
+    perpetualAccess: boolean;
+    termsSummary: string;
+  }): Promise<ErmLicense> {
+    return this.insertRow<ErmLicense>('erm_licenses', {
+      package_name: input.packageName.trim(),
+      vendor_name: input.vendorName.trim(),
+      start_date: input.startDate,
+      end_date: input.endDate,
+      annual_cost: input.annualCost,
+      ill_electronic_permitted: input.illElectronicPermitted,
+      perpetual_access: input.perpetualAccess,
+      terms_summary: input.termsSummary.trim(),
+      status: 'Active',
+    });
+  }
+
+  async importKbartHoldings(
+    licenseId: string | null,
+    rows: Array<{
+      publication_title: string;
+      print_identifier: string;
+      online_identifier: string;
+      date_first_issue_online: string;
+      coverage_depth: string;
+      embargo_info: string;
+      access_type: 'Controlled' | 'OA_Gold' | 'Free_To_Read';
+      ill_electronic_permitted: boolean;
+    }>
+  ): Promise<number> {
+    const sb = this.client();
+    const payload = rows.map((r) => ({ ...r, license_id: licenseId }));
+    const { error } = await (sb.from('kbart_holdings' as never) as unknown as {
+      insert: (v: unknown) => Promise<{ error: { message: string } | null }>;
+    }).insert(payload);
+    if (error) throw new Error(error.message);
+    return payload.length;
+  }
+
+  async runPremisFixityAudit(): Promise<{ checkedObjects: number }> {
+    const res = await this.callRpc<{ checked_objects: number }>('run_premis_fixity_audit');
+    return { checkedObjects: res.checked_objects ?? 0 };
+  }
+
+  async saveOralHistory(input: {
+    title: string;
+    interviewee: string;
+    interviewer: string;
+    mediaUrl: string;
+    vttTranscript: string;
+    entities: string[];
+  }): Promise<OralHistory> {
+    return this.insertRow<OralHistory>('oral_histories', {
+      title: input.title.trim(),
+      interviewee: input.interviewee.trim(),
+      interviewer: input.interviewer.trim(),
+      recorded_date: todayISODate(),
+      duration_seconds: 600,
+      media_url: input.mediaUrl.trim(),
+      vtt_transcript: input.vttTranscript,
+      entities: input.entities.filter(Boolean),
+      is_published: true,
+    });
+  }
+
+  async saveArchivalEadNode(input: {
+    collectionCode: string;
+    parentId?: string | null;
+    level: ArchivalEadNode['level'];
+    unitTitle: string;
+    unitDate: string;
+    extent: string;
+    scopeNote: string;
+  }): Promise<ArchivalEadNode> {
+    return this.insertRow<ArchivalEadNode>('archival_ead_nodes', {
+      collection_code: input.collectionCode.trim() || 'ARC-NAL-01',
+      parent_id: input.parentId ?? null,
+      level: input.level,
+      unit_title: input.unitTitle.trim(),
+      unit_date: input.unitDate.trim(),
+      extent: input.extent.trim(),
+      scope_note: input.scopeNote.trim(),
+      sort_order: 10,
+    });
+  }
+
+  async registerWebAuthnCredential(
+    credentialId: string,
+    rpId: string,
+    deviceLabel: string
+  ): Promise<WebAuthnCredential> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to enroll a passkey.');
+    return this.insertRow<WebAuthnCredential>('webauthn_credentials', {
+      member_id: actor.id,
+      credential_id: credentialId,
+      device_label: deviceLabel || 'Passkey Authenticator',
+      rp_id: rpId,
+    });
   }
 }

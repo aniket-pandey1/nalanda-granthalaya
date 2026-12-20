@@ -66,6 +66,11 @@ const AcquisitionsOperationsPanel = lazy(() =>
     default: m.AcquisitionsOperationsPanel,
   }))
 );
+const Phase46OperationsWorkbench = lazy(() =>
+  import('../components/Phase46OperationsWorkbench.tsx').then((m) => ({
+    default: m.Phase46OperationsWorkbench,
+  }))
+);
 
 interface LibrarianAdminPageProps {
   snapshot: LibrarySnapshot;
@@ -162,6 +167,65 @@ interface LibrarianAdminPageProps {
     seeAlso: string[];
   }) => Promise<void>;
   onOpenAdminLogin?: () => void;
+  sushiEndpointUrl?: string;
+  onReturnCopyWithBranch?: (
+    copyId: string,
+    returnBranch: string
+  ) => Promise<{
+    copy: {
+      copy_code: string;
+      branch?: string;
+      transit_status?: string;
+      transit_slip_code?: string | null;
+      is_floating?: boolean;
+    };
+  }>;
+  onStageMarcRecords?: (
+    filename: string,
+    rawFormat: 'ISO2709' | 'MARCXML',
+    records: Array<Record<string, unknown>>
+  ) => Promise<unknown>;
+  onSaveErmLicense?: (input: {
+    packageName: string;
+    vendorName: string;
+    startDate: string;
+    endDate: string;
+    annualCost: number;
+    illElectronicPermitted: boolean;
+    perpetualAccess: boolean;
+    termsSummary: string;
+  }) => Promise<import('../schemas/index.ts').ErmLicense>;
+  onImportKbartHoldings?: (
+    licenseId: string | null,
+    rows: ReturnType<typeof import('../services/openApisExtended.ts').parseKbartPhase3Tsv>
+  ) => Promise<number>;
+  onRunPremisAudit?: () => Promise<{ checkedObjects: number }>;
+  onVerifyMarrakeshMember?: (memberId: string, docNote: string) => Promise<unknown>;
+  onUpdateHomeboundStatus?: (
+    deliveryId: string,
+    status: import('../schemas/index.ts').HomeboundDelivery['status']
+  ) => Promise<unknown>;
+  onUpdateMakerspaceJobStatus?: (
+    jobId: string,
+    status: import('../schemas/index.ts').MakerspaceJob['status']
+  ) => Promise<unknown>;
+  onSaveOralHistory?: (input: {
+    title: string;
+    interviewee: string;
+    interviewer: string;
+    mediaUrl: string;
+    vttTranscript: string;
+    entities: string[];
+  }) => Promise<import('../schemas/index.ts').OralHistory>;
+  onSaveArchivalEadNode?: (input: {
+    collectionCode: string;
+    parentId?: string | null;
+    level: import('../schemas/index.ts').ArchivalEadNode['level'];
+    unitTitle: string;
+    unitDate: string;
+    extent: string;
+    scopeNote: string;
+  }) => Promise<import('../schemas/index.ts').ArchivalEadNode>;
 }
 
 export function LibrarianAdminPage({
@@ -196,10 +260,30 @@ export function LibrarianAdminPage({
   onSaveBookRelation,
   onSaveAuthorityTerm,
   onOpenAdminLogin,
+  sushiEndpointUrl,
+  onReturnCopyWithBranch,
+  onStageMarcRecords,
+  onSaveErmLicense,
+  onImportKbartHoldings,
+  onRunPremisAudit,
+  onVerifyMarrakeshMember,
+  onUpdateHomeboundStatus,
+  onUpdateMakerspaceJobStatus,
+  onSaveOralHistory,
+  onSaveArchivalEadNode,
 }: LibrarianAdminPageProps) {
   const { t, l } = useI18n();
   const [subTab, setSubTab] = useState<
-    'desk' | 'inventory' | 'ops' | 'claims' | 'suggestions' | 'donations' | 'stocktake' | 'members' | 'fines'
+    | 'desk'
+    | 'inventory'
+    | 'ops'
+    | 'standards'
+    | 'claims'
+    | 'suggestions'
+    | 'donations'
+    | 'stocktake'
+    | 'members'
+    | 'fines'
   >('desk');
   const [scannerTarget, setScannerTarget] = useState<
     'checkout-copy' | 'checkout-member' | 'return' | 'stocktake' | null
@@ -457,6 +541,7 @@ export function LibrarianAdminPage({
               ['desk', l('Checkout & Requests', 'निर्गम व अनुरोध'), ArrowLeftRight],
               ['inventory', l('Catalog & Copies', 'कैटलॉग व प्रतियाँ'), Layers],
               ['ops', t('acquisitionsHeading'), Sparkles],
+              ['standards', l('ERM · PREMIS · Consortia', 'ईआरएम · प्रिमिस · कंसोर्टिया'), Sparkles],
               ['claims', t('conditionClaimsTab'), FileWarning],
               ['suggestions', l('Book Requests', 'पुस्तक सुझाव'), Lightbulb],
               ['donations', l('Donations', 'पुस्तक दान'), Gift],
@@ -543,6 +628,43 @@ export function LibrarianAdminPage({
                 notes: String(payload.notes ?? 'Synced from offline outbox'),
               });
             }}
+          />
+        </Suspense>
+      )}
+
+      {subTab === 'standards' && (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-stone-500">Loading ERM, PREMIS &amp; Consortia Workbench…</div>}>
+          <Phase46OperationsWorkbench
+            snapshot={snapshot}
+            sushiEndpointUrl={sushiEndpointUrl}
+            onReturnCopyWithBranch={
+              onReturnCopyWithBranch ??
+              (async () => ({ copy: { copy_code: 'N/A' } }))
+            }
+            onStageMarcRecords={onStageMarcRecords ?? (async () => ({}))}
+            onSaveErmLicense={
+              onSaveErmLicense ??
+              (async () => {
+                throw new Error('ERM handler unavailable');
+              })
+            }
+            onImportKbartHoldings={onImportKbartHoldings ?? (async () => 0)}
+            onRunPremisAudit={onRunPremisAudit ?? (async () => ({ checkedObjects: 0 }))}
+            onVerifyMarrakeshMember={onVerifyMarrakeshMember ?? (async () => ({}))}
+            onUpdateHomeboundStatus={onUpdateHomeboundStatus ?? (async () => ({}))}
+            onUpdateMakerspaceJobStatus={onUpdateMakerspaceJobStatus ?? (async () => ({}))}
+            onSaveOralHistory={
+              onSaveOralHistory ??
+              (async () => {
+                throw new Error('Oral history handler unavailable');
+              })
+            }
+            onSaveArchivalEadNode={
+              onSaveArchivalEadNode ??
+              (async () => {
+                throw new Error('Archival EAD handler unavailable');
+              })
+            }
           />
         </Suspense>
       )}

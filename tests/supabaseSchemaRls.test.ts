@@ -165,13 +165,58 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
       expect(m12).toContain(`'${tbl}'`);
     }
 
-    for (const fnName of ['opds', 'oai-pmh', 'sip2-bridge']) {
+    for (const fnName of [
+      'opds',
+      'opds-v2',
+      'oai-pmh',
+      'sip2-bridge',
+      'sushi-counter',
+      'iso-18626',
+    ]) {
       const code = fs.readFileSync(
         path.resolve(process.cwd(), `supabase/functions/${fnName}/index.ts`),
         'utf8',
       );
       expect(code).toContain('Deno.serve');
     }
+
+    // Migrations 0014 & 0015 (Archival, ERM, PREMIS, Floating/Waivers, Makerspace, WebAuthn)
+    const m14 = fs.readFileSync(
+      path.join(migrationsDir, '202612200014_archival_erm_preservation_consortia.sql'),
+      'utf8',
+    );
+    expect(m14).toContain('update_member_reading_streak');
+    expect(m14).toContain('return_copy_with_branch');
+    expect(m14).toContain('record_pda_preview');
+    expect(m14).toContain('run_premis_fixity_audit');
+    expect(m14).toContain('get_counter_r51_summary');
+    for (const tbl of [
+      'web_annotations',
+      'oral_histories',
+      'archival_ead_nodes',
+      'reading_logs',
+      'equipment_waivers',
+      'homebound_deliveries',
+      'marc_staging_batches',
+      'erm_licenses',
+      'kbart_holdings',
+      'counter_usage_reports',
+      'preservation_objects',
+      'premis_events',
+      'makerspace_jobs',
+      'webauthn_credentials',
+    ]) {
+      expect(m14).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+      expect(m14).toContain(`'${tbl}'`);
+    }
+
+    const m15 = fs.readFileSync(
+      path.join(migrationsDir, '202612200015_seed_phase456_data.sql'),
+      'utf8',
+    );
+    expect(m15).toContain('SEED-MILLETS-01');
+    expect(m15).toContain('EQ-3DPRINT-01');
+    expect(m15).toContain('PDA_Unowned');
 
     // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
     const m13 = fs.readFileSync(
