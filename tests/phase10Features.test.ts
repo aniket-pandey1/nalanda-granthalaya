@@ -19,6 +19,7 @@ import {
   simulateFiscalYearRollover,
   summarizePosShift,
 } from '../frontend/src/domain/index.ts';
+import { resolveBookIiifManifestUrl } from '../frontend/src/services/phase10StandardsApis.ts';
 import { DEMO_USER_IDS, createInitialDemoDatabase } from '../frontend/src/services/demoSeed.ts';
 import { DemoLibraryService } from '../frontend/src/services/libraryService.ts';
 
@@ -192,5 +193,9 @@ describe('Phase 10 Enterprise Research Edition Domain & Demo Workflows', () => {
       const claimed = await service.updateLoanClaimStatus(activeLoan.id, 'ClaimsReturned');
       expect(claimed.claim_status).toBe('ClaimsReturned');
     }
+
+    expect(
+      resolveBookIiifManifestUrl('11111111-1111-4111-8111-111111111102', 'https://example.org/manifest.json')
+    ).toBe('https://example.org/manifest.json');
   });
 });

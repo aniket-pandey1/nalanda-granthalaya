@@ -58,7 +58,10 @@ import {
   exportArchivalToLinkedArtJsonLd,
   exportBookToOpenWemiJsonLd,
 } from '../domain/phase10Governance.ts';
-import { probeIiifAuthorization } from '../services/phase10StandardsApis.ts';
+import {
+  probeIiifAuthorization,
+  resolveBookIiifManifestUrl,
+} from '../services/phase10StandardsApis.ts';
 import { DigitalReaderModal } from './DigitalReaderModal.tsx';
 import { ShelfMapModal } from './ShelfMapModal.tsx';
 
@@ -650,7 +653,8 @@ export function BookDetailModal({
                         creator: book.authors[0],
                         dateLabel: String(book.pub_year),
                         callNumber: book.call_number,
-                        iiifManifestUrl: book.iiif_manifest_url ?? undefined,
+                        iiifManifestUrl:
+                          resolveBookIiifManifestUrl(book.id, book.iiif_manifest_url) ?? undefined,
                       }),
                       `${book.id.slice(0, 8)}.linkedart.jsonld`,
                       'application/ld+json'

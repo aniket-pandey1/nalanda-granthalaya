@@ -21,7 +21,11 @@ import {
 } from '../services/ocrAndMedia.ts';
 import { saveBookToOpfsCabinet } from '../services/opfsOfflineCabinet.ts';
 import { triggerFileDownload } from '../services/bulkTransfer.ts';
-import { queryIiifContentSearch, type IiifContentSearchResponse } from '../services/phase10StandardsApis.ts';
+import {
+  queryIiifContentSearch,
+  resolveBookIiifManifestUrl,
+  type IiifContentSearchResponse,
+} from '../services/phase10StandardsApis.ts';
 import { useI18n } from '../i18n/translations.ts';
 
 interface DigitalReaderModalProps {
@@ -111,6 +115,11 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   const ocrHits = useMemo(
     () => searchOcrPages(book.ocr_pages ?? [], iiifSearchQuery),
     [book.ocr_pages, iiifSearchQuery]
+  );
+
+  const resolvedManifestUrl = useMemo(
+    () => resolveBookIiifManifestUrl(book.id, book.iiif_manifest_url),
+    [book.id, book.iiif_manifest_url]
   );
 
   const bookAnnotations = useMemo(
@@ -644,7 +653,7 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                           )
                       )}
                     </p>
-                    {book.iiif_manifest_url && (
+                    {(resolvedManifestUrl || (book.ocr_pages?.length ?? 0) > 0) && (
                       <div className="mt-4 rounded-lg border border-amber-200 bg-white p-3 text-slate-800 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-semibold text-amber-900">
@@ -684,14 +693,16 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                             >
                               +
                             </button>
-                            <a
-                              href={book.iiif_manifest_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900"
-                            >
-                              Manifest JSON
-                            </a>
+                            {resolvedManifestUrl && (
+                              <a
+                                href={resolvedManifestUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900"
+                              >
+                                Manifest JSON
+                              </a>
+                            )}
                           </div>
                         </div>
                         <div className="relative max-h-44 overflow-auto rounded border border-slate-200 bg-stone-50 p-2 text-center">

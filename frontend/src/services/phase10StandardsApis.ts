@@ -116,6 +116,14 @@ export interface IiifContentSearchResponse {
   }>;
 }
 
+/** Resolve a book's IIIF Presentation v3.0 manifest URL, defaulting to the dynamic Supabase endpoint. */
+export function resolveBookIiifManifestUrl(bookId: string, existingUrl?: string | null): string | null {
+  const clean = (existingUrl ?? '').trim();
+  if (clean) return clean;
+  const cfg = getRuntimeSupabaseConfig();
+  return cfg ? `${cfg.url}/functions/v1/iiif-manifest?id=${encodeURIComponent(bookId)}` : null;
+}
+
 /** Call live Supabase Edge Function `iiif-content-search` (IIIF Content Search API 2.0). */
 export async function queryIiifContentSearch(bookId: string, query: string): Promise<IiifContentSearchResponse> {
   const cfg = getRuntimeSupabaseConfig();
