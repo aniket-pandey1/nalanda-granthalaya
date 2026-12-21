@@ -51,6 +51,12 @@ const Phase12ScholarlySuite = lazy(() =>
     default: m.Phase12ScholarlySuite,
   }))
 );
+
+const Phase13ScholarlyLab = lazy(() =>
+  import('../components/Phase13ScholarlyLab.tsx').then((m) => ({
+    default: m.Phase13ScholarlyLab,
+  }))
+);
 import { diffRepositoryRevisions } from '../domain/phase9Governance.ts';
 import {
   buildDataCite45Xml,
@@ -189,6 +195,16 @@ interface AcademicCommonsPageProps {
     stage: import('../schemas/index.ts').PrismaScreeningRecord['stage'],
     exclusionReason?: string
   ) => Promise<void>;
+  onUpdateRepositoryJavMetadata?: (
+    id: string,
+    input: {
+      javStage?: import('../schemas/index.ts').RepositoryItem['jav_stage'];
+      dataciteRrid?: string;
+      dataciteCstr?: string;
+      communitySlug?: string | null;
+    }
+  ) => Promise<void>;
+  onJoinCommunity?: (slug: string) => Promise<void>;
   onOpenAuth: () => void;
 }
 
@@ -216,6 +232,8 @@ export function AcademicCommonsPage({
   onUpdateRepositoryStmEndorsement,
   onCreatePrismaCandidate,
   onUpdatePrismaStage,
+  onUpdateRepositoryJavMetadata,
+  onJoinCommunity,
   onOpenAuth,
 }: AcademicCommonsPageProps) {
   const { t } = useI18n();
@@ -1947,6 +1965,21 @@ export function AcademicCommonsPage({
           onUpdatePrismaStage={async (id, stage, exclusionReason) => {
             if (onUpdatePrismaStage) {
               await onUpdatePrismaStage(id, stage, exclusionReason);
+            }
+          }}
+        />
+        <Phase13ScholarlyLab
+          currentMember={currentMember}
+          repositoryItems={snapshot.repository_items ?? []}
+          communities={snapshot.collection_communities ?? []}
+          onUpdateRepoJavMetadata={async (id, input) => {
+            if (onUpdateRepositoryJavMetadata) {
+              await onUpdateRepositoryJavMetadata(id, input);
+            }
+          }}
+          onJoinCommunity={async (slug) => {
+            if (onJoinCommunity) {
+              await onJoinCommunity(slug);
             }
           }}
         />

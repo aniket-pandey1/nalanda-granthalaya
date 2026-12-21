@@ -543,6 +543,10 @@ export interface RepositoryItem {
   stm_peer_review_tags?: string[];
   un_sdg_tags?: string[];
   overlay_endorsements?: Array<{ journal: string; summary: string; endorsedAt: string }>;
+  jav_stage?: 'AO' | 'SMUR' | 'AM' | 'P' | 'VoR' | 'CVoR' | 'EVoR';
+  datacite_rrid?: string;
+  datacite_cstr?: string;
+  community_slug?: string | null;
   created_at: string;
 }
 
@@ -588,6 +592,50 @@ export interface CirculationEmailReceipt {
   due_date: string | null;
   receipt_body: string;
   sent_at: string;
+}
+
+export interface AccessibilityRemediationRecord {
+  id: string;
+  book_id: string;
+  book_title: string;
+  remediation_type: 'MathML' | 'TactileGraphics' | 'AltTextLongDesc' | 'ScreenReaderPDF' | 'DaisyAudio';
+  conformance_wcag: string;
+  remediation_source: string;
+  notes: string;
+  verified_by: string;
+  created_at: string;
+}
+
+export interface BookCartItem {
+  id: string;
+  member_id: string;
+  book_id: string;
+  notes: string;
+  added_at: string;
+}
+
+export interface CollectionCommunity {
+  id: string;
+  slug: string;
+  name: string;
+  theme_accent: string;
+  curation_query: string;
+  description: string;
+  member_count: number;
+  is_open_join: boolean;
+  created_at: string;
+}
+
+export interface EbaSelectionAllocation {
+  id: string;
+  book_id: string;
+  book_title: string;
+  pool_name: string;
+  deposit_inr: number;
+  usage_clicks: number;
+  selected_permanent: boolean;
+  fiscal_year: string;
+  updated_at: string;
 }
 
 export type IllStatus =
@@ -1264,6 +1312,10 @@ export interface LibraryDatabase {
   collection_conspectus?: CollectionConspectusEntry[];
   risk_register_entries?: RiskRegisterEntry[];
   circulation_email_receipts?: CirculationEmailReceipt[];
+  accessibility_remediation_records?: AccessibilityRemediationRecord[];
+  book_cart_items?: BookCartItem[];
+  collection_communities?: CollectionCommunity[];
+  eba_selection_allocations?: EbaSelectionAllocation[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];

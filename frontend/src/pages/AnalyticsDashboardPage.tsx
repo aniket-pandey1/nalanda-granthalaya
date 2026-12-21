@@ -19,7 +19,10 @@ import {
   evaluateGreenLibraryMetrics,
   evaluatePortfolioAccessibilityCompliance,
 } from '../domain/phase9Governance.ts';
-import { calculateInstitutionalSroi } from '../domain/index.ts';
+import {
+  buildPrivacyFirstAnalyticsSummary,
+  calculateInstitutionalSroi,
+} from '../domain/index.ts';
 import {
   LibrarySettingsSchema,
   type LibrarySettings,
@@ -677,8 +680,9 @@ export function AnalyticsDashboardPage({
                   );
                   const epsUsed = snapshot.library_settings.dp_epsilon_consumed ?? 0;
                   const epsTotal = snapshot.library_settings.dp_epsilon_budget_total ?? 10;
+                  const telemetry = buildPrivacyFirstAnalyticsSummary(snapshot);
                   return (
-                    <section className="grid gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5 shadow-sm sm:grid-cols-3 text-xs">
+                    <section className="grid gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-4 text-xs">
                       <div className="rounded-xl border border-emerald-200 bg-white p-3">
                         <p className="text-stone-500">Institutional SROI Multiplier</p>
                         <p className="mt-0.5 text-lg font-bold text-emerald-900">{sroi.sroiRatio}x ROI</p>
@@ -696,6 +700,15 @@ export function AnalyticsDashboardPage({
                         </p>
                         <p className="text-[11px] text-amber-900">
                           {(snapshot.risk_register_entries ?? []).length} active CSP risk controls logged
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-indigo-200 bg-white p-3">
+                        <p className="text-stone-500">Cookieless Matomo Telemetry &amp; EBA</p>
+                        <p className="mt-0.5 text-lg font-bold text-indigo-950">
+                          {telemetry.totalCatalogEvents} Events
+                        </p>
+                        <p className="text-[11px] text-indigo-800">
+                          {(snapshot.eba_selection_allocations ?? []).length} EBA pool picks · Zero cookies
                         </p>
                       </div>
                     </section>

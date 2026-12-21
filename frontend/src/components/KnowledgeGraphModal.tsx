@@ -27,6 +27,7 @@ import {
 import { runCitationGraphHybridRag } from '../domain/phase11DiscoveryAiDomain.ts';
 import {
   auditGroupQueryFairness,
+  auditRagFormBiasAndAlignment,
   exportKnowledgeGraphToObsidianCanvas,
   runWarcGptArchiveRag,
 } from '../domain/index.ts';
@@ -645,10 +646,14 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                 </div>
               )}
 
-              {/* Phase 12: Obsidian .canvas Export, WARC-GPT & SIGIR Group Query Fairness */}
+              {/* Phase 12 & 13: Obsidian .canvas, WARC-GPT, SIGIR Group Fairness & ECIR Form Bias Auditor */}
               {(() => {
                 const fairness = auditGroupQueryFairness(catalog.map((c) => c.book));
                 const warcRag = runWarcGptArchiveRag(submittedQuery || question, webArchiveQa);
+                const formBias = auditRagFormBiasAndAlignment(
+                  submittedQuery || question,
+                  catalog.slice(0, 6).map((c) => c.book)
+                );
                 const relatedItems = catalog.filter(
                   (c) =>
                     c.book.id !== selectedBookId &&
@@ -688,6 +693,12 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                         SIGIR Group Query Fairness Parity: <strong>{fairness.overallParityScorePct}%</strong>
                       </span>
                       <span className="text-stone-600">{fairness.auditNote}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/80 px-2.5 py-1.5 text-[10px] text-sky-950">
+                      <span>
+                        <strong>ECIR Form Bias &amp; Model Alignment:</strong> {formBias.formBiasRisk} Risk · Strategy: <code>{formBias.alignmentStyle}</code>
+                      </span>
+                      <span className="text-sky-800">{formBias.rationale}</span>
                     </div>
                   </div>
                 );

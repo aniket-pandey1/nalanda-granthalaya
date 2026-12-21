@@ -1,4 +1,5 @@
 import type {
+  AccessibilityRemediationRecord,
   AcquisitionClaim,
   AiProvenanceTelemetry,
   AlternativeFormatRequest,
@@ -8,6 +9,7 @@ import type {
   AuthorityTerm,
   ArchivalEadNode,
   Book,
+  BookCartItem,
   BookDonation,
   BookRelation,
   BookRelationType,
@@ -19,6 +21,7 @@ import type {
   CirculationOverride,
   ClubDiscussion,
   CoarNotification,
+  CollectionCommunity,
   ConditionSeverity,
   ConservationTreatment,
   Copy,
@@ -31,6 +34,7 @@ import type {
   CreditRoleEntry,
   DiyMemoryLabBooking,
   DonationStatus,
+  EbaSelectionAllocation,
   EquipmentBundle,
   EquipmentItem,
   EquipmentLoan,
@@ -251,6 +255,10 @@ export interface LibrarySnapshot {
   collection_conspectus?: CollectionConspectusEntry[];
   risk_register_entries?: RiskRegisterEntry[];
   circulation_email_receipts?: CirculationEmailReceipt[];
+  accessibility_remediation_records?: AccessibilityRemediationRecord[];
+  book_cart_items?: BookCartItem[];
+  collection_communities?: CollectionCommunity[];
+  eba_selection_allocations?: EbaSelectionAllocation[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -1002,6 +1010,26 @@ export interface LibraryService {
     bookTitle: string;
     dueDate: string | null;
   }): Promise<CirculationEmailReceipt>;
+  addToBookCart(bookId: string, notes?: string): Promise<BookCartItem>;
+  removeFromBookCart(bookId: string): Promise<void>;
+  toggleHidePatronNamePreference(hide: boolean): Promise<Member>;
+  updateRepositoryJavMetadata(
+    id: string,
+    input: {
+      javStage?: RepositoryItem['jav_stage'];
+      dataciteRrid?: string;
+      dataciteCstr?: string;
+      communitySlug?: string | null;
+    }
+  ): Promise<RepositoryItem>;
+  joinCollectionCommunity(slug: string): Promise<CollectionCommunity>;
+  saveArmRemediationRecord(
+    input: Omit<AccessibilityRemediationRecord, 'id' | 'created_at'>
+  ): Promise<AccessibilityRemediationRecord>;
+  saveEbaAllocation(
+    input: Omit<EbaSelectionAllocation, 'id' | 'updated_at'>
+  ): Promise<EbaSelectionAllocation>;
+  selectEbaPermanentTitle(id: string): Promise<EbaSelectionAllocation>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -1454,6 +1482,14 @@ export class DemoLibraryService implements LibraryService {
           ? (this.db.circulation_email_receipts ?? [])
           : (this.db.circulation_email_receipts ?? []).filter((r) => r.member_id === actor.id)
         : [],
+      accessibility_remediation_records: this.db.accessibility_remediation_records ?? [],
+      book_cart_items: actor
+        ? isStaff
+          ? (this.db.book_cart_items ?? [])
+          : (this.db.book_cart_items ?? []).filter((c) => c.member_id === actor.id)
+        : [],
+      collection_communities: this.db.collection_communities ?? [],
+      eba_selection_allocations: isStaff ? (this.db.eba_selection_allocations ?? []) : [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -5541,6 +5577,149 @@ export class DemoLibraryService implements LibraryService {
     });
     return row;
   }
+
+  async addToBookCart(bookId: string, notes = ''): Promise<BookCartItem> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to save books to your Research Bag.');
+    const existing = (this.db.book_cart_items ?? []).find(
+      (c) => c.member_id === actor.id && c.book_id === bookId
+    );
+    if (existing) return existing;
+    const row: BookCartItem = {
+      id: generateUuid(),
+      member_id: actor.id,
+      book_id: bookId,
+      notes: notes.trim(),
+      added_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      book_cart_items: [row, ...(this.db.book_cart_items ?? [])],
+    });
+    return row;
+  }
+
+  async removeFromBookCart(bookId: string): Promise<void> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required.');
+    this.writeDb({
+      ...this.db,
+      book_cart_items: (this.db.book_cart_items ?? []).filter(
+        (c) => !(c.member_id === actor.id && c.book_id === bookId)
+      ),
+    });
+  }
+
+  async toggleHidePatronNamePreference(hide: boolean): Promise<Member> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required.');
+    const updated: Member = {
+      ...actor,
+      hide_patron_name_on_slips: hide,
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      members: this.db.members.map((m) => (m.id === actor.id ? updated : m)),
+    });
+    return updated;
+  }
+
+  async updateRepositoryJavMetadata(
+    id: string,
+    input: {
+      javStage?: RepositoryItem['jav_stage'];
+      dataciteRrid?: string;
+      dataciteCstr?: string;
+      communitySlug?: string | null;
+    }
+  ): Promise<RepositoryItem> {
+    const existing = (this.db.repository_items ?? []).find((r) => r.id === id);
+    if (!existing) throw new Error('Repository item not found.');
+    const updated: RepositoryItem = {
+      ...existing,
+      ...(input.javStage !== undefined ? { jav_stage: input.javStage } : {}),
+      ...(input.dataciteRrid !== undefined ? { datacite_rrid: input.dataciteRrid } : {}),
+      ...(input.dataciteCstr !== undefined ? { datacite_cstr: input.dataciteCstr } : {}),
+      ...(input.communitySlug !== undefined ? { community_slug: input.communitySlug } : {}),
+    };
+    this.writeDb({
+      ...this.db,
+      repository_items: (this.db.repository_items ?? []).map((r) => (r.id === id ? updated : r)),
+    });
+    return updated;
+  }
+
+  async joinCollectionCommunity(slug: string): Promise<CollectionCommunity> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to join a research community.');
+    const existing = (this.db.collection_communities ?? []).find((c) => c.slug === slug);
+    if (!existing) throw new Error('Community not found.');
+    const updated: CollectionCommunity = {
+      ...existing,
+      member_count: existing.member_count + 1,
+    };
+    this.writeDb({
+      ...this.db,
+      collection_communities: (this.db.collection_communities ?? []).map((c) =>
+        c.slug === slug ? updated : c
+      ),
+    });
+    return updated;
+  }
+
+  async saveArmRemediationRecord(
+    input: Omit<AccessibilityRemediationRecord, 'id' | 'created_at'>
+  ): Promise<AccessibilityRemediationRecord> {
+    this.requireStaff();
+    const row: AccessibilityRemediationRecord = {
+      ...input,
+      id: generateUuid(),
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      accessibility_remediation_records: [
+        row,
+        ...(this.db.accessibility_remediation_records ?? []),
+      ],
+    });
+    return row;
+  }
+
+  async saveEbaAllocation(
+    input: Omit<EbaSelectionAllocation, 'id' | 'updated_at'>
+  ): Promise<EbaSelectionAllocation> {
+    this.requireStaff();
+    const row: EbaSelectionAllocation = {
+      ...input,
+      id: generateUuid(),
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      eba_selection_allocations: [row, ...(this.db.eba_selection_allocations ?? [])],
+    });
+    return row;
+  }
+
+  async selectEbaPermanentTitle(id: string): Promise<EbaSelectionAllocation> {
+    this.requireStaff();
+    const existing = (this.db.eba_selection_allocations ?? []).find((e) => e.id === id);
+    if (!existing) throw new Error('EBA allocation not found.');
+    const updated: EbaSelectionAllocation = {
+      ...existing,
+      selected_permanent: true,
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      eba_selection_allocations: (this.db.eba_selection_allocations ?? []).map((e) =>
+        e.id === id ? updated : e
+      ),
+    });
+    return updated;
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -5779,11 +5958,15 @@ export class SupabaseLibraryService implements LibraryService {
       conspectusRes,
       riskRes,
       emailReceiptsRes,
+      armRes,
+      cartRes,
+      communitiesRes,
+      ebaRes,
     ] = await Promise.all([
       sb
         .from('books')
         .select(
-          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,cultural_protocol,shelving_hold_policy,hard_due_date,bookplate_donor,bookplate_endowment,is_challenged,challenge_context,openaire_grant_id,in_library_use_only,in_house_use_count,deleted_at,deleted_by,created_at,updated_at'
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,cultural_protocol,shelving_hold_policy,hard_due_date,bookplate_donor,bookplate_endowment,is_challenged,challenge_context,openaire_grant_id,in_library_use_only,in_house_use_count,audio_duration_minutes,isbdm_statement,fast_add_profile,deleted_at,deleted_by,created_at,updated_at'
         )
         .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
@@ -5906,6 +6089,14 @@ export class SupabaseLibraryService implements LibraryService {
         : member
           ? sb.from('circulation_email_receipts').select('*').eq('member_id', member.id).order('sent_at', { ascending: false }).limit(40)
           : Promise.resolve({ data: [], error: null }),
+      sb.from('accessibility_remediation_records').select('*').order('created_at', { ascending: false }).limit(60),
+      isStaff
+        ? sb.from('book_cart_items').select('*').order('added_at', { ascending: false }).limit(80)
+        : member
+          ? sb.from('book_cart_items').select('*').eq('member_id', member.id).order('added_at', { ascending: false }).limit(50)
+          : Promise.resolve({ data: [], error: null }),
+      sb.from('collection_communities').select('*').order('member_count', { ascending: false }).limit(30),
+      isStaff ? sb.from('eba_selection_allocations').select('*').order('updated_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -6025,6 +6216,16 @@ export class SupabaseLibraryService implements LibraryService {
       collection_conspectus: conspectusRes.error ? [] : ((conspectusRes.data ?? []) as CollectionConspectusEntry[]),
       risk_register_entries: riskRes.error ? [] : ((riskRes.data ?? []) as RiskRegisterEntry[]),
       circulation_email_receipts: emailReceiptsRes.error ? [] : ((emailReceiptsRes.data ?? []) as CirculationEmailReceipt[]),
+      accessibility_remediation_records: armRes.error
+        ? []
+        : ((armRes.data ?? []) as AccessibilityRemediationRecord[]),
+      book_cart_items: cartRes.error ? [] : ((cartRes.data ?? []) as BookCartItem[]),
+      collection_communities: communitiesRes.error
+        ? []
+        : ((communitiesRes.data ?? []) as CollectionCommunity[]),
+      eba_selection_allocations: ebaRes.error
+        ? []
+        : ((ebaRes.data ?? []) as EbaSelectionAllocation[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -8834,5 +9035,91 @@ export class SupabaseLibraryService implements LibraryService {
       due_date: input.dueDate,
       receipt_body: body,
     });
+  }
+
+  async addToBookCart(bookId: string, notes = ''): Promise<BookCartItem> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to save books to your Research Bag.');
+    const sb = this.client();
+    const { data: existing } = await (sb.from('book_cart_items' as never) as unknown as {
+      select: (c: string) => {
+        eq: (a: string, v1: string) => {
+          eq: (b: string, v2: string) => {
+            maybeSingle: () => Promise<{ data: BookCartItem | null }>;
+          };
+        };
+      };
+    })
+      .select('*')
+      .eq('member_id', actor.id)
+      .eq('book_id', bookId)
+      .maybeSingle();
+    if (existing) return existing;
+    return this.insertRow<BookCartItem>('book_cart_items', {
+      member_id: actor.id,
+      book_id: bookId,
+      notes: notes.trim(),
+    });
+  }
+
+  async removeFromBookCart(bookId: string): Promise<void> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required.');
+    const sb = this.client();
+    const { error } = await (sb.from('book_cart_items' as never) as unknown as {
+      delete: () => {
+        eq: (a: string, v1: string) => {
+          eq: (b: string, v2: string) => Promise<{ error: { message: string } | null }>;
+        };
+      };
+    })
+      .delete()
+      .eq('member_id', actor.id)
+      .eq('book_id', bookId);
+    if (error) throw new Error(error.message);
+  }
+
+  async toggleHidePatronNamePreference(hide: boolean): Promise<Member> {
+    return this.rpc<Member>('toggle_hide_patron_name_preference', { p_hide: hide });
+  }
+
+  async updateRepositoryJavMetadata(
+    id: string,
+    input: {
+      javStage?: RepositoryItem['jav_stage'];
+      dataciteRrid?: string;
+      dataciteCstr?: string;
+      communitySlug?: string | null;
+    }
+  ): Promise<RepositoryItem> {
+    const patch: Record<string, unknown> = {};
+    if (input.javStage !== undefined) patch.jav_stage = input.javStage;
+    if (input.dataciteRrid !== undefined) patch.datacite_rrid = input.dataciteRrid;
+    if (input.dataciteCstr !== undefined) patch.datacite_cstr = input.dataciteCstr;
+    if (input.communitySlug !== undefined) patch.community_slug = input.communitySlug;
+    return this.updateRowById<RepositoryItem>('repository_items', id, patch);
+  }
+
+  async joinCollectionCommunity(slug: string): Promise<CollectionCommunity> {
+    return this.rpc<CollectionCommunity>('join_collection_community', { p_slug: slug });
+  }
+
+  async saveArmRemediationRecord(
+    input: Omit<AccessibilityRemediationRecord, 'id' | 'created_at'>
+  ): Promise<AccessibilityRemediationRecord> {
+    return this.insertRow<AccessibilityRemediationRecord>('accessibility_remediation_records', input);
+  }
+
+  async saveEbaAllocation(
+    input: Omit<EbaSelectionAllocation, 'id' | 'updated_at'>
+  ): Promise<EbaSelectionAllocation> {
+    return this.insertRow<EbaSelectionAllocation>('eba_selection_allocations', {
+      ...input,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  async selectEbaPermanentTitle(id: string): Promise<EbaSelectionAllocation> {
+    return this.rpc<EbaSelectionAllocation>('select_eba_permanent_title', { p_allocation_id: id });
   }
 }

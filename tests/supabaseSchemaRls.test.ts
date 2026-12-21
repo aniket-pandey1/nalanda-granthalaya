@@ -387,6 +387,34 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     expect(m28).toContain('risk_register_entries');
     expect(m28).toContain('prisma_screening_records');
 
+    const m29 = fs.readFileSync(
+      path.join(migrationsDir, '202612220029_phase13_niso_jav_arm_datacite46_eba_cart.sql'),
+      'utf8',
+    );
+    for (const tbl of [
+      'accessibility_remediation_records',
+      'book_cart_items',
+      'collection_communities',
+      'eba_selection_allocations',
+    ]) {
+      expect(m29).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+      expect(m29).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY;`);
+    }
+    expect(m29).toContain('CREATE OR REPLACE FUNCTION public.toggle_hide_patron_name_preference');
+    expect(m29).toContain('CREATE OR REPLACE FUNCTION public.join_collection_community');
+    expect(m29).toContain('CREATE OR REPLACE FUNCTION public.select_eba_permanent_title');
+    expect(m29).toContain('REVOKE ALL ON FUNCTION public.toggle_hide_patron_name_preference(BOOLEAN) FROM PUBLIC, anon');
+    expect(m29).toContain('(SELECT auth.uid())');
+    expect(m29).not.toMatch(/\bDELETE\s+FROM\b/i);
+
+    const m30 = fs.readFileSync(
+      path.join(migrationsDir, '202612220030_seed_phase13_data.sql'),
+      'utf8',
+    );
+    expect(m30).toContain('collection_communities');
+    expect(m30).toContain('accessibility_remediation_records');
+    expect(m30).toContain('eba_selection_allocations');
+
     // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
     const m13 = fs.readFileSync(
       path.join(migrationsDir, '202612200013_fix_anon_select_policies.sql'),

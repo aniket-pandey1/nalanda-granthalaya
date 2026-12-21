@@ -1002,6 +1002,22 @@ function AppContent() {
                 onTrackEresourceClick={(channel) => {
                   void service.trackEresourceOutboundClick(channel);
                 }}
+                cartBookIds={new Set((snapshot.book_cart_items ?? []).map((c) => c.book_id))}
+                onToggleBookCart={async (bookId) => {
+                  if (!currentMember) {
+                    openAuthPage('user', 'signin');
+                    return;
+                  }
+                  const exists = (snapshot.book_cart_items ?? []).some(
+                    (c) => c.book_id === bookId && c.member_id === currentMember.id
+                  );
+                  if (exists) {
+                    await service.removeFromBookCart(bookId);
+                  } else {
+                    await service.addToBookCart(bookId);
+                  }
+                  await refreshAll();
+                }}
               />
             )}
 
@@ -1193,6 +1209,14 @@ function AppContent() {
                   }}
                   onDeleteReview={async (reviewId) => {
                     await service.deleteBookReview(reviewId);
+                    await refreshAll();
+                  }}
+                  onRemoveFromCart={async (bookId) => {
+                    await service.removeFromBookCart(bookId);
+                    await refreshAll();
+                  }}
+                  onToggleHidePatronName={async (hide) => {
+                    await service.toggleHidePatronNamePreference(hide);
                     await refreshAll();
                   }}
                 />
@@ -1601,6 +1625,18 @@ function AppContent() {
                     await service.dispatchCirculationReceipt(input);
                     await refreshAll();
                   }}
+                  onSaveArmRecord={async (input) => {
+                    await service.saveArmRemediationRecord(input);
+                    await refreshAll();
+                  }}
+                  onSaveEbaAllocation={async (input) => {
+                    await service.saveEbaAllocation(input);
+                    await refreshAll();
+                  }}
+                  onSelectEbaPermanent={async (id) => {
+                    await service.selectEbaPermanentTitle(id);
+                    await refreshAll();
+                  }}
                   onUpdateSettings={async (patch) => {
                     await service.updateSettings(patch);
                     await refreshAll();
@@ -1755,6 +1791,14 @@ function AppContent() {
                   }}
                   onUpdatePrismaStage={async (id, stage, exclusionReason) => {
                     await service.updatePrismaStage(id, stage, exclusionReason);
+                    await refreshAll();
+                  }}
+                  onUpdateRepositoryJavMetadata={async (id, input) => {
+                    await service.updateRepositoryJavMetadata(id, input);
+                    await refreshAll();
+                  }}
+                  onJoinCommunity={async (slug) => {
+                    await service.joinCollectionCommunity(slug);
                     await refreshAll();
                   }}
                   onOpenAuth={() => openAuthPage('user', 'signin')}

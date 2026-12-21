@@ -51,7 +51,10 @@ const Phase11DiscoveryLabModal = lazy(() =>
   }))
 );
 import { IFLA_AI_MODEL_CARD } from '../domain/scholarlyIR.ts';
-import { getItemCirculationModeBadge } from '../domain/index.ts';
+import {
+  classifyAudioDurationTier,
+  getItemCirculationModeBadge,
+} from '../domain/index.ts';
 import { LOCAL_CONTEXTS_LABELS } from '../services/fairAndArchiveApis.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import { buildCoinsTitleAttr } from '../services/bibliographicFormats.ts';
@@ -106,6 +109,8 @@ interface CatalogPageProps {
   globalAlertBanner?: string;
   oralHistories?: import('../schemas/index.ts').OralHistory[];
   onTrackEresourceClick?: (channel: string) => void;
+  cartBookIds?: Set<string>;
+  onToggleBookCart?: (bookId: string) => Promise<void> | void;
 }
 
 export function CatalogPage({
@@ -142,6 +147,8 @@ export function CatalogPage({
   globalAlertBanner = '',
   oralHistories = [],
   onTrackEresourceClick,
+  cartBookIds,
+  onToggleBookCart,
 }: CatalogPageProps) {
   const { t, l } = useI18n();
   const [filtersExpanded, setFiltersExpanded] = useState(false);
@@ -1469,6 +1476,11 @@ export function CatalogPage({
 
                     <div className="mt-3 flex flex-wrap items-center gap-1.5">
                       <StatusBadge tone="slate">{book.format}</StatusBadge>
+                      {classifyAudioDurationTier(book.audio_duration_minutes) && (
+                        <StatusBadge tone="sky">
+                          {book.audio_duration_minutes}m · {classifyAudioDurationTier(book.audio_duration_minutes)}
+                        </StatusBadge>
+                      )}
                       <span className="text-[11px] font-medium text-stone-500">{book.pub_year}</span>
                       {editionCount > 1 && (
                         <StatusBadge tone="amber">{editionCount} Editions</StatusBadge>
@@ -1527,6 +1539,19 @@ export function CatalogPage({
                     );
                   })()}
                   <div className="flex items-center gap-2">
+                    {onToggleBookCart && (
+                      <button
+                        type="button"
+                        onClick={() => void onToggleBookCart(book.id)}
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                          cartBookIds?.has(book.id)
+                            ? 'border-amber-300 bg-amber-50 text-amber-950'
+                            : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
+                        }`}
+                      >
+                        {cartBookIds?.has(book.id) ? l('In Bag ✓', 'बैग में ✓') : l('+ Bag', '+ बैग')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {

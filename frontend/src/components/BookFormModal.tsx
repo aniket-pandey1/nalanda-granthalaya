@@ -33,7 +33,10 @@ import {
   extractStructuredMetadataFromText,
   type MoleExtractedBookMetadata,
 } from '../domain/phase9Governance.ts';
-import { enrichModernMarcRecord } from '../domain/index.ts';
+import {
+  KOHA_FAST_ADD_TEMPLATES,
+  enrichModernMarcRecord,
+} from '../domain/index.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import type { InitialCopiesSpec } from '../services/libraryService.ts';
 
@@ -114,6 +117,9 @@ export function BookFormModal({
   const [isChallenged, setIsChallenged] = useState(false);
   const [challengeContext, setChallengeContext] = useState('');
   const [inLibraryUseOnly, setInLibraryUseOnly] = useState(false);
+  const [audioDurationMinutes, setAudioDurationMinutes] = useState('');
+  const [isbdmStatement, setIsbdmStatement] = useState('');
+  const [fastAddProfile, setFastAddProfile] = useState('');
   const [marcXmlDraft, setMarcXmlDraft] = useState('');
 
   // Initial physical copy stock (only when creating a new title)
@@ -180,6 +186,11 @@ export function BookFormModal({
       setIsChallenged(Boolean(initialBook.is_challenged));
       setChallengeContext(initialBook.challenge_context ?? '');
       setInLibraryUseOnly(Boolean(initialBook.in_library_use_only));
+      setAudioDurationMinutes(
+        initialBook.audio_duration_minutes ? String(initialBook.audio_duration_minutes) : ''
+      );
+      setIsbdmStatement(initialBook.isbdm_statement ?? '');
+      setFastAddProfile(initialBook.fast_add_profile ?? '');
       setInitialCopyCount(0);
     } else {
       setIsbnQuery(initialPrefill?.isbn_13 ?? initialPrefill?.isbn_10 ?? '');
@@ -221,6 +232,9 @@ export function BookFormModal({
       setIsChallenged(false);
       setChallengeContext('');
       setInLibraryUseOnly(false);
+      setAudioDurationMinutes('');
+      setIsbdmStatement('');
+      setFastAddProfile('');
       setInitialCopyCount(1);
       setInitialShelfLocation('Floor 1 · General · A1');
       setInitialBranch('Main Granthalaya');
@@ -396,6 +410,9 @@ export function BookFormModal({
       is_challenged: isChallenged,
       challenge_context: challengeContext.trim(),
       in_library_use_only: inLibraryUseOnly,
+      audio_duration_minutes: audioDurationMinutes.trim() ? Number(audioDurationMinutes) : null,
+      isbdm_statement: isbdmStatement.trim(),
+      fast_add_profile: fastAddProfile.trim(),
       created_at: initialBook?.created_at ?? new Date().toISOString(),
     };
 
@@ -450,28 +467,29 @@ export function BookFormModal({
           </button>
         </div>
 
-        {/* Phase 11: Fast-Add Cataloging Templates */}
+        {/* Phase 11 & 13: Koha Bug 32773 Multi-Template Fast-Add Frameworks */}
         {!initialBook && (
           <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-[11px]">
-            <span className="font-bold text-emerald-950">Fast-Add Templates:</span>
-            {[
-              { label: 'Thesis / ETD', format: 'Ebook' as BookFormat, genres: 'Thesis, Computer Science', lang: 'English', policy: 'Allow' as const, cdl: false },
-              { label: 'Course Packet', format: 'Paperback' as BookFormat, genres: 'Curriculum, Reference', lang: 'English', policy: 'ReferenceBlocked' as const, cdl: true },
-              { label: 'Sanskrit Manuscript', format: 'Reference' as BookFormat, genres: 'Sanskrit Literature, Classics', lang: 'Sanskrit', policy: 'StaffOnly' as const, cdl: false },
-              { label: 'Audio / DAISY Kit', format: 'Audiobook' as BookFormat, genres: 'Accessibility, Spoken Word', lang: 'Hindi', policy: 'Allow' as const, cdl: false },
-            ].map((tpl) => (
+            <span className="font-bold text-emerald-950">Koha Fast-Add Frameworks:</span>
+            {KOHA_FAST_ADD_TEMPLATES.map((tpl) => (
               <button
-                key={tpl.label}
+                key={tpl.key}
                 type="button"
                 onClick={() => {
                   setFormat(tpl.format);
-                  setGenresText(tpl.genres);
-                  setLanguage(tpl.lang);
-                  setShelvingHoldPolicy(tpl.policy);
-                  setIsCdlRestricted(tpl.cdl);
-                  setLookupSourceNote(`Applied Fast-Add Cataloging Template: ${tpl.label}`);
+                  setGenresText(tpl.genres.join(', '));
+                  setShelvingHoldPolicy(tpl.shelvingHoldPolicy);
+                  setInLibraryUseOnly(tpl.inLibraryUseOnly);
+                  setFastAddProfile(tpl.key);
+                  setIsbdmStatement(`${tpl.isbdmPrefix} (${tpl.defaultCallPrefix})`);
+                  if (!callNumber.trim()) setCallNumber(tpl.defaultCallPrefix);
+                  setLookupSourceNote(`Applied ${tpl.label}`);
                 }}
-                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-semibold text-emerald-900 hover:bg-emerald-100"
+                className={`rounded-lg border px-2.5 py-1 font-semibold transition ${
+                  fastAddProfile === tpl.key
+                    ? 'border-emerald-700 bg-emerald-900 text-white'
+                    : 'border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
+                }`}
               >
                 {tpl.label}
               </button>
@@ -1254,6 +1272,24 @@ export function BookFormModal({
                 />
                 In Library Use Only (Non-Circulating Reading Room)
               </label>
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                <input
+                  type="number"
+                  min={0}
+                  value={audioDurationMinutes}
+                  onChange={(e) => setAudioDurationMinutes(e.target.value)}
+                  placeholder="Audio Duration (mins)"
+                  aria-label="Audio duration in minutes"
+                  className="w-full rounded border border-sky-300 bg-white px-2 py-1 text-[11px]"
+                />
+                <input
+                  value={isbdmStatement}
+                  onChange={(e) => setIsbdmStatement(e.target.value)}
+                  placeholder="IFLA ISBDM Statement"
+                  aria-label="IFLA ISBDM Manifestation statement"
+                  className="w-full rounded border border-sky-300 bg-white px-2 py-1 text-[11px]"
+                />
+              </div>
             </div>
           </div>
 

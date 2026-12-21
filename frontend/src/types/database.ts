@@ -84,6 +84,10 @@ import type {
   SubjectGuide,
   SuggestionUpvote,
   Vendor,
+  AccessibilityRemediationRecord,
+  BookCartItem,
+  CollectionCommunity,
+  EbaSelectionAllocation,
   WebAnnotation,
   WebArchiveQaEntry,
   WebAuthnCredential,
@@ -538,6 +542,26 @@ export interface Database {
         Row: CirculationEmailReceipt;
         Insert: Omit<CirculationEmailReceipt, 'id' | 'sent_at'> & { id?: string };
         Update: never;
+      };
+      accessibility_remediation_records: {
+        Row: AccessibilityRemediationRecord;
+        Insert: Omit<AccessibilityRemediationRecord, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<AccessibilityRemediationRecord, 'id' | 'created_at'>>;
+      };
+      book_cart_items: {
+        Row: BookCartItem;
+        Insert: Omit<BookCartItem, 'id' | 'added_at'> & { id?: string };
+        Update: Partial<Omit<BookCartItem, 'id' | 'added_at'>>;
+      };
+      collection_communities: {
+        Row: CollectionCommunity;
+        Insert: Omit<CollectionCommunity, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<CollectionCommunity, 'id' | 'created_at'>>;
+      };
+      eba_selection_allocations: {
+        Row: EbaSelectionAllocation;
+        Insert: Omit<EbaSelectionAllocation, 'id' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<EbaSelectionAllocation, 'id'>>;
       };
     };
   };

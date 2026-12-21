@@ -88,6 +88,12 @@ const Phase12GovernanceLab = lazy(() =>
   }))
 );
 
+const Phase13OperationsLab = lazy(() =>
+  import('../components/Phase13OperationsLab.tsx').then((m) => ({
+    default: m.Phase13OperationsLab,
+  }))
+);
+
 interface LibrarianAdminPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
@@ -395,6 +401,13 @@ interface LibrarianAdminPageProps {
     bookTitle: string;
     dueDate: string | null;
   }) => Promise<void>;
+  onSaveArmRecord?: (
+    input: Omit<import('../schemas/index.ts').AccessibilityRemediationRecord, 'id' | 'created_at'>
+  ) => Promise<void>;
+  onSaveEbaAllocation?: (
+    input: Omit<import('../schemas/index.ts').EbaSelectionAllocation, 'id' | 'updated_at'>
+  ) => Promise<void>;
+  onSelectEbaPermanent?: (id: string) => Promise<void>;
   onUpdateSettings?: (patch: Partial<import('../schemas/index.ts').LibrarySettings>) => Promise<void>;
 }
 
@@ -479,6 +492,9 @@ export function LibrarianAdminPage({
   onResolveRisk,
   onConsumeDpBudget,
   onSendEmailReceipt,
+  onSaveArmRecord,
+  onSaveEbaAllocation,
+  onSelectEbaPermanent,
   onUpdateSettings,
 }: LibrarianAdminPageProps) {
   const [posFloatDraft, setPosFloatDraft] = useState('1000');
@@ -493,6 +509,7 @@ export function LibrarianAdminPage({
     | 'standards'
     | 'phase11'
     | 'phase12'
+    | 'phase13'
     | 'claims'
     | 'suggestions'
     | 'donations'
@@ -768,6 +785,7 @@ export function LibrarianAdminPage({
               ['standards', l('ERM · PREMIS · Consortia', 'ईआरएम · प्रिमिस · कंसोर्टिया'), Sparkles],
               ['phase11', l('Global Federation & Safety', 'ग्लोबल फेडरेशन व सुरक्षा'), ShieldAlert],
               ['phase12', l('Conspectus · Risk · DP · SROI', 'संग्रह · जोखिम · गोपनीयता · SROI'), Sparkles],
+              ['phase13', l('EBA · ARM · ERM · ISBDM', 'ईबीए · सुगम्यता · ईआरएम · ISBDM'), Layers],
               ['claims', t('conditionClaimsTab'), FileWarning],
               ['suggestions', l('Book Requests', 'पुस्तक सुझाव'), Lightbulb],
               ['donations', l('Donations', 'पुस्तक दान'), Gift],
@@ -981,6 +999,31 @@ export function LibrarianAdminPage({
             }}
             onUpdateSettings={async (patch) => {
               if (onUpdateSettings) await onUpdateSettings(patch);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {subTab === 'phase13' && (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-stone-500">Loading Phase 13 Operations Lab…</div>}>
+          <Phase13OperationsLab
+            books={snapshot.books}
+            loans={snapshot.loans}
+            ermLicenses={snapshot.erm_licenses ?? []}
+            counterReports={snapshot.counter_usage_reports ?? []}
+            repositoryItems={snapshot.repository_items ?? []}
+            illRequests={snapshot.ill_requests ?? []}
+            settings={snapshot.library_settings}
+            armRecords={snapshot.accessibility_remediation_records ?? []}
+            ebaAllocations={snapshot.eba_selection_allocations ?? []}
+            onSaveArmRecord={async (input) => {
+              if (onSaveArmRecord) await onSaveArmRecord(input);
+            }}
+            onSaveEbaAllocation={async (input) => {
+              if (onSaveEbaAllocation) await onSaveEbaAllocation(input);
+            }}
+            onSelectEbaPermanent={async (id) => {
+              if (onSelectEbaPermanent) await onSelectEbaPermanent(id);
             }}
           />
         </Suspense>

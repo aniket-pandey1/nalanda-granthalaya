@@ -62,6 +62,10 @@ import {
   probeIiifAuthorization,
   resolveBookIiifManifestUrl,
 } from '../services/phase10StandardsApis.ts';
+import {
+  buildIsbdmManifestationRecord,
+  buildLibStaticArchivalHtml,
+} from '../domain/index.ts';
 import { DigitalReaderModal } from './DigitalReaderModal.tsx';
 import { ShelfMapModal } from './ShelfMapModal.tsx';
 
@@ -948,6 +952,42 @@ export function BookDetailModal({
                             IIIF Presentation v3.0 Manifest
                           </a>
                         )}
+                        {(() => {
+                          const isbdm = buildIsbdmManifestationRecord(book);
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-200/80 bg-white px-2.5 py-1.5 text-[10px]">
+                              <span className="text-stone-700">
+                                <strong>IFLA ISBDM:</strong> {isbdm.carrierCategory} ·{' '}
+                                {isbdm.isbdmCompliant ? '4/4 Compliant' : `${isbdm.mandatoryElementsPresent}/4`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const htmlDoc = buildLibStaticArchivalHtml({
+                                    title: book.title,
+                                    authors: book.authors,
+                                    year: book.pub_year,
+                                    identifier: book.isbn_13 || book.call_number,
+                                    summary: book.synopsis || book.title,
+                                    citationLine: `${book.authors.join(', ')} (${book.pub_year}). ${book.title}.`,
+                                  });
+                                  triggerFileDownload(
+                                    htmlDoc,
+                                    `${book.id.slice(0, 8)}-libstatic.html`,
+                                    'text/html'
+                                  );
+                                  setFeedback({
+                                    tone: 'ok',
+                                    text: 'Downloaded Lib-Static standalone archival HTML edition!',
+                                  });
+                                }}
+                                className="ml-auto rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-950 hover:bg-emerald-100"
+                              >
+                                Lib-Static HTML
+                              </button>
+                            </div>
+                          );
+                        })()}
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           {onRequestReadingRoomCall && currentMember && (
                             <button

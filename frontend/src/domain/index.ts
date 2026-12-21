@@ -19,3 +19,5 @@ export * from './phase11StandardsDomain.ts';
 export * from './phase11DiscoveryAiDomain.ts';
 export * from './phase12OpenScienceDomain.ts';
 export * from './phase12DiscoveryGovernanceDomain.ts';
+export * from './phase13StandardsResearchDomain.ts';
+export * from './phase13IlsDiscoveryOpsDomain.ts';

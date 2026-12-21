@@ -78,6 +78,12 @@ const Phase12PatronWalletPanel = lazy(() =>
   }))
 );
 
+const Phase13CartAndPrivacyPanel = lazy(() =>
+  import('../components/Phase13CartAndPrivacyPanel.tsx').then((m) => ({
+    default: m.Phase13CartAndPrivacyPanel,
+  }))
+);
+
 interface PatronPortalPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
@@ -164,6 +170,8 @@ interface PatronPortalPageProps {
   onSelfRenewEcard?: () => Promise<unknown>;
   onSetReservationExpiry?: (reservationId: string, expiresAt: string | null) => Promise<unknown>;
   onDeleteReview?: (reviewId: string) => Promise<void>;
+  onRemoveFromCart?: (bookId: string) => Promise<void>;
+  onToggleHidePatronName?: (hide: boolean) => Promise<void>;
 }
 
 const SHELF_META: Record<ReadingShelf, string> = {
@@ -210,6 +218,8 @@ export function PatronPortalPage({
   onSelfRenewEcard,
   onSetReservationExpiry,
   onDeleteReview,
+  onRemoveFromCart,
+  onToggleHidePatronName,
 }: PatronPortalPageProps) {
   const [proxyNameDraft, setProxyNameDraft] = useState('');
   const [proxyMemberIdDraft, setProxyMemberIdDraft] = useState('');
@@ -2602,6 +2612,18 @@ export function PatronPortalPage({
         </div>
       )}
       <Suspense fallback={<div className="h-24 animate-pulse rounded-2xl border border-stone-200 bg-white" />}>
+        <Phase13CartAndPrivacyPanel
+          currentMember={currentMember}
+          books={snapshot.books}
+          cartItems={snapshot.book_cart_items ?? []}
+          armRecords={snapshot.accessibility_remediation_records ?? []}
+          onRemoveFromCart={async (bookId) => {
+            if (onRemoveFromCart) await onRemoveFromCart(bookId);
+          }}
+          onToggleHidePatronName={async (hide) => {
+            if (onToggleHidePatronName) await onToggleHidePatronName(hide);
+          }}
+        />
         <Phase12PatronWalletPanel
           currentMember={currentMember}
           allMembers={snapshot.members}

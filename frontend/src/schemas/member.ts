@@ -35,6 +35,7 @@ export const MemberSchema = z.object({
   virtual_card_code: z.string().nullable().optional(),
   virtual_card_expires_at: z.string().nullable().optional(),
   membership_expires_at: z.string().nullable().optional(),
+  hide_patron_name_on_slips: z.boolean().optional(),
   notice_preferences: z.record(z.unknown()).nullable().optional(),
   joined_at: z.string().min(10),
   updated_at: z.string().min(10).optional(),
