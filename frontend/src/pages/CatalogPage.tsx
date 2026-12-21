@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import {
   ArrowRight,
   Bell,
@@ -44,6 +44,12 @@ import type {
   SubjectGuide,
 } from '../schemas/index.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
+
+const Phase11DiscoveryLabModal = lazy(() =>
+  import('../components/Phase11DiscoveryLabModal.tsx').then((m) => ({
+    default: m.Phase11DiscoveryLabModal,
+  }))
+);
 import { IFLA_AI_MODEL_CARD } from '../domain/scholarlyIR.ts';
 import { LOCAL_CONTEXTS_LABELS } from '../services/fairAndArchiveApis.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
@@ -96,6 +102,9 @@ interface CatalogPageProps {
     frequency?: 'Daily' | 'Weekly';
   }) => Promise<unknown>;
   onAskLibrarian?: (input: { subject: string; question: string }) => Promise<unknown>;
+  globalAlertBanner?: string;
+  oralHistories?: import('../schemas/index.ts').OralHistory[];
+  onTrackEresourceClick?: (channel: string) => void;
 }
 
 export function CatalogPage({
@@ -129,11 +138,16 @@ export function CatalogPage({
   onSuggestBook,
   onSaveSearchAlert,
   onAskLibrarian,
+  globalAlertBanner = '',
+  oralHistories = [],
+  onTrackEresourceClick,
 }: CatalogPageProps) {
   const { t, l } = useI18n();
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [showIflaAiCard, setShowIflaAiCard] = useState(false);
   const [showRefDesk, setShowRefDesk] = useState(false);
+  const [discoveryLabOpen, setDiscoveryLabOpen] = useState(false);
+  const [kidsMode, setKidsMode] = useState(false);
   const [refSubject, setRefSubject] = useState('');
   const [refQuestion, setRefQuestion] = useState('');
   const [refSending, setRefSending] = useState(false);
@@ -189,6 +203,37 @@ export function CatalogPage({
 
   return (
     <div className="space-y-6">
+      {globalAlertBanner.trim() && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-950 shadow-2xs"
+        >
+          <span>
+            <strong className="font-bold">Library Notice:</strong> {globalAlertBanner}
+          </span>
+          <button
+            type="button"
+            onClick={() => setDiscoveryLabOpen(true)}
+            className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+          >
+            Open Discovery &amp; Voice Lab
+          </button>
+        </div>
+      )}
+      {kidsMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-950">
+          <span className="font-semibold">
+            Kid&apos;s OPAC Mode Active — Highlighting illustrated &amp; foundational reading picks.
+          </span>
+          <button
+            type="button"
+            onClick={() => setKidsMode(false)}
+            className="rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-900"
+          >
+            Exit Kid&apos;s Mode
+          </button>
+        </div>
+      )}
       {/* Editorial Search Hero */}
       <section className="overflow-hidden rounded-3xl border border-stone-200/90 bg-white shadow-[0_8px_36px_-12px_rgba(6,78,59,0.12)]">
         <div className="relative overflow-hidden bg-gradient-to-br from-[#082e22] via-[#114a37] to-[#1a4341] px-6 py-7 text-white sm:px-8 sm:py-8">
@@ -339,6 +384,14 @@ export function CatalogPage({
                   {l('Suggest a Book', 'पुस्तक सुझाएँ')}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setDiscoveryLabOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/40 bg-amber-400/15 px-3.5 py-2 text-xs font-semibold text-amber-100 backdrop-blur-xs hover:bg-amber-400/25"
+              >
+                <Compass className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                Global Lab &amp; Indic Voice
+              </button>
               {isStaff && onAddBook && (
                 <button
                   type="button"
@@ -1456,15 +1509,27 @@ export function CatalogPage({
                       {l('Waitlist', 'प्रतीक्षा')} ({item.waitlistCount})
                     </StatusBadge>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onSelectBook(item)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
-                  >
-                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                    {l('Details', 'विवरण')}
-                    <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" aria-hidden="true" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onTrackEresourceClick?.(book.digital_url ? 'get_this_digital' : 'get_this_print');
+                        onSelectBook(item);
+                      }}
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                    >
+                      Get This
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectBook(item)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-900 hover:text-emerald-700"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      {l('Details', 'विवरण')}
+                      <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </article>
             );
@@ -1535,6 +1600,24 @@ export function CatalogPage({
             </button>
           </div>
         </nav>
+      )}
+
+      {discoveryLabOpen && (
+        <Suspense fallback={null}>
+          <Phase11DiscoveryLabModal
+            books={allCatalog.map((e) => e.book)}
+            oralHistories={oralHistories}
+            enrichedCatalog={allCatalog}
+            kidsMode={kidsMode}
+            onToggleKidsMode={(next) => setKidsMode(next)}
+            onApplySearchQuery={(query) => {
+              updateFilters({ query, page: 1 });
+              onTrackEresourceClick?.('indic_voice_or_sandhi');
+            }}
+            onSelectBook={(item) => onSelectBook(item)}
+            onClose={() => setDiscoveryLabOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

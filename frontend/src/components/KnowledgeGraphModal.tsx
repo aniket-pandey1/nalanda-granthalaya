@@ -24,6 +24,7 @@ import {
   decomposeRagQueryAndSelectContext,
   type RagContextStrategy,
 } from '../domain/phase10Governance.ts';
+import { runCitationGraphHybridRag } from '../domain/phase11DiscoveryAiDomain.ts';
 import type { AuthorityTerm, BookRelation, Loan } from '../schemas/index.ts';
 
 interface KnowledgeGraphModalProps {
@@ -577,6 +578,43 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                       })}
                     </div>
                   )}
+                  {(() => {
+                    const cgrag = runCitationGraphHybridRag(
+                      submittedQuery,
+                      catalog.map((c) => c.book),
+                      relations,
+                      []
+                    );
+                    if (cgrag.seedBookTitles.length === 0 && cgrag.coCitedNeighbors.length === 0) return null;
+                    return (
+                      <div className="mt-2 rounded-lg border border-violet-200 bg-violet-50/70 p-2 text-[10px] text-violet-950 space-y-1">
+                        <div className="flex items-center justify-between gap-2 font-bold">
+                          <span>CG-RAG Citation-Graph Multi-Hop Traversal (SIGIR 2025)</span>
+                          <span className="rounded-full bg-violet-900 px-2 py-0.5 text-[9px] text-white">
+                            {cgrag.seedBookTitles.length} Seeds · {cgrag.coCitedNeighbors.length} Co-Cited Neighbors
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {cgrag.seedBookTitles.map((title) => (
+                            <span
+                              key={`seed-${title}`}
+                              className="rounded border border-violet-200 bg-white px-2 py-0.5 font-medium"
+                            >
+                              Seed: {title}
+                            </span>
+                          ))}
+                          {cgrag.coCitedNeighbors.map((title) => (
+                            <span
+                              key={`nbr-${title}`}
+                              className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-950"
+                            >
+                              Co-Cited Neighbor: {title}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

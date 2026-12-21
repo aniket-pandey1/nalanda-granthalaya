@@ -1,6 +1,7 @@
 import type {
   AcquisitionClaim,
   AiProvenanceTelemetry,
+  AlternativeFormatRequest,
   AnonymousCirculationStat,
   ArticleRequest,
   AuditLogEntry,
@@ -11,6 +12,7 @@ import type {
   BookRelation,
   BookReview,
   BookSuggestion,
+  BulkEditProfile,
   CdlLoan,
   ChallengeEntry,
   CirculationOverride,
@@ -22,6 +24,8 @@ import type {
   CounterUsageReport,
   Course,
   CourseReserveItem,
+  DiyMemoryLabBooking,
+  EquipmentBundle,
   EquipmentItem,
   EquipmentLoan,
   EquipmentMaintenanceLog,
@@ -49,10 +53,12 @@ import type {
   OralHistory,
   PatronBookNote,
   PatronConsentRecord,
+  PatronIncident,
   PatronNotification,
   PosShift,
   PremisEvent,
   PreservationObject,
+  PreservationTrain,
   ProxyAuthorization,
   PurchaseOrder,
   ReadingChallenge,
@@ -65,7 +71,9 @@ import type {
   Reservation,
   SavedSearchAlert,
   SerialIssue,
+  SerialRoutingList,
   SerialSubscription,
+  ShiftHandover,
   SpaceBooking,
   StocktakeAudit,
   StudySpace,
@@ -466,6 +474,46 @@ export interface Database {
         Row: LinkRotAudit;
         Insert: Omit<LinkRotAudit, 'id' | 'checked_at'> & { id?: string };
         Update: Partial<Omit<LinkRotAudit, 'id' | 'checked_at'>>;
+      };
+      patron_incidents: {
+        Row: PatronIncident;
+        Insert: Omit<PatronIncident, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<PatronIncident, 'id' | 'created_at'>>;
+      };
+      shift_handovers: {
+        Row: ShiftHandover;
+        Insert: Omit<ShiftHandover, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ShiftHandover, 'id' | 'created_at'>>;
+      };
+      diy_memory_lab_bookings: {
+        Row: DiyMemoryLabBooking;
+        Insert: Omit<DiyMemoryLabBooking, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<DiyMemoryLabBooking, 'id' | 'created_at'>>;
+      };
+      serial_routing_lists: {
+        Row: SerialRoutingList;
+        Insert: Omit<SerialRoutingList, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<SerialRoutingList, 'id' | 'created_at'>>;
+      };
+      alternative_format_requests: {
+        Row: AlternativeFormatRequest;
+        Insert: Omit<AlternativeFormatRequest, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<AlternativeFormatRequest, 'id' | 'created_at'>>;
+      };
+      bulk_edit_profiles: {
+        Row: BulkEditProfile;
+        Insert: Omit<BulkEditProfile, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<BulkEditProfile, 'id' | 'created_at'>>;
+      };
+      preservation_trains: {
+        Row: PreservationTrain;
+        Insert: Omit<PreservationTrain, 'id' | 'created_at' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<PreservationTrain, 'id' | 'created_at'>>;
+      };
+      equipment_bundles: {
+        Row: EquipmentBundle;
+        Insert: Omit<EquipmentBundle, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<EquipmentBundle, 'id' | 'created_at'>>;
       };
     };
   };

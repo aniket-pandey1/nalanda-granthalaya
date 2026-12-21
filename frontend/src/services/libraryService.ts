@@ -1,6 +1,7 @@
 import type {
   AcquisitionClaim,
   AiProvenanceTelemetry,
+  AlternativeFormatRequest,
   AnonymousCirculationStat,
   ArticleRequest,
   AuditLogEntry,
@@ -12,6 +13,7 @@ import type {
   BookRelationType,
   BookReview,
   BookSuggestion,
+  BulkEditProfile,
   CdlLoan,
   ChallengeEntry,
   CirculationOverride,
@@ -27,7 +29,9 @@ import type {
   Course,
   CourseReserveItem,
   CreditRoleEntry,
+  DiyMemoryLabBooking,
   DonationStatus,
+  EquipmentBundle,
   EquipmentItem,
   EquipmentLoan,
   EquipmentMaintenanceLog,
@@ -61,10 +65,12 @@ import type {
   OralHistory,
   PatronBookNote,
   PatronConsentRecord,
+  PatronIncident,
   PatronNotification,
   PosShift,
   PremisEvent,
   PreservationObject,
+  PreservationTrain,
   ProxyAuthorization,
   PurchaseOrder,
   ReadingChallenge,
@@ -81,7 +87,9 @@ import type {
   SavedSearchAlert,
   SerialFrequency,
   SerialIssue,
+  SerialRoutingList,
   SerialSubscription,
+  ShiftHandover,
   SpaceBooking,
   SpaceSlotAvailability,
   StocktakeAudit,
@@ -98,11 +106,13 @@ import type {
 import type { BulkBookImportItem } from './bulkTransfer.ts';
 import {
   CatalogSearchEngine,
+  advancePreservationTrainStage,
   appendAudit,
   approveBorrowRequest,
   cancelHold,
   checkoutCopy,
   computeLibraryKPIs,
+  computePseudonymizedLoanHash,
   computeRecalledDueDate,
   evaluateLostReplacementBilling,
   fuseReciprocalRank,
@@ -112,6 +122,7 @@ import {
   recordFinePayment,
   rejectBorrowRequest,
   renewLoan,
+  resolveBatchGroupHoldCompletion,
   returnCopy,
   runDailyOverdueScan,
   selectBestAvailableGroupBookId,
@@ -221,6 +232,14 @@ export interface LibrarySnapshot {
   pos_shifts?: PosShift[];
   conservation_treatments?: ConservationTreatment[];
   link_rot_audits?: LinkRotAudit[];
+  patron_incidents?: PatronIncident[];
+  shift_handovers?: ShiftHandover[];
+  diy_memory_lab_bookings?: DiyMemoryLabBooking[];
+  serial_routing_lists?: SerialRoutingList[];
+  alternative_format_requests?: AlternativeFormatRequest[];
+  bulk_edit_profiles?: BulkEditProfile[];
+  preservation_trains?: PreservationTrain[];
+  equipment_bundles?: EquipmentBundle[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -897,6 +916,45 @@ export interface LibraryService {
   }): Promise<ConservationTreatment>;
   tombstoneRepositoryItem(id: string, reason: string): Promise<RepositoryItem>;
   logLinkRotAudit(input: Omit<LinkRotAudit, 'id' | 'checked_at'>): Promise<LinkRotAudit>;
+  issueVirtualLibraryCard(): Promise<Member>;
+  updatePatronNoticePreferences(prefs: Record<string, unknown>): Promise<Member>;
+  placeBatchHoldGroup(bookIds: string[]): Promise<Reservation[]>;
+  fulfillBatchHoldWinner(reservationId: string): Promise<number>;
+  pseudonymizeClosedLoans(): Promise<number>;
+  recordPatronIncident(
+    input: Omit<PatronIncident, 'id' | 'reported_by' | 'created_at'>
+  ): Promise<PatronIncident>;
+  resolvePatronIncident(id: string, status: PatronIncident['status']): Promise<PatronIncident>;
+  saveShiftHandover(
+    input: Omit<ShiftHandover, 'id' | 'staff_name' | 'created_at'>
+  ): Promise<ShiftHandover>;
+  bookMemoryLabStation(
+    input: Omit<DiyMemoryLabBooking, 'id' | 'member_id' | 'member_name' | 'status' | 'created_at'>
+  ): Promise<DiyMemoryLabBooking>;
+  createSerialRoutingList(
+    input: Omit<SerialRoutingList, 'id' | 'created_at'>
+  ): Promise<SerialRoutingList>;
+  advanceSerialRoutingHolder(id: string): Promise<SerialRoutingList>;
+  requestAlternativeFormat(input: {
+    bookId: string;
+    requestedFormat: AlternativeFormatRequest['requested_format'];
+  }): Promise<AlternativeFormatRequest>;
+  saveBulkEditProfile(
+    input: Omit<BulkEditProfile, 'id' | 'last_run_at' | 'created_at'>
+  ): Promise<BulkEditProfile>;
+  createPreservationTrain(input: {
+    trainName: string;
+    bookId?: string | null;
+    notes: string;
+  }): Promise<PreservationTrain>;
+  advancePreservationTrain(id: string): Promise<PreservationTrain>;
+  updateRepositoryReviewDecision(
+    id: string,
+    status: NonNullable<RepositoryItem['peer_review_status']>,
+    reviewerName: string,
+    reviewerNotes: string
+  ): Promise<RepositoryItem>;
+  trackEresourceOutboundClick(channel: string): Promise<void>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -1325,6 +1383,22 @@ export class DemoLibraryService implements LibraryService {
       pos_shifts: isStaff ? (this.db.pos_shifts ?? []) : [],
       conservation_treatments: this.db.conservation_treatments ?? [],
       link_rot_audits: this.db.link_rot_audits ?? [],
+      patron_incidents: isStaff ? (this.db.patron_incidents ?? []) : [],
+      shift_handovers: isStaff ? (this.db.shift_handovers ?? []) : [],
+      diy_memory_lab_bookings: isStaff
+        ? (this.db.diy_memory_lab_bookings ?? [])
+        : actor
+          ? (this.db.diy_memory_lab_bookings ?? []).filter((b) => b.member_id === actor.id)
+          : [],
+      serial_routing_lists: isStaff ? (this.db.serial_routing_lists ?? []) : [],
+      alternative_format_requests: isStaff
+        ? (this.db.alternative_format_requests ?? [])
+        : actor
+          ? (this.db.alternative_format_requests ?? []).filter((r) => r.member_id === actor.id)
+          : [],
+      bulk_edit_profiles: isStaff ? (this.db.bulk_edit_profiles ?? []) : [],
+      preservation_trains: this.db.preservation_trains ?? [],
+      equipment_bundles: this.db.equipment_bundles ?? [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -4898,6 +4972,294 @@ export class DemoLibraryService implements LibraryService {
     });
     return row;
   }
+
+  async issueVirtualLibraryCard(): Promise<Member> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to issue a virtual library card.');
+    const updated: Member = {
+      ...actor,
+      virtual_card_code: actor.virtual_card_code ?? `NL-VC-${actor.id.slice(0, 6).toUpperCase()}`,
+      virtual_card_expires_at: addDays(todayISODate(), 90),
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      members: this.db.members.map((m) => (m.id === actor.id ? updated : m)),
+    });
+    return updated;
+  }
+
+  async updatePatronNoticePreferences(prefs: Record<string, unknown>): Promise<Member> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required.');
+    const updated: Member = {
+      ...actor,
+      notice_preferences: prefs,
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      members: this.db.members.map((m) => (m.id === actor.id ? updated : m)),
+    });
+    return updated;
+  }
+
+  async placeBatchHoldGroup(bookIds: string[]): Promise<Reservation[]> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required.');
+    const batchId = `BATCH-${generateUuid().slice(0, 8).toUpperCase()}`;
+    const created: Reservation[] = [];
+    let workingDb = this.db;
+    for (const bookId of bookIds) {
+      try {
+        const res = placeHold(workingDb, { memberId: actor.id, bookId });
+        const withBatch: Reservation = { ...res.reservation, hold_group_batch_id: batchId };
+        workingDb = {
+          ...res.db,
+          reservations: res.db.reservations.map((r) => (r.id === withBatch.id ? withBatch : r)),
+        };
+        created.push(withBatch);
+      } catch {
+        // Skip duplicate active holds
+      }
+    }
+    this.writeDb(workingDb);
+    return created;
+  }
+
+  async fulfillBatchHoldWinner(reservationId: string): Promise<number> {
+    this.requireStaff();
+    const { winningId, siblingIdsToCancel } = resolveBatchGroupHoldCompletion(
+      reservationId,
+      this.db.reservations
+    );
+    const siblingSet = new Set(siblingIdsToCancel);
+    this.writeDb({
+      ...this.db,
+      reservations: this.db.reservations.map((r) =>
+        r.id === winningId
+          ? { ...r, status: 'Fulfilled' }
+          : siblingSet.has(r.id)
+            ? { ...r, status: 'Cancelled' }
+            : r
+      ),
+    });
+    return siblingIdsToCancel.length;
+  }
+
+  async pseudonymizeClosedLoans(): Promise<number> {
+    this.requireStaff();
+    let count = 0;
+    const loans = this.db.loans.map((l) => {
+      if (l.status === 'Returned' && !l.is_anonymized && l.member_id) {
+        count += 1;
+        return {
+          ...l,
+          request_notes: computePseudonymizedLoanHash(l.member_id),
+          is_anonymized: true,
+          member_id: null,
+        };
+      }
+      return l;
+    });
+    this.writeDb({ ...this.db, loans });
+    return count;
+  }
+
+  async recordPatronIncident(
+    input: Omit<PatronIncident, 'id' | 'reported_by' | 'created_at'>
+  ): Promise<PatronIncident> {
+    const staff = this.requireStaff();
+    const row: PatronIncident = {
+      ...input,
+      id: generateUuid(),
+      reported_by: staff.full_name,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({ ...this.db, patron_incidents: [row, ...(this.db.patron_incidents ?? [])] });
+    return row;
+  }
+
+  async resolvePatronIncident(id: string, status: PatronIncident['status']): Promise<PatronIncident> {
+    this.requireStaff();
+    const existing = (this.db.patron_incidents ?? []).find((x) => x.id === id);
+    if (!existing) throw new Error('Incident not found.');
+    const updated: PatronIncident = { ...existing, status };
+    this.writeDb({
+      ...this.db,
+      patron_incidents: (this.db.patron_incidents ?? []).map((x) => (x.id === id ? updated : x)),
+    });
+    return updated;
+  }
+
+  async saveShiftHandover(
+    input: Omit<ShiftHandover, 'id' | 'staff_name' | 'created_at'>
+  ): Promise<ShiftHandover> {
+    const staff = this.requireStaff();
+    const row: ShiftHandover = {
+      ...input,
+      id: generateUuid(),
+      staff_name: staff.full_name,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({ ...this.db, shift_handovers: [row, ...(this.db.shift_handovers ?? [])] });
+    return row;
+  }
+
+  async bookMemoryLabStation(
+    input: Omit<DiyMemoryLabBooking, 'id' | 'member_id' | 'member_name' | 'status' | 'created_at'>
+  ): Promise<DiyMemoryLabBooking> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to book the DIY Memory Lab.');
+    const row: DiyMemoryLabBooking = {
+      ...input,
+      id: generateUuid(),
+      member_id: actor.id,
+      member_name: actor.full_name,
+      status: 'Confirmed',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      diy_memory_lab_bookings: [row, ...(this.db.diy_memory_lab_bookings ?? [])],
+    });
+    return row;
+  }
+
+  async createSerialRoutingList(
+    input: Omit<SerialRoutingList, 'id' | 'created_at'>
+  ): Promise<SerialRoutingList> {
+    this.requireStaff();
+    const row: SerialRoutingList = {
+      ...input,
+      id: generateUuid(),
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({ ...this.db, serial_routing_lists: [row, ...(this.db.serial_routing_lists ?? [])] });
+    return row;
+  }
+
+  async advanceSerialRoutingHolder(id: string): Promise<SerialRoutingList> {
+    this.requireStaff();
+    const existing = (this.db.serial_routing_lists ?? []).find((x) => x.id === id);
+    if (!existing) throw new Error('Routing list not found.');
+    const nextIdx = (existing.current_holder_idx + 1) % Math.max(1, existing.subscribers.length);
+    const updated: SerialRoutingList = { ...existing, current_holder_idx: nextIdx };
+    this.writeDb({
+      ...this.db,
+      serial_routing_lists: (this.db.serial_routing_lists ?? []).map((x) => (x.id === id ? updated : x)),
+    });
+    return updated;
+  }
+
+  async requestAlternativeFormat(input: {
+    bookId: string;
+    requestedFormat: AlternativeFormatRequest['requested_format'];
+  }): Promise<AlternativeFormatRequest> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required.');
+    const row: AlternativeFormatRequest = {
+      id: generateUuid(),
+      book_id: input.bookId,
+      member_id: actor.id,
+      member_name: actor.full_name,
+      requested_format: input.requestedFormat,
+      sugamya_reference: `DFI-${Date.now().toString().slice(-6)}`,
+      status: 'Pending',
+      download_url: '',
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      alternative_format_requests: [row, ...(this.db.alternative_format_requests ?? [])],
+    });
+    return row;
+  }
+
+  async saveBulkEditProfile(
+    input: Omit<BulkEditProfile, 'id' | 'last_run_at' | 'created_at'>
+  ): Promise<BulkEditProfile> {
+    this.requireStaff();
+    const row: BulkEditProfile = {
+      ...input,
+      id: generateUuid(),
+      last_run_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({ ...this.db, bulk_edit_profiles: [row, ...(this.db.bulk_edit_profiles ?? [])] });
+    return row;
+  }
+
+  async createPreservationTrain(input: {
+    trainName: string;
+    bookId?: string | null;
+    notes: string;
+  }): Promise<PreservationTrain> {
+    const staff = this.requireStaff();
+    const now = new Date().toISOString();
+    const row: PreservationTrain = {
+      id: generateUuid(),
+      train_name: input.trainName.trim(),
+      book_id: input.bookId ?? null,
+      stage: 'Waitlist',
+      technician: staff.full_name,
+      notes: input.notes.trim(),
+      updated_at: now,
+      created_at: now,
+    };
+    this.writeDb({ ...this.db, preservation_trains: [row, ...(this.db.preservation_trains ?? [])] });
+    return row;
+  }
+
+  async advancePreservationTrain(id: string): Promise<PreservationTrain> {
+    this.requireStaff();
+    const existing = (this.db.preservation_trains ?? []).find((t) => t.id === id);
+    if (!existing) throw new Error('Preservation train not found.');
+    const updated: PreservationTrain = {
+      ...existing,
+      stage: advancePreservationTrainStage(existing.stage),
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      preservation_trains: (this.db.preservation_trains ?? []).map((t) => (t.id === id ? updated : t)),
+    });
+    return updated;
+  }
+
+  async updateRepositoryReviewDecision(
+    id: string,
+    status: NonNullable<RepositoryItem['peer_review_status']>,
+    reviewerName: string,
+    reviewerNotes: string
+  ): Promise<RepositoryItem> {
+    this.requireStaff();
+    const existing = (this.db.repository_items ?? []).find((r) => r.id === id);
+    if (!existing) throw new Error('Repository item not found.');
+    const updated: RepositoryItem = {
+      ...existing,
+      peer_review_status: status,
+      assigned_reviewer_name: reviewerName.trim(),
+      reviewer_notes: reviewerNotes.trim(),
+    };
+    this.writeDb({
+      ...this.db,
+      repository_items: (this.db.repository_items ?? []).map((r) => (r.id === id ? updated : r)),
+    });
+    return updated;
+  }
+
+  async trackEresourceOutboundClick(channel: string): Promise<void> {
+    const clean = channel.trim() || 'catalog';
+    const prev = this.db.library_settings.eresource_click_stats ?? {};
+    this.writeDb({
+      ...this.db,
+      library_settings: {
+        ...this.db.library_settings,
+        eresource_click_stats: { ...prev, [clean]: (prev[clean] ?? 0) + 1 },
+      },
+    });
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -5124,11 +5486,19 @@ export class SupabaseLibraryService implements LibraryService {
       posShiftsRes,
       conservationRes,
       linkRotRes,
+      incidentsRes,
+      handoversRes,
+      memoryLabRes,
+      routingListsRes,
+      altFormatsRes,
+      bulkProfilesRes,
+      preservTrainsRes,
+      equipmentBundlesRes,
     ] = await Promise.all([
       sb
         .from('books')
         .select(
-          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,cultural_protocol,deleted_at,deleted_by,created_at,updated_at'
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,cultural_protocol,shelving_hold_policy,hard_due_date,bookplate_donor,bookplate_endowment,is_challenged,challenge_context,openaire_grant_id,deleted_at,deleted_by,created_at,updated_at'
         )
         .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
@@ -5227,6 +5597,22 @@ export class SupabaseLibraryService implements LibraryService {
       isStaff ? sb.from('pos_shifts').select('*').order('opened_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null }),
       sb.from('conservation_treatments').select('*').order('performed_at', { ascending: false }).limit(60),
       sb.from('link_rot_audits').select('*').order('checked_at', { ascending: false }).limit(60),
+      isStaff ? sb.from('patron_incidents').select('*').order('created_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('shift_handovers').select('*').order('created_at', { ascending: false }).limit(40) : Promise.resolve({ data: [], error: null }),
+      isStaff
+        ? sb.from('diy_memory_lab_bookings').select('*').order('created_at', { ascending: false }).limit(60)
+        : member
+          ? sb.from('diy_memory_lab_bookings').select('*').eq('member_id', member.id).order('created_at', { ascending: false }).limit(30)
+          : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('serial_routing_lists').select('*').order('created_at', { ascending: false }).limit(40) : Promise.resolve({ data: [], error: null }),
+      isStaff
+        ? sb.from('alternative_format_requests').select('*').order('created_at', { ascending: false }).limit(60)
+        : member
+          ? sb.from('alternative_format_requests').select('*').eq('member_id', member.id).order('created_at', { ascending: false }).limit(30)
+          : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('bulk_edit_profiles').select('*').order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null }),
+      isStaff ? sb.from('preservation_trains').select('*').order('updated_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
+      sb.from('equipment_bundles').select('*').order('created_at', { ascending: false }).limit(30),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -5334,6 +5720,14 @@ export class SupabaseLibraryService implements LibraryService {
       pos_shifts: posShiftsRes.error ? [] : ((posShiftsRes.data ?? []) as PosShift[]),
       conservation_treatments: conservationRes.error ? [] : ((conservationRes.data ?? []) as ConservationTreatment[]),
       link_rot_audits: linkRotRes.error ? [] : ((linkRotRes.data ?? []) as LinkRotAudit[]),
+      patron_incidents: incidentsRes.error ? [] : ((incidentsRes.data ?? []) as PatronIncident[]),
+      shift_handovers: handoversRes.error ? [] : ((handoversRes.data ?? []) as ShiftHandover[]),
+      diy_memory_lab_bookings: memoryLabRes.error ? [] : ((memoryLabRes.data ?? []) as DiyMemoryLabBooking[]),
+      serial_routing_lists: routingListsRes.error ? [] : ((routingListsRes.data ?? []) as SerialRoutingList[]),
+      alternative_format_requests: altFormatsRes.error ? [] : ((altFormatsRes.data ?? []) as AlternativeFormatRequest[]),
+      bulk_edit_profiles: bulkProfilesRes.error ? [] : ((bulkProfilesRes.data ?? []) as BulkEditProfile[]),
+      preservation_trains: preservTrainsRes.error ? [] : ((preservTrainsRes.data ?? []) as PreservationTrain[]),
+      equipment_bundles: equipmentBundlesRes.error ? [] : ((equipmentBundlesRes.data ?? []) as EquipmentBundle[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -7833,5 +8227,185 @@ export class SupabaseLibraryService implements LibraryService {
 
   async logLinkRotAudit(input: Omit<LinkRotAudit, 'id' | 'checked_at'>): Promise<LinkRotAudit> {
     return this.insertRow<LinkRotAudit>('link_rot_audits', input);
+  }
+
+  async issueVirtualLibraryCard(): Promise<Member> {
+    return this.rpc<Member>('issue_virtual_library_card', {});
+  }
+
+  async updatePatronNoticePreferences(prefs: Record<string, unknown>): Promise<Member> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required.');
+    return this.updateRowById<Member>('members', actor.id, {
+      notice_preferences: prefs,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  async placeBatchHoldGroup(bookIds: string[]): Promise<Reservation[]> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required.');
+    const batchId = `BATCH-${generateUuid().slice(0, 8).toUpperCase()}`;
+    const created: Reservation[] = [];
+    for (const bookId of bookIds) {
+      try {
+        const res = await this.placeHold(bookId, actor.id);
+        const updated = await this.updateRowById<Reservation>('reservations', res.reservation.id, {
+          hold_group_batch_id: batchId,
+        });
+        created.push(updated);
+      } catch {
+        // Skip books with duplicate active holds
+      }
+    }
+    return created;
+  }
+
+  async fulfillBatchHoldWinner(reservationId: string): Promise<number> {
+    return this.rpc<number>('fulfill_batch_group_hold', {
+      p_winning_reservation_id: reservationId,
+    });
+  }
+
+  async pseudonymizeClosedLoans(): Promise<number> {
+    return this.rpc<number>('pseudonymize_closed_loans', {});
+  }
+
+  async recordPatronIncident(
+    input: Omit<PatronIncident, 'id' | 'reported_by' | 'created_at'>
+  ): Promise<PatronIncident> {
+    const staff = await this.getCurrentMember();
+    return this.insertRow<PatronIncident>('patron_incidents', {
+      ...input,
+      reported_by: staff?.full_name ?? 'Desk Staff',
+    });
+  }
+
+  async resolvePatronIncident(
+    id: string,
+    status: PatronIncident['status']
+  ): Promise<PatronIncident> {
+    return this.updateRowById<PatronIncident>('patron_incidents', id, { status });
+  }
+
+  async saveShiftHandover(
+    input: Omit<ShiftHandover, 'id' | 'staff_name' | 'created_at'>
+  ): Promise<ShiftHandover> {
+    const staff = await this.getCurrentMember();
+    return this.insertRow<ShiftHandover>('shift_handovers', {
+      ...input,
+      staff_name: staff?.full_name ?? 'Desk Staff',
+    });
+  }
+
+  async bookMemoryLabStation(
+    input: Omit<DiyMemoryLabBooking, 'id' | 'member_id' | 'member_name' | 'status' | 'created_at'>
+  ): Promise<DiyMemoryLabBooking> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required to book the DIY Memory Lab.');
+    return this.insertRow<DiyMemoryLabBooking>('diy_memory_lab_bookings', {
+      ...input,
+      member_id: actor.id,
+      member_name: actor.full_name,
+      status: 'Confirmed',
+    });
+  }
+
+  async createSerialRoutingList(
+    input: Omit<SerialRoutingList, 'id' | 'created_at'>
+  ): Promise<SerialRoutingList> {
+    return this.insertRow<SerialRoutingList>('serial_routing_lists', input);
+  }
+
+  async advanceSerialRoutingHolder(id: string): Promise<SerialRoutingList> {
+    const sb = this.client();
+    const { data, error } = await (sb.from('serial_routing_lists' as never) as unknown as {
+      select: (c: string) => { eq: (col: string, val: string) => { single: () => Promise<{ data: SerialRoutingList; error: { message: string } | null }> } };
+    })
+      .select('*')
+      .eq('id', id)
+      .single();
+    if (error) throw new Error(error.message);
+    const nextIdx = (data.current_holder_idx + 1) % Math.max(1, data.subscribers.length);
+    return this.updateRowById<SerialRoutingList>('serial_routing_lists', id, {
+      current_holder_idx: nextIdx,
+    });
+  }
+
+  async requestAlternativeFormat(input: {
+    bookId: string;
+    requestedFormat: AlternativeFormatRequest['requested_format'];
+  }): Promise<AlternativeFormatRequest> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required.');
+    return this.insertRow<AlternativeFormatRequest>('alternative_format_requests', {
+      book_id: input.bookId,
+      member_id: actor.id,
+      member_name: actor.full_name,
+      requested_format: input.requestedFormat,
+      sugamya_reference: `DFI-${Date.now().toString().slice(-6)}`,
+      status: 'Pending',
+      download_url: '',
+    });
+  }
+
+  async saveBulkEditProfile(
+    input: Omit<BulkEditProfile, 'id' | 'last_run_at' | 'created_at'>
+  ): Promise<BulkEditProfile> {
+    return this.insertRow<BulkEditProfile>('bulk_edit_profiles', {
+      ...input,
+      last_run_at: new Date().toISOString(),
+    });
+  }
+
+  async createPreservationTrain(input: {
+    trainName: string;
+    bookId?: string | null;
+    notes: string;
+  }): Promise<PreservationTrain> {
+    const staff = await this.getCurrentMember();
+    return this.insertRow<PreservationTrain>('preservation_trains', {
+      train_name: input.trainName.trim(),
+      book_id: input.bookId ?? null,
+      stage: 'Waitlist',
+      technician: staff?.full_name ?? 'Conservator',
+      notes: input.notes.trim(),
+    });
+  }
+
+  async advancePreservationTrain(id: string): Promise<PreservationTrain> {
+    const sb = this.client();
+    const { data, error } = await (sb.from('preservation_trains' as never) as unknown as {
+      select: (c: string) => { eq: (col: string, val: string) => { single: () => Promise<{ data: PreservationTrain; error: { message: string } | null }> } };
+    })
+      .select('*')
+      .eq('id', id)
+      .single();
+    if (error) throw new Error(error.message);
+    return this.updateRowById<PreservationTrain>('preservation_trains', id, {
+      stage: advancePreservationTrainStage(data.stage),
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  async updateRepositoryReviewDecision(
+    id: string,
+    status: NonNullable<RepositoryItem['peer_review_status']>,
+    reviewerName: string,
+    reviewerNotes: string
+  ): Promise<RepositoryItem> {
+    return this.updateRowById<RepositoryItem>('repository_items', id, {
+      peer_review_status: status,
+      assigned_reviewer_name: reviewerName.trim(),
+      reviewer_notes: reviewerNotes.trim(),
+    });
+  }
+
+  async trackEresourceOutboundClick(channel: string): Promise<void> {
+    try {
+      await this.rpc<null>('track_eresource_click', { p_channel: channel });
+    } catch {
+      // Best-effort counter for guest traffic
+    }
   }
 }

@@ -324,6 +324,41 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
     expect(fs.existsSync(path.join(functionsDir, 'iiif-content-search/index.ts'))).toBe(true);
     expect(fs.existsSync(path.join(functionsDir, 'iiif-auth/index.ts'))).toBe(true);
 
+    const m25 = fs.readFileSync(
+      path.join(migrationsDir, '202612210025_phase11_global_federation_edition.sql'),
+      'utf8',
+    );
+    for (const tbl of [
+      'patron_incidents',
+      'shift_handovers',
+      'diy_memory_lab_bookings',
+      'serial_routing_lists',
+      'alternative_format_requests',
+      'bulk_edit_profiles',
+      'preservation_trains',
+      'equipment_bundles',
+    ]) {
+      expect(m25).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+      expect(m25).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY;`);
+    }
+    expect(m25).toContain('CREATE OR REPLACE FUNCTION public.issue_virtual_library_card');
+    expect(m25).toContain('CREATE OR REPLACE FUNCTION public.fulfill_batch_group_hold');
+    expect(m25).toContain('CREATE OR REPLACE FUNCTION public.pseudonymize_closed_loans');
+    expect(m25).toContain('CREATE OR REPLACE FUNCTION public.track_eresource_click');
+    expect(m25).toContain('REVOKE ALL ON FUNCTION public.issue_virtual_library_card() FROM PUBLIC, anon');
+    expect(m25).not.toContain('patron_note');
+
+    const m26 = fs.readFileSync(
+      path.join(migrationsDir, '202612210026_seed_phase11_data.sql'),
+      'utf8',
+    );
+    expect(m26).toContain('diy_memory_lab_bookings');
+    expect(m26).toContain('preservation_trains');
+
+    for (const fnName of ['nlweb', 'activitypub', 'openurl', 'opds-auth']) {
+      expect(fs.existsSync(path.join(functionsDir, `${fnName}/index.ts`))).toBe(true);
+    }
+
     // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
     const m13 = fs.readFileSync(
       path.join(migrationsDir, '202612200013_fix_anon_select_policies.sql'),

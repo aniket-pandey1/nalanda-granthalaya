@@ -18,6 +18,9 @@ export const LibrarySettingsSchema = z.object({
   reminder_days_before_due: z.number().int().min(0).max(14).default(2),
   currency: z.string().trim().min(3).max(5).default('INR'),
   upi_id: z.string().trim().max(120).default(''),
+  global_alert_banner: z.string().max(400).optional(),
+  staff_idle_timeout_mins: z.number().int().min(1).max(240).optional(),
+  eresource_click_stats: z.record(z.number()).optional(),
   updated_at: z.string().optional(),
 });
 

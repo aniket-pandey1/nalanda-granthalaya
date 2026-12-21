@@ -664,7 +664,49 @@ export function BookDetailModal({
                 >
                   Linked Art
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void import('../domain/phase11StandardsDomain.ts').then((m) =>
+                      triggerFileDownload(m.exportBookToEdmJsonLd(book), `${book.id.slice(0, 8)}.edm.jsonld`, 'application/ld+json')
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/70 px-2 py-1 text-[11px] font-semibold text-sky-950 hover:bg-sky-100"
+                >
+                  Europeana EDM
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void import('../domain/phase11StandardsDomain.ts').then((m) =>
+                      triggerFileDownload(
+                        m.exportArchivalToLidoXml({
+                          id: book.id,
+                          title: book.title,
+                          creator: book.authors[0] ?? 'Unknown',
+                          dateLabel: String(book.pub_year),
+                        }),
+                        `${book.id.slice(0, 8)}.lido.xml`,
+                        'application/xml'
+                      )
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/70 px-2 py-1 text-[11px] font-semibold text-sky-950 hover:bg-sky-100"
+                >
+                  LIDO v1.1
+                </button>
               </div>
+              {book.bookplate_donor && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-1.5 text-[11px] text-amber-950">
+                  <strong>Bookplate (MARC 541):</strong> Donated by {book.bookplate_donor}
+                  {book.bookplate_endowment ? ` · ${book.bookplate_endowment}` : ''}
+                </div>
+              )}
+              {book.is_challenged && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50/60 px-2.5 py-1.5 text-[11px] text-rose-950">
+                  <strong>Intellectual Freedom Context:</strong> {book.challenge_context || 'Preserved with academic reconsideration record.'}
+                </div>
+              )}
               {(() => {
                 const links = buildConsortiaLookupLinks(book.title, book.isbn_13);
                 return (

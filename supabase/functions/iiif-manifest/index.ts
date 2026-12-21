@@ -134,19 +134,47 @@ Deno.serve(async (req) => {
     };
   });
 
-  const manifest = {
-    '@context': 'http://iiif.io/api/presentation/3/context.json',
-    id: manifestId,
-    type: 'Manifest',
-    label: { en: [String(book.title ?? 'Nalanda Library Item')] },
-    metadata: [
-      { label: { en: ['Creators'] }, value: { en: [Array.isArray(book.authors) ? book.authors.join(', ') : ''] } },
-      { label: { en: ['Call Number'] }, value: { en: [String(book.call_number ?? '')] } },
-      { label: { en: ['ISBN-13'] }, value: { en: [String(book.isbn_13 ?? '')] } },
-    ],
-    rights: 'http://creativecommons.org/licenses/by/4.0/',
-    items,
-  };
+  const preziVersion = url.searchParams.get('version') === '4' ? '4' : '3';
+  const manifest = preziVersion === '4'
+    ? {
+        '@context': 'http://iiif.io/api/presentation/4/context.json',
+        id: manifestId,
+        type: 'Manifest',
+        label: { en: [String(book.title ?? 'Nalanda Library Item')] },
+        metadata: [
+          { label: { en: ['Creators'] }, value: { en: [Array.isArray(book.authors) ? book.authors.join(', ') : ''] } },
+          { label: { en: ['Call Number'] }, value: { en: [String(book.call_number ?? '')] } },
+          { label: { en: ['ISBN-13'] }, value: { en: [String(book.isbn_13 ?? '')] } },
+        ],
+        rights: 'http://creativecommons.org/licenses/by/4.0/',
+        items: [
+          ...items,
+          {
+            id: `${manifestId}#scene/1`,
+            type: 'Scene',
+            label: { en: [`3D Archival Binding Model — ${String(book.title ?? 'Volume')}`] },
+          },
+          {
+            id: `${manifestId}#timeline/1`,
+            type: 'Timeline',
+            label: { en: ['Audio Narration & SMIL Overlay Track'] },
+            duration: 180,
+          },
+        ],
+      }
+    : {
+        '@context': 'http://iiif.io/api/presentation/3/context.json',
+        id: manifestId,
+        type: 'Manifest',
+        label: { en: [String(book.title ?? 'Nalanda Library Item')] },
+        metadata: [
+          { label: { en: ['Creators'] }, value: { en: [Array.isArray(book.authors) ? book.authors.join(', ') : ''] } },
+          { label: { en: ['Call Number'] }, value: { en: [String(book.call_number ?? '')] } },
+          { label: { en: ['ISBN-13'] }, value: { en: [String(book.isbn_13 ?? '')] } },
+        ],
+        rights: 'http://creativecommons.org/licenses/by/4.0/',
+        items,
+      };
 
   return new Response(req.method === 'HEAD' ? null : JSON.stringify(manifest, null, 2), {
     status: 200,

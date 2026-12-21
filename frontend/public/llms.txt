@@ -11,11 +11,15 @@
 - **OPDS 1.2 Atom XML Feed**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/opds`
 - **OPDS 2.0 JSON Catalog (EPUB Accessibility 1.1)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/opds-v2`
 - **Library of Congress SRU 2.0 / CQL & ZeeRex Explain**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/sru?operation=explain`
-- **OAI-PMH 2.0 Metadata Harvester**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/oai-pmh?verb=Identify`
-- **IIIF Presentation API v3.0 Manifests**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-manifest`
+- **OAI-PMH 2.0 Metadata Harvester (Stateful `resumptionToken` Pagination)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/oai-pmh?verb=Identify`
+- **IIIF Presentation API v3.0 & v4.0 Pre-Alpha (`?version=4` `Scene`/`Timeline`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-manifest`
 - **IIIF Change Discovery API v1.0 (`OrderedCollection`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-change-discovery`
 - **IIIF Content Search API v2.0 (`AnnotationPage`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-content-search`
 - **IIIF Authorization Flow API v2.0 (`AuthProbeResult2`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/iiif-auth`
+- **Microsoft NLWeb Conversational Ask Endpoint (`/ask`)**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/nlweb?q=consensus`
+- **ActivityPub / Fediverse Actor & Outbox**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/activitypub`
+- **NISO Z39.88 OpenURL Link Resolver**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/openurl?rft.isbn=9781449373320`
+- **OPDS Authentication v1.0 Document**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/opds-auth`
 - **RFC 9264 FAIR Signposting Level 2**: `GET https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/signposting`
 - **NISO Z39.83 (`NCIP` v2.0 Bridge)**: `POST https://mlvmhcctpmxxqupsdtvn.supabase.co/functions/v1/ncip`
 

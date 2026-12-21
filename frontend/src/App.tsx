@@ -997,6 +997,11 @@ function AppContent() {
                   });
                   await refreshAll();
                 }}
+                globalAlertBanner={snapshot.library_settings.global_alert_banner ?? ''}
+                oralHistories={snapshot.oral_histories ?? []}
+                onTrackEresourceClick={(channel) => {
+                  void service.trackEresourceOutboundClick(channel);
+                }}
               />
             )}
 
@@ -1156,6 +1161,26 @@ function AppContent() {
                   }}
                   onRevokeProxyAuthorization={async (id) => {
                     await service.revokeProxyAuthorization(id);
+                    await refreshAll();
+                  }}
+                  onIssueVirtualCard={async () => {
+                    await service.issueVirtualLibraryCard();
+                    await refreshAll();
+                  }}
+                  onSaveNoticePrefs={async (prefs) => {
+                    await service.updatePatronNoticePreferences(prefs);
+                    await refreshAll();
+                  }}
+                  onPlaceBatchHoldGroup={async (bookIds) => {
+                    await service.placeBatchHoldGroup(bookIds);
+                    await refreshAll();
+                  }}
+                  onBookMemoryLab={async (input) => {
+                    await service.bookMemoryLabStation(input);
+                    await refreshAll();
+                  }}
+                  onRequestAltFormat={async (input) => {
+                    await service.requestAlternativeFormat(input);
                     await refreshAll();
                   }}
                 />
@@ -1514,6 +1539,40 @@ function AppContent() {
                     await service.updateArticleRequestStatus(id, status, scanUrl);
                     await refreshAll();
                   }}
+                  onFulfillBatchHold={async (reservationId) => {
+                    const count = await service.fulfillBatchHoldWinner(reservationId);
+                    await refreshAll();
+                    return count;
+                  }}
+                  onPseudonymizeLoans={async () => {
+                    const count = await service.pseudonymizeClosedLoans();
+                    await refreshAll();
+                    return count;
+                  }}
+                  onRecordIncident={async (input) => {
+                    await service.recordPatronIncident(input);
+                    await refreshAll();
+                  }}
+                  onSaveHandover={async (input) => {
+                    await service.saveShiftHandover(input);
+                    await refreshAll();
+                  }}
+                  onAdvanceTrain={async (id) => {
+                    await service.advancePreservationTrain(id);
+                    await refreshAll();
+                  }}
+                  onSaveBulkProfile={async (input) => {
+                    await service.saveBulkEditProfile(input);
+                    await refreshAll();
+                  }}
+                  onAdvanceRouting={async (id) => {
+                    await service.advanceSerialRoutingHolder(id);
+                    await refreshAll();
+                  }}
+                  onUpdateSettings={async (patch) => {
+                    await service.updateSettings(patch);
+                    await refreshAll();
+                  }}
                 />
               </Suspense>
             )}
@@ -1640,6 +1699,10 @@ function AppContent() {
                   }}
                   onReviewRepositoryItem={async (id, status) => {
                     await service.reviewRepositoryItem(id, status);
+                    await refreshAll();
+                  }}
+                  onUpdateRepositoryReviewDecision={async (id, status, reviewerName, reviewerNotes) => {
+                    await service.updateRepositoryReviewDecision(id, status, reviewerName, reviewerNotes);
                     await refreshAll();
                   }}
                   onSubmitIllRequest={async (input) => {

@@ -32,6 +32,9 @@ export const MemberSchema = z.object({
   makerspace_certifications: z.array(z.string()).optional(),
   reading_streak_days: z.number().int().nonnegative().optional(),
   last_logged_read_date: z.string().nullable().optional(),
+  virtual_card_code: z.string().nullable().optional(),
+  virtual_card_expires_at: z.string().nullable().optional(),
+  notice_preferences: z.record(z.unknown()).nullable().optional(),
   joined_at: z.string().min(10),
   updated_at: z.string().min(10).optional(),
 });

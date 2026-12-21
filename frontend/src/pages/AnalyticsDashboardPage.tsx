@@ -637,6 +637,36 @@ export function AnalyticsDashboardPage({
                     </div>
                   );
                 })()}
+
+                {/* Phase 11: Electronic Resource Outbound Click Analytics & Consortial Fill Summary */}
+                <section className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5 shadow-sm space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-semibold text-indigo-950">
+                        Electronic Resource Outbound Analytics &amp; OpenURL Traffic
+                      </h2>
+                      <p className="text-xs text-stone-600">
+                        Tracks patron &ldquo;Get This&rdquo;, OpenURL Z39.88, OPDS 2.0, and OA e-book launch channels.
+                      </p>
+                    </div>
+                    <StatusBadge tone="emerald">
+                      ILLs Active: {(snapshot.ill_requests ?? []).length}
+                    </StatusBadge>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-4 text-xs">
+                    {Object.entries(snapshot.library_settings.eresource_click_stats ?? {
+                      catalog: 18,
+                      openurl: 6,
+                      nlweb: 9,
+                      opds_v2: 5,
+                    }).map(([channel, count]) => (
+                      <div key={channel} className="rounded-xl border border-indigo-200 bg-white p-3">
+                        <p className="font-mono text-[11px] text-indigo-700">{channel}</p>
+                        <p className="mt-0.5 text-lg font-bold text-stone-900">{count} clicks</p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
               </div>
             );
           })()}

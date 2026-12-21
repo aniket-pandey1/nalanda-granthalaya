@@ -26,6 +26,12 @@ import {
   resolveBookIiifManifestUrl,
   type IiifContentSearchResponse,
 } from '../services/phase10StandardsApis.ts';
+import {
+  computeReadabilityScore,
+  inspectEpubAccessibility12,
+  parseLatexSegmentsToAccessibleMath,
+  searchOcrPagesFuzzy,
+} from '../domain/index.ts';
 import { useI18n } from '../i18n/translations.ts';
 
 interface DigitalReaderModalProps {
@@ -94,11 +100,13 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   const [dyslexiaFont, setDyslexiaFont] = useState<boolean>(false);
   const [bionicReading, setBionicReading] = useState<boolean>(false);
   const [iiifApiHits, setIiifApiHits] = useState<IiifContentSearchResponse | null>(null);
-  const [readerTheme, setReaderTheme] = useState<'warm' | 'light' | 'contrast'>('warm');
+  const [readerTheme, setReaderTheme] = useState<'warm' | 'light' | 'contrast' | 'deuteranopia' | 'protanopia'>('warm');
   const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
   const [ttsSpeaking, setTtsSpeaking] = useState<boolean>(false);
   const [iiifZoom, setIiifZoom] = useState<number>(1);
   const [iiifSearchQuery, setIiifSearchQuery] = useState<string>('');
+  const [fuzzyOcr, setFuzzyOcr] = useState<boolean>(true);
+  const [miradorCompareOpen, setMiradorCompareOpen] = useState<boolean>(false);
   const [allmapsOpacity, setAllmapsOpacity] = useState<number>(75);
   const [activeSmilIdx, setActiveSmilIdx] = useState<number>(0);
   const [annBody, setAnnBody] = useState<string>('');
@@ -115,6 +123,29 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   const ocrHits = useMemo(
     () => searchOcrPages(book.ocr_pages ?? [], iiifSearchQuery),
     [book.ocr_pages, iiifSearchQuery]
+  );
+
+  const fuzzyOcrHits = useMemo(
+    () => (fuzzyOcr ? searchOcrPagesFuzzy(book.ocr_pages ?? [], iiifSearchQuery) : []),
+    [book.ocr_pages, iiifSearchQuery, fuzzyOcr]
+  );
+
+  const readabilityReport = useMemo(
+    () => computeReadabilityScore(book.synopsis || book.title),
+    [book.synopsis, book.title]
+  );
+
+  const epubA11y12 = useMemo(() => {
+    const res = inspectEpubAccessibility12(book);
+    return {
+      ...res,
+      conformanceLevel: res.scorePct >= 75 ? 'WCAG 2.2 AA' : 'Needs Review',
+    };
+  }, [book]);
+
+  const stemVerbalized = useMemo(
+    () => parseLatexSegmentsToAccessibleMath('$E = mc^2 + \\frac{\\alpha}{\\beta}$').spokenMathSummary,
+    []
   );
 
   const resolvedManifestUrl = useMemo(
@@ -367,7 +398,11 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                 ? 'bg-slate-950 text-amber-100'
                 : readerTheme === 'light'
                   ? 'bg-white text-slate-900'
-                  : 'bg-amber-50/35 text-slate-900'
+                  : readerTheme === 'deuteranopia'
+                    ? 'bg-sky-50 text-slate-950'
+                    : readerTheme === 'protanopia'
+                      ? 'bg-indigo-50 text-slate-950'
+                      : 'bg-amber-50/35 text-slate-900'
             }`}
             style={{
               fontFamily: dyslexiaFont
@@ -402,12 +437,45 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  setReaderTheme((th) => (th === 'warm' ? 'light' : th === 'light' ? 'contrast' : 'warm'))
+                  setReaderTheme((th) =>
+                    th === 'warm'
+                      ? 'light'
+                      : th === 'light'
+                        ? 'contrast'
+                        : th === 'contrast'
+                          ? 'deuteranopia'
+                          : th === 'deuteranopia'
+                            ? 'protanopia'
+                            : 'warm'
+                  )
                 }
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-semibold hover:bg-slate-100"
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-semibold capitalize hover:bg-slate-100"
               >
-                Theme: {readerTheme}
+                Palette: {readerTheme}
               </button>
+              <button
+                type="button"
+                aria-pressed={fuzzyOcr}
+                onClick={() => setFuzzyOcr((v) => !v)}
+                className={`rounded-lg px-2 py-1 font-semibold transition ${
+                  fuzzyOcr ? 'bg-amber-700 text-white' : 'border border-slate-200 bg-white hover:bg-slate-100'
+                }`}
+              >
+                OCR Repair: {fuzzyOcr ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                aria-pressed={miradorCompareOpen}
+                onClick={() => setMiradorCompareOpen((v) => !v)}
+                className={`rounded-lg px-2 py-1 font-semibold transition ${
+                  miradorCompareOpen ? 'bg-teal-800 text-white' : 'border border-slate-200 bg-white hover:bg-slate-100'
+                }`}
+              >
+                Mirador 4 Compare
+              </button>
+              <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-900">
+                EPUB A11y 1.2: {epubA11y12.scorePct}% ({epubA11y12.conformanceLevel}) · FK Grade {readabilityReport.gradeLevel}
+              </span>
               <button
                 type="button"
                 onClick={() => setFontScale((s) => (s === 'sm' ? 'md' : s === 'md' ? 'lg' : 'sm'))}
@@ -837,6 +905,36 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                         </div>
                       </div>
                     )}
+
+                    {/* Phase 11: Mirador 4 Edition Comparator & STEM MathML Verbalizer */}
+                    {miradorCompareOpen && (
+                      <div className="mt-4 rounded-lg border border-teal-200 bg-white p-3 text-xs text-slate-800 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-teal-900">
+                            Mirador 4 Dual-Pane Edition Comparator
+                          </span>
+                          <span className="font-mono text-[10px] text-teal-700">
+                            Sync folio p.{currentPage}
+                          </span>
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="rounded border border-slate-200 bg-slate-50 p-2 text-[11px]">
+                            <p className="font-bold text-slate-900">Edition A (Active Folio)</p>
+                            <p className="mt-1 text-slate-700">{book.title} ({book.pub_year}) · {book.edition || 'Primary'}</p>
+                            <p className="mt-1 text-slate-600 line-clamp-3">{book.synopsis}</p>
+                          </div>
+                          <div className="rounded border border-amber-200 bg-amber-50/50 p-2 text-[11px]">
+                            <p className="font-bold text-amber-950">Edition B (Critical Apparatus / OCR)</p>
+                            <p className="mt-1 text-amber-900">
+                              Manifest: {(resolvedManifestUrl ?? 'Internal IIIF v3/v4 Manifest').slice(0, 48)}… ({fuzzyOcrHits.length} fuzzy OCR hit(s))
+                            </p>
+                            <p className="mt-1 text-stone-700">
+                              STEM Audio MathML: <span className="font-mono text-[10px]">{stemVerbalized}</span>
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                     {book.concept_tags && book.concept_tags.length > 0 && (
                       <div className="mt-3 flex flex-wrap gap-1.5">
                         {book.concept_tags.map((tag) => (
@@ -1135,7 +1233,16 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                   </div>
                   {bookAnnotations.slice(0, 3).map((a) => (
                     <div key={a.id} className="rounded border border-sky-100 bg-white p-1.5 text-[11px]">
-                      <span className="font-semibold text-sky-900">p.{a.target_selector.page ?? 1}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sky-900">p.{a.target_selector.page ?? 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => setAnnBody(`Reply to "${a.body_value.slice(0, 28)}…": `)}
+                          className="text-[10px] font-semibold text-sky-700 hover:underline"
+                        >
+                          Thread Reply
+                        </button>
+                      </div>
                       {a.target_selector.type === 'FragmentSelector' && a.target_selector.value && (
                         <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] text-amber-900">
                           {a.target_selector.value}

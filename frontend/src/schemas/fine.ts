@@ -16,6 +16,7 @@ export const FineSchema = z.object({
   notes: z.string().default(''),
   upi_reference: z.string().optional(),
   upi_submitted_at: z.string().nullable().optional(),
+  is_nonrefundable: z.boolean().optional(),
 });
 
 export type FineStatus = z.infer<typeof FineStatusSchema>;

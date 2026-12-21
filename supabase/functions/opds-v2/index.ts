@@ -103,6 +103,19 @@ Deno.serve(async (req) => {
             ? String(b.digital_url)
             : `https://aniket-pandey1.github.io/nalanda-granthalaya/#book/${b.id}`,
           type: hasDigital ? 'application/epub+zip' : 'text/html',
+          ...(b.is_cdl_restricted
+            ? {
+                properties: {
+                  authenticate: `${supabaseUrl}/functions/v1/opds-auth`,
+                  indirectAcquisition: [
+                    {
+                      type: 'application/vnd.readium.lcp.license.v1.0+json',
+                      child: [{ type: 'application/epub+zip' }],
+                    },
+                  ],
+                },
+              }
+            : {}),
         },
       ],
       images: b.cover_url

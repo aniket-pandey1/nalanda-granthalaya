@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BookOpen,
@@ -39,6 +39,12 @@ import {
   buildRoCrate13JsonLd,
 } from '../services/fairAndArchiveApis.ts';
 import { evaluateFairMaturityScore } from '../domain/phase8Governance.ts';
+
+const Phase11ScholarlyToolsPanel = lazy(() =>
+  import('../components/Phase11ScholarlyToolsPanel.tsx').then((m) => ({
+    default: m.Phase11ScholarlyToolsPanel,
+  }))
+);
 import { diffRepositoryRevisions } from '../domain/phase9Governance.ts';
 import {
   buildDataCite45Xml,
@@ -146,6 +152,12 @@ interface AcademicCommonsPageProps {
     openAlexWorkId?: string;
   }) => Promise<void>;
   onReviewRepositoryItem: (itemId: string, status: 'Published' | 'Rejected') => Promise<void>;
+  onUpdateRepositoryReviewDecision?: (
+    id: string,
+    status: NonNullable<import('../schemas/index.ts').RepositoryItem['peer_review_status']>,
+    reviewerName: string,
+    reviewerNotes: string
+  ) => Promise<void>;
   onSubmitIllRequest: (input: {
     partnerLibrary: string;
     direction: 'IntraBranchTransit' | 'ExternalILL';
@@ -176,6 +188,7 @@ export function AcademicCommonsPage({
   onTombstoneRepositoryItem,
   onSubmitRepositoryItem,
   onReviewRepositoryItem,
+  onUpdateRepositoryReviewDecision,
   onSubmitIllRequest,
   onUpdateIllStatus,
   onOpenAuth,
@@ -1877,6 +1890,20 @@ export function AcademicCommonsPage({
           </section>
         </div>
       )}
+
+      <Suspense fallback={<div className="h-24 animate-pulse rounded-2xl border border-stone-200 bg-white" />}>
+        <Phase11ScholarlyToolsPanel
+          currentMember={currentMember}
+          repositoryItems={snapshot.repository_items ?? []}
+          courses={snapshot.courses ?? []}
+          reserveItems={snapshot.course_reserve_items ?? []}
+          onReviewDecision={async (id, status, reviewerName, reviewerNotes) => {
+            if (onUpdateRepositoryReviewDecision) {
+              await onUpdateRepositoryReviewDecision(id, status, reviewerName, reviewerNotes);
+            }
+          }}
+        />
+      </Suspense>
     </div>
   );
 }

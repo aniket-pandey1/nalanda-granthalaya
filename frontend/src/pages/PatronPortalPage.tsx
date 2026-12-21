@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Bell,
@@ -65,6 +65,12 @@ import {
   notifyBrowserIfOptedIn,
 } from '../services/calendarExport.ts';
 import { UI_LANGUAGE_OPTIONS, useI18n } from '../i18n/translations.ts';
+
+const Phase11PatronServicesPanel = lazy(() =>
+  import('../components/Phase11PatronServicesPanel.tsx').then((m) => ({
+    default: m.Phase11PatronServicesPanel,
+  }))
+);
 
 interface PatronPortalPageProps {
   snapshot: LibrarySnapshot;
@@ -141,6 +147,14 @@ interface PatronPortalPageProps {
     expiresAt: string;
   }) => Promise<unknown>;
   onRevokeProxyAuthorization?: (id: string) => Promise<unknown>;
+  onIssueVirtualCard?: () => Promise<unknown>;
+  onSaveNoticePrefs?: (prefs: Record<string, unknown>) => Promise<void>;
+  onPlaceBatchHoldGroup?: (bookIds: string[]) => Promise<unknown>;
+  onBookMemoryLab?: (input: Omit<import('../schemas/index.ts').DiyMemoryLabBooking, 'id' | 'member_id' | 'member_name' | 'status' | 'created_at'>) => Promise<unknown>;
+  onRequestAltFormat?: (input: {
+    bookId: string;
+    requestedFormat: import('../schemas/index.ts').AlternativeFormatRequest['requested_format'];
+  }) => Promise<unknown>;
 }
 
 const SHELF_META: Record<ReadingShelf, string> = {
@@ -179,6 +193,11 @@ export function PatronPortalPage({
   onUpdateLoanClaimStatus,
   onCreateProxyAuthorization,
   onRevokeProxyAuthorization,
+  onIssueVirtualCard,
+  onSaveNoticePrefs,
+  onPlaceBatchHoldGroup,
+  onBookMemoryLab,
+  onRequestAltFormat,
 }: PatronPortalPageProps) {
   const [proxyNameDraft, setProxyNameDraft] = useState('');
   const [proxyMemberIdDraft, setProxyMemberIdDraft] = useState('');
@@ -2570,6 +2589,35 @@ export function PatronPortalPage({
           </div>
         </div>
       )}
+      <Suspense fallback={<div className="h-24 animate-pulse rounded-2xl border border-stone-200 bg-white" />}>
+        <Phase11PatronServicesPanel
+          currentMember={currentMember}
+          books={snapshot.books}
+          loans={snapshot.loans}
+          reservations={snapshot.reservations}
+          studySpaces={snapshot.study_spaces}
+          equipmentItems={snapshot.equipment_items ?? []}
+          equipmentBundles={snapshot.equipment_bundles ?? []}
+          memoryLabBookings={snapshot.diy_memory_lab_bookings ?? []}
+          altFormatRequests={snapshot.alternative_format_requests ?? []}
+          onIssueVirtualCard={async () => {
+            if (onIssueVirtualCard) await onIssueVirtualCard();
+          }}
+          onSaveNoticePrefs={async (prefs) => {
+            if (onSaveNoticePrefs) await onSaveNoticePrefs(prefs);
+          }}
+          onPlaceBatchHoldGroup={async (bookIds) => {
+            if (onPlaceBatchHoldGroup) await onPlaceBatchHoldGroup(bookIds);
+          }}
+          onBookMemoryLab={async (input) => {
+            if (onBookMemoryLab) await onBookMemoryLab(input);
+          }}
+          onRequestAltFormat={async (input) => {
+            if (onRequestAltFormat) await onRequestAltFormat(input);
+          }}
+        />
+      </Suspense>
+
       {readerBook && (
         <DigitalReaderModal
           book={readerBook}

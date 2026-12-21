@@ -14,3 +14,6 @@ export * from './phase7Discovery.ts';
 export * from './phase8Governance.ts';
 export * from './phase9Governance.ts';
 export * from './phase10Governance.ts';
+export * from './phase11CirculationDomain.ts';
+export * from './phase11StandardsDomain.ts';
+export * from './phase11DiscoveryAiDomain.ts';

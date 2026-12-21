@@ -195,8 +195,19 @@ Deno.serve(async (req) => {
     });
   }
 
+  const resumptionToken = reqUrl.searchParams.get('resumptionToken') ?? '';
+  const pageSize = 25;
+  const startOffset = resumptionToken && /^offset:(\d+)$/.test(resumptionToken)
+    ? Number(resumptionToken.split(':')[1] ?? 0)
+    : 0;
+  const pagedItems = items.slice(startOffset, startOffset + pageSize);
+  const nextOffset = startOffset + pageSize < items.length ? startOffset + pageSize : null;
+  const tokenXml = nextOffset !== null
+    ? `    <resumptionToken completeListSize="${items.length}" cursor="${startOffset}">offset:${nextOffset}</resumptionToken>`
+    : `    <resumptionToken completeListSize="${items.length}" cursor="${startOffset}"/>`;
+
   if (verb === 'ListIdentifiers') {
-    const headersXml = items
+    const headersXml = pagedItems
       .map(
         (i) =>
           `    <header><identifier>${escXml(i.id)}</identifier><datestamp>${escXml(
@@ -205,13 +216,13 @@ Deno.serve(async (req) => {
       )
       .join('\n');
     return new Response(
-      wrapOaiPmh(baseUrl, verb, `  <ListIdentifiers>\n${headersXml}\n  </ListIdentifiers>`),
+      wrapOaiPmh(baseUrl, verb, `  <ListIdentifiers>\n${headersXml}\n${tokenXml}\n  </ListIdentifiers>`),
       { headers: { ...CORS_HEADERS, 'Content-Type': 'text/xml; charset=utf-8' } }
     );
   }
 
-  const recordsXml = items.map(renderOaiRecord).join('\n');
-  return new Response(wrapOaiPmh(baseUrl, 'ListRecords', `  <ListRecords>\n${recordsXml}\n  </ListRecords>`), {
+  const recordsXml = pagedItems.map(renderOaiRecord).join('\n');
+  return new Response(wrapOaiPmh(baseUrl, 'ListRecords', `  <ListRecords>\n${recordsXml}\n${tokenXml}\n  </ListRecords>`), {
     headers: { ...CORS_HEADERS, 'Content-Type': 'text/xml; charset=utf-8' },
   });
 

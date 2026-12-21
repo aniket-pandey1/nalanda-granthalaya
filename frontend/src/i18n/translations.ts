@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-export type UiLanguage = 'en' | 'hi' | 'mr' | 'bn' | 'ta';
+export type UiLanguage = 'en' | 'hi' | 'mr' | 'bn' | 'ta' | 'te' | 'gu' | 'ml';
 
 const UI_LANG_STORAGE_KEY = 'nalanda_ui_lang_v1';
 
@@ -10,6 +10,9 @@ export const UI_LANGUAGE_OPTIONS: Array<{ code: UiLanguage; label: string; nativ
   { code: 'mr', label: 'Marathi', native: 'मराठी' },
   { code: 'bn', label: 'Bengali', native: 'বাংলা' },
   { code: 'ta', label: 'Tamil', native: 'தமிழ்' },
+  { code: 'te', label: 'Telugu', native: 'తెలుగు' },
+  { code: 'gu', label: 'Gujarati', native: 'ગુજરાતી' },
+  { code: 'ml', label: 'Malayalam', native: 'മലയാളം' },
 ];
 
 const EN_DICTIONARY = {
@@ -248,6 +251,45 @@ const DICTIONARY: Record<UiLanguage, Partial<Record<TranslationKey, string>>> = 
     searchPlaceholder: 'தலைப்பு, ஆசிரியர், ISBN அல்லது தலைப்பு மூலம் தேடுங்கள்…',
     recommendedForYou: 'உங்களுக்கான பரிந்துரைகள்',
   },
+  te: {
+    brandTitle: 'నలంద గ్రంథాలయం',
+    brandTagline: 'ప్రజా గ్రంథాలయం & డిజిటల్ పఠన కేంద్రం',
+    navCatalog: 'పుస్తక జాబితా',
+    navPatron: 'నా గ్రంథాలయం',
+    navCommunity: 'అధ్యయన గదులు',
+    navKiosk: 'స్వీయ-సేవా కియోస్క్',
+    navAcademic: 'విద్యా పరిశోధన',
+    navDesk: 'గ్రంథపాలకుని డెస్క్',
+    navAnalytics: 'విశ్లేషణ',
+    searchPlaceholder: 'పుస్తకం, రచయిత లేదా ISBN ద్వారా శోధించండి…',
+    recommendedForYou: 'మీ కోసం సిఫార్సులు',
+  },
+  gu: {
+    brandTitle: 'નાલંદા ગ્રંથાલય',
+    brandTagline: 'સાર્વજનિક પુસ્તકાલય અને ડિજિટલ વાંચન કેન્દ્ર',
+    navCatalog: 'પુસ્તક સૂચિ',
+    navPatron: 'મારું પુસ્તકાલય',
+    navCommunity: 'અભ્યાસ કક્ષ અને ક્લબ',
+    navKiosk: 'સ્વ-સેવા કિઓસ્ક',
+    navAcademic: 'શૈક્ષણિક ભંડાર',
+    navDesk: 'ગ્રંથપાલ ડેસ્ક',
+    navAnalytics: 'વિશ્લેષણ',
+    searchPlaceholder: 'પુસ્તક, લેખક અથવા ISBN દ્વારા શોધો…',
+    recommendedForYou: 'તમારા માટે ભલામણો',
+  },
+  ml: {
+    brandTitle: 'നളന്ദ ഗ്രന്ഥാലയം',
+    brandTagline: 'പൊതു ലൈബ്രറിയും ഡിജിറ്റൽ വായനശാലയും',
+    navCatalog: 'പുസ്തകപ്പട്ടിക',
+    navPatron: 'എന്റെ ലൈബ്രറി',
+    navCommunity: 'വായനാമുറികൾ',
+    navKiosk: 'സെൽഫ്-കിയോസ്ക്',
+    navAcademic: 'അക്കാദമിക് ശേഖരം',
+    navDesk: 'ലൈബ്രേറിയൻ ഡെസ്ക്',
+    navAnalytics: 'വിശകലനം',
+    searchPlaceholder: 'പുസ്തകം, രചയിതാവ് അല്ലെങ്കിൽ ISBN തിരയുക…',
+    recommendedForYou: 'നിങ്ങൾക്കുള്ള ശുപാർശകൾ',
+  },
 };
 
 interface I18nContextValue {
@@ -274,7 +316,17 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lang, setLangState] = useState<UiLanguage>(() => {
     try {
       const saved = window.localStorage.getItem(UI_LANG_STORAGE_KEY);
-      if (saved === 'hi' || saved === 'mr' || saved === 'bn' || saved === 'ta') return saved;
+      if (
+        saved === 'hi' ||
+        saved === 'mr' ||
+        saved === 'bn' ||
+        saved === 'ta' ||
+        saved === 'te' ||
+        saved === 'gu' ||
+        saved === 'ml'
+      ) {
+        return saved;
+      }
       return 'en';
     } catch {
       return 'en';

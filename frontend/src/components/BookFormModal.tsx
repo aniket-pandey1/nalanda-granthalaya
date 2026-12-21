@@ -33,6 +33,7 @@ import {
   extractStructuredMetadataFromText,
   type MoleExtractedBookMetadata,
 } from '../domain/phase9Governance.ts';
+import { enrichModernMarcRecord } from '../domain/index.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import type { InitialCopiesSpec } from '../services/libraryService.ts';
 
@@ -105,6 +106,13 @@ export function BookFormModal({
   const [workGroupId, setWorkGroupId] = useState('');
   const [culturalProtocol, setCulturalProtocol] = useState<'Open' | 'CommunityOnly' | 'ElderApprovalRequired' | 'SeasonalRestriction'>('Open');
   const [isCdlRestricted, setIsCdlRestricted] = useState(false);
+  const [shelvingHoldPolicy, setShelvingHoldPolicy] = useState<'Allow' | 'ReferenceBlocked' | 'StaffOnly'>('Allow');
+  const [hardDueDate, setHardDueDate] = useState('');
+  const [bookplateDonor, setBookplateDonor] = useState('');
+  const [bookplateEndowment, setBookplateEndowment] = useState('');
+  const [openAireGrantId, setOpenAireGrantId] = useState('');
+  const [isChallenged, setIsChallenged] = useState(false);
+  const [challengeContext, setChallengeContext] = useState('');
   const [marcXmlDraft, setMarcXmlDraft] = useState('');
 
   // Initial physical copy stock (only when creating a new title)
@@ -163,6 +171,13 @@ export function BookFormModal({
       setWorkGroupId(initialBook.work_group_id ?? '');
       setCulturalProtocol(initialBook.cultural_protocol ?? 'Open');
       setIsCdlRestricted(Boolean(initialBook.is_cdl_restricted));
+      setShelvingHoldPolicy(initialBook.shelving_hold_policy ?? 'Allow');
+      setHardDueDate(initialBook.hard_due_date ?? '');
+      setBookplateDonor(initialBook.bookplate_donor ?? '');
+      setBookplateEndowment(initialBook.bookplate_endowment ?? '');
+      setOpenAireGrantId(initialBook.openaire_grant_id ?? '');
+      setIsChallenged(Boolean(initialBook.is_challenged));
+      setChallengeContext(initialBook.challenge_context ?? '');
       setInitialCopyCount(0);
     } else {
       setIsbnQuery(initialPrefill?.isbn_13 ?? initialPrefill?.isbn_10 ?? '');
@@ -196,6 +211,13 @@ export function BookFormModal({
       setWorkGroupId('');
       setCulturalProtocol('Open');
       setIsCdlRestricted(false);
+      setShelvingHoldPolicy('Allow');
+      setHardDueDate('');
+      setBookplateDonor('');
+      setBookplateEndowment('');
+      setOpenAireGrantId('');
+      setIsChallenged(false);
+      setChallengeContext('');
       setInitialCopyCount(1);
       setInitialShelfLocation('Floor 1 · General · A1');
       setInitialBranch('Main Granthalaya');
@@ -363,6 +385,13 @@ export function BookFormModal({
       work_group_id: workGroupId.trim() || null,
       cultural_protocol: culturalProtocol,
       is_cdl_restricted: isCdlRestricted,
+      shelving_hold_policy: shelvingHoldPolicy,
+      hard_due_date: hardDueDate.trim() || null,
+      bookplate_donor: bookplateDonor.trim(),
+      bookplate_endowment: bookplateEndowment.trim(),
+      openaire_grant_id: openAireGrantId.trim(),
+      is_challenged: isChallenged,
+      challenge_context: challengeContext.trim(),
       created_at: initialBook?.created_at ?? new Date().toISOString(),
     };
 
@@ -416,6 +445,35 @@ export function BookFormModal({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Phase 11: Fast-Add Cataloging Templates */}
+        {!initialBook && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-[11px]">
+            <span className="font-bold text-emerald-950">Fast-Add Templates:</span>
+            {[
+              { label: 'Thesis / ETD', format: 'Ebook' as BookFormat, genres: 'Thesis, Computer Science', lang: 'English', policy: 'Allow' as const, cdl: false },
+              { label: 'Course Packet', format: 'Paperback' as BookFormat, genres: 'Curriculum, Reference', lang: 'English', policy: 'ReferenceBlocked' as const, cdl: true },
+              { label: 'Sanskrit Manuscript', format: 'Reference' as BookFormat, genres: 'Sanskrit Literature, Classics', lang: 'Sanskrit', policy: 'StaffOnly' as const, cdl: false },
+              { label: 'Audio / DAISY Kit', format: 'Audiobook' as BookFormat, genres: 'Accessibility, Spoken Word', lang: 'Hindi', policy: 'Allow' as const, cdl: false },
+            ].map((tpl) => (
+              <button
+                key={tpl.label}
+                type="button"
+                onClick={() => {
+                  setFormat(tpl.format);
+                  setGenresText(tpl.genres);
+                  setLanguage(tpl.lang);
+                  setShelvingHoldPolicy(tpl.policy);
+                  setIsCdlRestricted(tpl.cdl);
+                  setLookupSourceNote(`Applied Fast-Add Cataloging Template: ${tpl.label}`);
+                }}
+                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-semibold text-emerald-900 hover:bg-emerald-100"
+              >
+                {tpl.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Dual-Source Metadata Lookup (ISBN / Scan Barcode / Title & Author Search) */}
         <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3">
@@ -661,6 +719,21 @@ export function BookFormModal({
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {(title.trim() || genresText.trim()) && (
+            <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-2 text-[11px] text-indigo-950">
+              <span className="font-bold">Modern MARC $0/$1 &amp; Homosaurus/FAST URI Preview:</span>{' '}
+              {(() => {
+                const marc = enrichModernMarcRecord({
+                  title: title.trim() || 'Catalog Title',
+                  authors: authorsText.split(',').map((s) => s.trim()).filter(Boolean),
+                  genres: genresText.split(',').map((s) => s.trim()).filter(Boolean),
+                  synopsis,
+                } as Book);
+                return `${marc.fastHeadings.join(', ') || 'FAST Linked'} · ${marc.authorityUris[0] ?? 'https://id.loc.gov'}`;
+              })()}
             </div>
           )}
 
@@ -1084,6 +1157,92 @@ export function BookFormModal({
               </div>
             </div>
           )}
+
+          {/* Phase 11: Shelving-Location Hold Policy, Term Due Date, Donor Bookplate, OpenAIRE & Challenged Context */}
+          <div className="sm:col-span-2 grid gap-2 sm:grid-cols-3 rounded-lg border border-sky-200 bg-sky-50/40 p-3 text-xs">
+            <div>
+              <label htmlFor="shelving-hold-policy" className="block font-semibold text-sky-950">
+                Shelving-Location Hold Policy
+              </label>
+              <select
+                id="shelving-hold-policy"
+                value={shelvingHoldPolicy}
+                onChange={(e) => setShelvingHoldPolicy(e.target.value as 'Allow' | 'ReferenceBlocked' | 'StaffOnly')}
+                className="mt-1 w-full rounded-lg border border-sky-300 bg-white px-2 py-1.5 text-xs"
+              >
+                <option value="Allow">Allow Patron Holds</option>
+                <option value="ReferenceBlocked">Reference Blocked</option>
+                <option value="StaffOnly">Staff Desk Mediation</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="hard-due-date" className="block font-semibold text-sky-950">
+                Hard Term-End Due Date
+              </label>
+              <input
+                id="hard-due-date"
+                type="date"
+                value={hardDueDate}
+                onChange={(e) => setHardDueDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-sky-300 bg-white px-2 py-1.5 text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="openaire-grant" className="block font-semibold text-sky-950">
+                OpenAIRE Grant ID
+              </label>
+              <input
+                id="openaire-grant"
+                value={openAireGrantId}
+                onChange={(e) => setOpenAireGrantId(e.target.value)}
+                placeholder="e.g. DST-SERB-2026-884"
+                className="mt-1 w-full rounded-lg border border-sky-300 bg-white px-2 py-1.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="bookplate-donor" className="block font-semibold text-sky-950">
+                MARC 541 Donor Bookplate
+              </label>
+              <input
+                id="bookplate-donor"
+                value={bookplateDonor}
+                onChange={(e) => setBookplateDonor(e.target.value)}
+                placeholder="Donor name"
+                className="mt-1 w-full rounded-lg border border-sky-300 bg-white px-2 py-1.5 text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="bookplate-endowment" className="block font-semibold text-sky-950">
+                Endowment Fund
+              </label>
+              <input
+                id="bookplate-endowment"
+                value={bookplateEndowment}
+                onChange={(e) => setBookplateEndowment(e.target.value)}
+                placeholder="e.g. Alumni Heritage Fund"
+                className="mt-1 w-full rounded-lg border border-sky-300 bg-white px-2 py-1.5 text-xs"
+              />
+            </div>
+            <div className="flex flex-col justify-end">
+              <label className="inline-flex items-center gap-1.5 font-semibold text-sky-950">
+                <input
+                  type="checkbox"
+                  checked={isChallenged}
+                  onChange={(e) => setIsChallenged(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-sky-300"
+                />
+                Intellectual Freedom Context Badge
+              </label>
+              {isChallenged && (
+                <input
+                  value={challengeContext}
+                  onChange={(e) => setChallengeContext(e.target.value)}
+                  placeholder="Librarian historical context note..."
+                  className="mt-1 w-full rounded border border-sky-300 bg-white px-2 py-1 text-[11px]"
+                />
+              )}
+            </div>
+          </div>
 
           {initialBook && (
             <div className="sm:col-span-2 grid gap-2 sm:grid-cols-2 items-center rounded-lg border border-amber-200 bg-amber-50/40 p-2.5 text-xs">

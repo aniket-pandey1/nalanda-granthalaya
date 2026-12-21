@@ -76,6 +76,12 @@ const Phase46OperationsWorkbench = lazy(() =>
   }))
 );
 
+const Phase11OperationsConsole = lazy(() =>
+  import('../components/Phase11OperationsConsole.tsx').then((m) => ({
+    default: m.Phase11OperationsConsole,
+  }))
+);
+
 interface LibrarianAdminPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
@@ -356,6 +362,20 @@ interface LibrarianAdminPageProps {
     status: import('../schemas/index.ts').ArticleRequest['status'],
     scanUrl?: string
   ) => Promise<unknown>;
+  onFulfillBatchHold?: (reservationId: string) => Promise<number>;
+  onPseudonymizeLoans?: () => Promise<number>;
+  onRecordIncident?: (
+    input: Omit<import('../schemas/index.ts').PatronIncident, 'id' | 'reported_by' | 'created_at'>
+  ) => Promise<void>;
+  onSaveHandover?: (
+    input: Omit<import('../schemas/index.ts').ShiftHandover, 'id' | 'staff_name' | 'created_at'>
+  ) => Promise<void>;
+  onAdvanceTrain?: (id: string) => Promise<void>;
+  onSaveBulkProfile?: (
+    input: Omit<import('../schemas/index.ts').BulkEditProfile, 'id' | 'last_run_at' | 'created_at'>
+  ) => Promise<void>;
+  onAdvanceRouting?: (id: string) => Promise<void>;
+  onUpdateSettings?: (patch: Partial<import('../schemas/index.ts').LibrarySettings>) => Promise<void>;
 }
 
 export function LibrarianAdminPage({
@@ -427,6 +447,14 @@ export function LibrarianAdminPage({
   onRecordConservationTreatment,
   onLogLinkRotAudit,
   onUpdateArticleRequestStatus,
+  onFulfillBatchHold,
+  onPseudonymizeLoans,
+  onRecordIncident,
+  onSaveHandover,
+  onAdvanceTrain,
+  onSaveBulkProfile,
+  onAdvanceRouting,
+  onUpdateSettings,
 }: LibrarianAdminPageProps) {
   const [posFloatDraft, setPosFloatDraft] = useState('1000');
   const [posCountDraft, setPosCountDraft] = useState('1250');
@@ -438,6 +466,7 @@ export function LibrarianAdminPage({
     | 'inventory'
     | 'ops'
     | 'standards'
+    | 'phase11'
     | 'claims'
     | 'suggestions'
     | 'donations'
@@ -711,6 +740,7 @@ export function LibrarianAdminPage({
               ['inventory', l('Catalog & Copies', 'कैटलॉग व प्रतियाँ'), Layers],
               ['ops', t('acquisitionsHeading'), Sparkles],
               ['standards', l('ERM · PREMIS · Consortia', 'ईआरएम · प्रिमिस · कंसोर्टिया'), Sparkles],
+              ['phase11', l('Global Federation & Safety', 'ग्लोबल फेडरेशन व सुरक्षा'), ShieldAlert],
               ['claims', t('conditionClaimsTab'), FileWarning],
               ['suggestions', l('Book Requests', 'पुस्तक सुझाव'), Lightbulb],
               ['donations', l('Donations', 'पुस्तक दान'), Gift],
@@ -848,6 +878,48 @@ export function LibrarianAdminPage({
             onUpdateReadingRoomCallStatus={onUpdateReadingRoomCallStatus}
             onRecordConservationTreatment={onRecordConservationTreatment}
             onLogLinkRotAudit={onLogLinkRotAudit}
+          />
+        </Suspense>
+      )}
+
+      {subTab === 'phase11' && (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-stone-500">Loading Phase 11 Operations Console…</div>}>
+          <Phase11OperationsConsole
+            books={snapshot.books}
+            loans={snapshot.loans}
+            reservations={snapshot.reservations}
+            donations={snapshot.book_donations}
+            illRequests={snapshot.ill_requests ?? []}
+            oralHistories={snapshot.oral_histories ?? []}
+            serialSubs={snapshot.serial_subscriptions ?? []}
+            kbartHoldings={snapshot.kbart_holdings ?? []}
+            counterReports={snapshot.counter_usage_reports ?? []}
+            settings={snapshot.library_settings}
+            incidents={snapshot.patron_incidents ?? []}
+            handovers={snapshot.shift_handovers ?? []}
+            routingLists={snapshot.serial_routing_lists ?? []}
+            bulkProfiles={snapshot.bulk_edit_profiles ?? []}
+            preservationTrains={snapshot.preservation_trains ?? []}
+            onFulfillBatchHold={async (reservationId) => (onFulfillBatchHold ? onFulfillBatchHold(reservationId) : 0)}
+            onPseudonymizeLoans={async () => (onPseudonymizeLoans ? onPseudonymizeLoans() : 0)}
+            onRecordIncident={async (input) => {
+              if (onRecordIncident) await onRecordIncident(input);
+            }}
+            onSaveHandover={async (input) => {
+              if (onSaveHandover) await onSaveHandover(input);
+            }}
+            onAdvanceTrain={async (id) => {
+              if (onAdvanceTrain) await onAdvanceTrain(id);
+            }}
+            onSaveBulkProfile={async (input) => {
+              if (onSaveBulkProfile) await onSaveBulkProfile(input);
+            }}
+            onAdvanceRouting={async (id) => {
+              if (onAdvanceRouting) await onAdvanceRouting(id);
+            }}
+            onUpdateSettings={async (patch) => {
+              if (onUpdateSettings) await onUpdateSettings(patch);
+            }}
           />
         </Suspense>
       )}

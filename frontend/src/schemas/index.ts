@@ -385,6 +385,8 @@ export interface Course {
   instructor_name: string;
   department: string;
   term: string;
+  enrolled_students?: number;
+  commercial_textbook_price?: number;
   is_active: boolean;
   is_archived?: boolean;
   archived_at?: string | null;
@@ -530,6 +532,14 @@ export interface RepositoryItem {
   funder_name?: string;
   grant_number?: string;
   openalex_work_id?: string;
+  peer_review_status?: 'Submitted' | 'ReviewerAssigned' | 'ChangesRequested' | 'Approved';
+  assigned_reviewer_name?: string;
+  reviewer_notes?: string;
+  pps_risk_score?: number;
+  imrad_score?: number;
+  takedown_status?: 'None' | 'NoticeReceived' | 'UnderReview' | 'Embargoed';
+  takedown_reason?: string;
+  codemeta_json?: string;
   created_at: string;
 }
 
@@ -1017,6 +1027,95 @@ export interface LinkRotAudit {
   checked_at: string;
 }
 
+export interface PatronIncident {
+  id: string;
+  member_id: string | null;
+  patron_label: string;
+  category: 'Conduct' | 'Safety' | 'Facility' | 'Medical' | 'Trespass';
+  severity: 'Low' | 'Medium' | 'High';
+  description: string;
+  suspension_until: string | null;
+  status: 'Open' | 'UnderReview' | 'Resolved';
+  reported_by: string;
+  created_at: string;
+}
+
+export interface ShiftHandover {
+  id: string;
+  shift_label: string;
+  staff_name: string;
+  bookdrop_swept: boolean;
+  lockers_audited: boolean;
+  unreturned_keys_count: number;
+  pinned_note: string;
+  created_at: string;
+}
+
+export interface DiyMemoryLabBooking {
+  id: string;
+  member_id: string;
+  member_name: string;
+  station_name: string;
+  media_format: 'VHS-to-MP4' | 'AudioCassette-to-WAV' | 'SlideFilm-Scan' | '8mm-Reel';
+  booking_date: string;
+  slot: StudySlot;
+  usb_checklist_confirmed: boolean;
+  status: 'Confirmed' | 'Completed' | 'Cancelled';
+  created_at: string;
+}
+
+export interface SerialRoutingList {
+  id: string;
+  subscription_id: string;
+  journal_title: string;
+  issue_label: string;
+  subscribers: string[];
+  current_holder_idx: number;
+  created_at: string;
+}
+
+export interface AlternativeFormatRequest {
+  id: string;
+  book_id: string;
+  member_id: string;
+  member_name: string;
+  requested_format: 'DAISY_Audio' | 'BRF_Braille' | 'LargePrint_EPUB' | 'Tagged_PDF_UA2';
+  sugamya_reference: string;
+  status: 'Pending' | 'InRemediation' | 'Ready';
+  download_url: string;
+  created_at: string;
+}
+
+export interface BulkEditProfile {
+  id: string;
+  profile_name: string;
+  target_type: 'Books' | 'Copies' | 'PurchaseOrders';
+  query_filter: string;
+  target_field: string;
+  new_value: string;
+  last_run_at: string | null;
+  created_at: string;
+}
+
+export interface PreservationTrain {
+  id: string;
+  train_name: string;
+  book_id: string | null;
+  stage: 'Waitlist' | 'InTrain' | 'Bindery' | 'QualityCheck' | 'Shelved';
+  technician: string;
+  notes: string;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface EquipmentBundle {
+  id: string;
+  bundle_name: string;
+  equipment_ids: string[];
+  notes: string;
+  created_at: string;
+}
+
 export interface CrewWeedingCandidate {
   book_id: string;
   title: string;
@@ -1106,6 +1205,14 @@ export interface LibraryDatabase {
   pos_shifts?: PosShift[];
   conservation_treatments?: ConservationTreatment[];
   link_rot_audits?: LinkRotAudit[];
+  patron_incidents?: PatronIncident[];
+  shift_handovers?: ShiftHandover[];
+  diy_memory_lab_bookings?: DiyMemoryLabBooking[];
+  serial_routing_lists?: SerialRoutingList[];
+  alternative_format_requests?: AlternativeFormatRequest[];
+  bulk_edit_profiles?: BulkEditProfile[];
+  preservation_trains?: PreservationTrain[];
+  equipment_bundles?: EquipmentBundle[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];
