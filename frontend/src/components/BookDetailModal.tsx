@@ -97,7 +97,8 @@ interface BookDetailModalProps {
   ) => Promise<void>;
   onDeleteReview: (reviewId: string) => Promise<void>;
   onSubmitBorrowRequest: (bookId: string, notes: string) => Promise<void>;
-  onPlaceHold: (bookId: string) => Promise<void>;
+  onPlaceHold: (bookId: string, patronExpiresAt?: string | null) => Promise<void>;
+  onRecordInHouseUse?: (bookId: string) => Promise<number>;
   onAcquireCdlSeat?: (bookId: string) => Promise<void>;
   onReleaseCdlSeat?: (cdlLoanId: string) => Promise<void>;
   onRecordPdaPreview?: (bookId: string) => Promise<{
@@ -170,6 +171,7 @@ export function BookDetailModal({
   onDeleteReview,
   onSubmitBorrowRequest,
   onPlaceHold,
+  onRecordInHouseUse,
   onAcquireCdlSeat,
   onReleaseCdlSeat,
   onRecordPdaPreview,
@@ -186,6 +188,7 @@ export function BookDetailModal({
   onOpenAuth,
 }: BookDetailModalProps) {
   const [notes, setNotes] = useState('');
+  const [holdExpiresDraft, setHoldExpiresDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
@@ -1115,6 +1118,29 @@ export function BookDetailModal({
                     <StatusBadge tone="amber">Borrow Request Pending Approval</StatusBadge>
                   ) : hasActiveHold ? (
                     <StatusBadge tone="amber">Waitlist Hold Active</StatusBadge>
+                  ) : book.in_library_use_only ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge tone="sky">
+                        In Library Use Only ({book.in_house_use_count ?? 0} desk scan(s))
+                      </StatusBadge>
+                      {onRecordInHouseUse && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            handleAction(
+                              async () => {
+                                await onRecordInHouseUse(book.id);
+                              },
+                              'Recorded in-house reading room desk use!'
+                            )
+                          }
+                          className="rounded-lg bg-sky-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+                        >
+                          Log In-House Desk Use
+                        </button>
+                      )}
+                    </div>
                   ) : item.availableCopies > 0 ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <input
@@ -1141,12 +1167,20 @@ export function BookDetailModal({
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="date"
+                        aria-label="Optional patron hold expiration date"
+                        title="Optional Evergreen-style Hold Cancellation Date"
+                        value={holdExpiresDraft}
+                        onChange={(e) => setHoldExpiresDraft(e.target.value)}
+                        className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-stone-800"
+                      />
                       <button
                         type="button"
                         disabled={busy || book.is_archived || item.checkedOutCopies + item.reservedCopies === 0}
                         onClick={() =>
                           handleAction(
-                            () => onPlaceHold(book.id),
+                            () => onPlaceHold(book.id, holdExpiresDraft || null),
                             'Added to the FIFO reservation waitlist!'
                           )
                         }

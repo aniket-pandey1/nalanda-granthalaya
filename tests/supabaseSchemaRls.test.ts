@@ -359,6 +359,34 @@ describe('Security Hygiene & Supabase SQL Migration Verification', () => {
       expect(fs.existsSync(path.join(functionsDir, `${fnName}/index.ts`))).toBe(true);
     }
 
+    const m27 = fs.readFileSync(
+      path.join(migrationsDir, '202612210027_phase12_croissant_sroi_conspectus_risk.sql'),
+      'utf8',
+    );
+    for (const tbl of [
+      'prisma_screening_records',
+      'collection_conspectus',
+      'risk_register_entries',
+      'circulation_email_receipts',
+    ]) {
+      expect(m27).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+      expect(m27).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY;`);
+    }
+    expect(m27).toContain('CREATE OR REPLACE FUNCTION public.self_renew_ecard');
+    expect(m27).toContain('CREATE OR REPLACE FUNCTION public.record_in_house_book_use');
+    expect(m27).toContain('CREATE OR REPLACE FUNCTION public.consume_analytics_dp_budget');
+    expect(m27).toContain('REVOKE ALL ON FUNCTION public.self_renew_ecard() FROM PUBLIC, anon');
+    expect(m27).toContain('(SELECT auth.uid())');
+    expect(m27).not.toMatch(/\bDELETE\s+FROM\b/i);
+
+    const m28 = fs.readFileSync(
+      path.join(migrationsDir, '202612210028_seed_phase12_data.sql'),
+      'utf8',
+    );
+    expect(m28).toContain('collection_conspectus');
+    expect(m28).toContain('risk_register_entries');
+    expect(m28).toContain('prisma_screening_records');
+
     // Migration 0013 + regression guard: no policy granting anon access may reference private.* helpers
     const m13 = fs.readFileSync(
       path.join(migrationsDir, '202612200013_fix_anon_select_policies.sql'),

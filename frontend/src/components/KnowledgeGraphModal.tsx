@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, GitBranch, MessageSquareText, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { BookOpen, Download, GitBranch, MessageSquareText, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { EnrichedBook } from '../domain/catalogQuery.ts';
 import {
   answerQuestionFromCollectionGraph,
@@ -25,7 +25,13 @@ import {
   type RagContextStrategy,
 } from '../domain/phase10Governance.ts';
 import { runCitationGraphHybridRag } from '../domain/phase11DiscoveryAiDomain.ts';
-import type { AuthorityTerm, BookRelation, Loan } from '../schemas/index.ts';
+import {
+  auditGroupQueryFairness,
+  exportKnowledgeGraphToObsidianCanvas,
+  runWarcGptArchiveRag,
+} from '../domain/index.ts';
+import { triggerFileDownload } from '../services/bulkTransfer.ts';
+import type { AuthorityTerm, BookRelation, Loan, WebArchiveQaEntry } from '../schemas/index.ts';
 
 interface KnowledgeGraphModalProps {
   initialBook?: EnrichedBook | null;
@@ -33,6 +39,7 @@ interface KnowledgeGraphModalProps {
   loans?: Loan[];
   relations: BookRelation[];
   authorityTerms: AuthorityTerm[];
+  webArchiveQa?: WebArchiveQaEntry[];
   onSelectBook: (item: EnrichedBook) => void;
   onClose: () => void;
 }
@@ -43,6 +50,7 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
   loans = [],
   relations,
   authorityTerms,
+  webArchiveQa = [],
   onSelectBook,
   onClose,
 }) => {
@@ -636,6 +644,54 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
                   ))}
                 </div>
               )}
+
+              {/* Phase 12: Obsidian .canvas Export, WARC-GPT & SIGIR Group Query Fairness */}
+              {(() => {
+                const fairness = auditGroupQueryFairness(catalog.map((c) => c.book));
+                const warcRag = runWarcGptArchiveRag(submittedQuery || question, webArchiveQa);
+                const relatedItems = catalog.filter(
+                  (c) =>
+                    c.book.id !== selectedBookId &&
+                    (neighborhood?.nodes.some((n) => n.book?.book.id === c.book.id) ?? false)
+                );
+                return (
+                  <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-indigo-950">
+                        WARC-GPT · Group Fairness · JSON Canvas 1.0
+                      </span>
+                      {neighborhood?.center.book && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const canvasJson = exportKnowledgeGraphToObsidianCanvas(
+                              neighborhood.center.book!.book,
+                              relatedItems,
+                              relations,
+                              authorityTerms
+                            );
+                            triggerFileDownload(
+                              `nalanda-graph-${neighborhood.center.book!.book.id.slice(0, 8)}.canvas`,
+                              canvasJson,
+                              'application/json'
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-800"
+                        >
+                          <Download className="h-3 w-3" /> Export Obsidian .canvas
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-indigo-900">{warcRag.answerSummary}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[10px]">
+                      <span className="font-semibold text-stone-800">
+                        SIGIR Group Query Fairness Parity: <strong>{fairness.overallParityScorePct}%</strong>
+                      </span>
+                      <span className="text-stone-600">{fairness.auditNote}</span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>

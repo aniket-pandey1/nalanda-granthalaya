@@ -113,6 +113,7 @@ export function BookFormModal({
   const [openAireGrantId, setOpenAireGrantId] = useState('');
   const [isChallenged, setIsChallenged] = useState(false);
   const [challengeContext, setChallengeContext] = useState('');
+  const [inLibraryUseOnly, setInLibraryUseOnly] = useState(false);
   const [marcXmlDraft, setMarcXmlDraft] = useState('');
 
   // Initial physical copy stock (only when creating a new title)
@@ -178,6 +179,7 @@ export function BookFormModal({
       setOpenAireGrantId(initialBook.openaire_grant_id ?? '');
       setIsChallenged(Boolean(initialBook.is_challenged));
       setChallengeContext(initialBook.challenge_context ?? '');
+      setInLibraryUseOnly(Boolean(initialBook.in_library_use_only));
       setInitialCopyCount(0);
     } else {
       setIsbnQuery(initialPrefill?.isbn_13 ?? initialPrefill?.isbn_10 ?? '');
@@ -218,6 +220,7 @@ export function BookFormModal({
       setOpenAireGrantId('');
       setIsChallenged(false);
       setChallengeContext('');
+      setInLibraryUseOnly(false);
       setInitialCopyCount(1);
       setInitialShelfLocation('Floor 1 · General · A1');
       setInitialBranch('Main Granthalaya');
@@ -392,6 +395,7 @@ export function BookFormModal({
       openaire_grant_id: openAireGrantId.trim(),
       is_challenged: isChallenged,
       challenge_context: challengeContext.trim(),
+      in_library_use_only: inLibraryUseOnly,
       created_at: initialBook?.created_at ?? new Date().toISOString(),
     };
 
@@ -1241,6 +1245,15 @@ export function BookFormModal({
                   className="mt-1 w-full rounded border border-sky-300 bg-white px-2 py-1 text-[11px]"
                 />
               )}
+              <label className="mt-1.5 inline-flex items-center gap-1.5 font-semibold text-sky-950">
+                <input
+                  type="checkbox"
+                  checked={inLibraryUseOnly}
+                  onChange={(e) => setInLibraryUseOnly(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-sky-300"
+                />
+                In Library Use Only (Non-Circulating Reading Room)
+              </label>
             </div>
           </div>
 

@@ -82,6 +82,12 @@ const Phase11OperationsConsole = lazy(() =>
   }))
 );
 
+const Phase12GovernanceLab = lazy(() =>
+  import('../components/Phase12GovernanceLab.tsx').then((m) => ({
+    default: m.Phase12GovernanceLab,
+  }))
+);
+
 interface LibrarianAdminPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
@@ -375,6 +381,20 @@ interface LibrarianAdminPageProps {
     input: Omit<import('../schemas/index.ts').BulkEditProfile, 'id' | 'last_run_at' | 'created_at'>
   ) => Promise<void>;
   onAdvanceRouting?: (id: string) => Promise<void>;
+  onSaveConspectus?: (
+    input: Omit<import('../schemas/index.ts').CollectionConspectusEntry, 'id' | 'updated_at'>
+  ) => Promise<void>;
+  onSaveRiskEntry?: (
+    input: Omit<import('../schemas/index.ts').RiskRegisterEntry, 'id' | 'updated_at'>
+  ) => Promise<void>;
+  onResolveRisk?: (id: string, status: import('../schemas/index.ts').RiskRegisterEntry['status']) => Promise<void>;
+  onConsumeDpBudget?: (epsilon: number) => Promise<void>;
+  onSendEmailReceipt?: (input: {
+    memberId: string;
+    actionType: import('../schemas/index.ts').CirculationEmailReceipt['action_type'];
+    bookTitle: string;
+    dueDate: string | null;
+  }) => Promise<void>;
   onUpdateSettings?: (patch: Partial<import('../schemas/index.ts').LibrarySettings>) => Promise<void>;
 }
 
@@ -454,6 +474,11 @@ export function LibrarianAdminPage({
   onAdvanceTrain,
   onSaveBulkProfile,
   onAdvanceRouting,
+  onSaveConspectus,
+  onSaveRiskEntry,
+  onResolveRisk,
+  onConsumeDpBudget,
+  onSendEmailReceipt,
   onUpdateSettings,
 }: LibrarianAdminPageProps) {
   const [posFloatDraft, setPosFloatDraft] = useState('1000');
@@ -467,6 +492,7 @@ export function LibrarianAdminPage({
     | 'ops'
     | 'standards'
     | 'phase11'
+    | 'phase12'
     | 'claims'
     | 'suggestions'
     | 'donations'
@@ -741,6 +767,7 @@ export function LibrarianAdminPage({
               ['ops', t('acquisitionsHeading'), Sparkles],
               ['standards', l('ERM · PREMIS · Consortia', 'ईआरएम · प्रिमिस · कंसोर्टिया'), Sparkles],
               ['phase11', l('Global Federation & Safety', 'ग्लोबल फेडरेशन व सुरक्षा'), ShieldAlert],
+              ['phase12', l('Conspectus · Risk · DP · SROI', 'संग्रह · जोखिम · गोपनीयता · SROI'), Sparkles],
               ['claims', t('conditionClaimsTab'), FileWarning],
               ['suggestions', l('Book Requests', 'पुस्तक सुझाव'), Lightbulb],
               ['donations', l('Donations', 'पुस्तक दान'), Gift],
@@ -916,6 +943,41 @@ export function LibrarianAdminPage({
             }}
             onAdvanceRouting={async (id) => {
               if (onAdvanceRouting) await onAdvanceRouting(id);
+            }}
+            onUpdateSettings={async (patch) => {
+              if (onUpdateSettings) await onUpdateSettings(patch);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {subTab === 'phase12' && (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-stone-500">Loading Phase 12 Governance Lab…</div>}>
+          <Phase12GovernanceLab
+            books={snapshot.books}
+            copies={snapshot.copies}
+            members={snapshot.members}
+            loans={snapshot.loans}
+            eventRsvps={snapshot.event_rsvps ?? []}
+            treatments={snapshot.conservation_treatments ?? []}
+            settings={snapshot.library_settings}
+            conspectus={snapshot.collection_conspectus ?? []}
+            riskEntries={snapshot.risk_register_entries ?? []}
+            emailReceipts={snapshot.circulation_email_receipts ?? []}
+            onSaveConspectus={async (input) => {
+              if (onSaveConspectus) await onSaveConspectus(input);
+            }}
+            onSaveRiskEntry={async (input) => {
+              if (onSaveRiskEntry) await onSaveRiskEntry(input);
+            }}
+            onResolveRisk={async (id, status) => {
+              if (onResolveRisk) await onResolveRisk(id, status);
+            }}
+            onConsumeDpBudget={async (epsilon) => {
+              if (onConsumeDpBudget) await onConsumeDpBudget(epsilon);
+            }}
+            onSendEmailReceipt={async (input) => {
+              if (onSendEmailReceipt) await onSendEmailReceipt(input);
             }}
             onUpdateSettings={async (patch) => {
               if (onUpdateSettings) await onUpdateSettings(patch);

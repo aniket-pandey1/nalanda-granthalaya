@@ -19,6 +19,7 @@ import {
   evaluateGreenLibraryMetrics,
   evaluatePortfolioAccessibilityCompliance,
 } from '../domain/phase9Governance.ts';
+import { calculateInstitutionalSroi } from '../domain/index.ts';
 import {
   LibrarySettingsSchema,
   type LibrarySettings,
@@ -667,6 +668,39 @@ export function AnalyticsDashboardPage({
                     ))}
                   </div>
                 </section>
+
+                {/* Phase 12: Institutional SROI & OpenDP Epsilon Privacy Budget Summary */}
+                {(() => {
+                  const sroi = calculateInstitutionalSroi(
+                    snapshot.loans.length,
+                    snapshot.event_rsvps?.length ?? 0
+                  );
+                  const epsUsed = snapshot.library_settings.dp_epsilon_consumed ?? 0;
+                  const epsTotal = snapshot.library_settings.dp_epsilon_budget_total ?? 10;
+                  return (
+                    <section className="grid gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5 shadow-sm sm:grid-cols-3 text-xs">
+                      <div className="rounded-xl border border-emerald-200 bg-white p-3">
+                        <p className="text-stone-500">Institutional SROI Multiplier</p>
+                        <p className="mt-0.5 text-lg font-bold text-emerald-900">{sroi.sroiRatio}x ROI</p>
+                        <p className="text-[11px] text-emerald-800">{sroi.netReturnHeadline}</p>
+                      </div>
+                      <div className="rounded-xl border border-sky-200 bg-white p-3">
+                        <p className="text-stone-500">OpenDP ε-Privacy Query Budget</p>
+                        <p className="mt-0.5 text-lg font-bold text-sky-900">ε {epsUsed} / {epsTotal}</p>
+                        <p className="text-[11px] text-sky-800">Laplace mechanism protects patron release rows</p>
+                      </div>
+                      <div className="rounded-xl border border-amber-200 bg-white p-3">
+                        <p className="text-stone-500">Conspectus &amp; Safeguarding Plans</p>
+                        <p className="mt-0.5 text-lg font-bold text-amber-950">
+                          {(snapshot.collection_conspectus ?? []).length} Subject Divisions
+                        </p>
+                        <p className="text-[11px] text-amber-900">
+                          {(snapshot.risk_register_entries ?? []).length} active CSP risk controls logged
+                        </p>
+                      </div>
+                    </section>
+                  );
+                })()}
               </div>
             );
           })()}

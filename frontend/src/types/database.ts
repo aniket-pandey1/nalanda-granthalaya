@@ -15,9 +15,11 @@ import type {
   BulkEditProfile,
   CdlLoan,
   ChallengeEntry,
+  CirculationEmailReceipt,
   CirculationOverride,
   ClubDiscussion,
   CoarNotification,
+  CollectionConspectusEntry,
   ConservationTreatment,
   Copy,
   CopyConditionLog,
@@ -59,6 +61,7 @@ import type {
   PremisEvent,
   PreservationObject,
   PreservationTrain,
+  PrismaScreeningRecord,
   ProxyAuthorization,
   PurchaseOrder,
   ReadingChallenge,
@@ -69,6 +72,7 @@ import type {
   RepositoryAccessRequest,
   RepositoryItem,
   Reservation,
+  RiskRegisterEntry,
   SavedSearchAlert,
   SerialIssue,
   SerialRoutingList,
@@ -514,6 +518,26 @@ export interface Database {
         Row: EquipmentBundle;
         Insert: Omit<EquipmentBundle, 'id' | 'created_at'> & { id?: string };
         Update: Partial<Omit<EquipmentBundle, 'id' | 'created_at'>>;
+      };
+      prisma_screening_records: {
+        Row: PrismaScreeningRecord;
+        Insert: Omit<PrismaScreeningRecord, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<PrismaScreeningRecord, 'id' | 'created_at'>>;
+      };
+      collection_conspectus: {
+        Row: CollectionConspectusEntry;
+        Insert: Omit<CollectionConspectusEntry, 'id' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<CollectionConspectusEntry, 'id'>>;
+      };
+      risk_register_entries: {
+        Row: RiskRegisterEntry;
+        Insert: Omit<RiskRegisterEntry, 'id' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<RiskRegisterEntry, 'id'>>;
+      };
+      circulation_email_receipts: {
+        Row: CirculationEmailReceipt;
+        Insert: Omit<CirculationEmailReceipt, 'id' | 'sent_at'> & { id?: string };
+        Update: never;
       };
     };
   };

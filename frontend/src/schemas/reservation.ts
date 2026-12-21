@@ -30,6 +30,7 @@ export const ReservationSchema = z.object({
   work_group_id: z.string().nullable().optional(),
   is_group_hold: z.boolean().optional(),
   hold_group_batch_id: z.string().nullable().optional(),
+  patron_expires_at: z.string().nullable().optional(),
   status: ReservationStatusSchema,
 });
 

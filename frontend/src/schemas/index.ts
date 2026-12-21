@@ -540,7 +540,54 @@ export interface RepositoryItem {
   takedown_status?: 'None' | 'NoticeReceived' | 'UnderReview' | 'Embargoed';
   takedown_reason?: string;
   codemeta_json?: string;
+  stm_peer_review_tags?: string[];
+  un_sdg_tags?: string[];
+  overlay_endorsements?: Array<{ journal: string; summary: string; endorsedAt: string }>;
   created_at: string;
+}
+
+export interface PrismaScreeningRecord {
+  id: string;
+  topic: string;
+  candidate_title: string;
+  source_db: string;
+  abstract_snippet: string;
+  stage: 'Identification' | 'Screening' | 'Eligibility' | 'Included' | 'Excluded';
+  exclusion_reason: string;
+  screened_by: string;
+  created_at: string;
+}
+
+export interface CollectionConspectusEntry {
+  id: string;
+  subject_division: string;
+  call_range: string;
+  existing_strength: number;
+  current_intensity: number;
+  desired_level: number;
+  acq_unit: string;
+  updated_at: string;
+}
+
+export interface RiskRegisterEntry {
+  id: string;
+  asset_or_zone: string;
+  hazard_type: 'Flood' | 'Fire' | 'Mold' | 'Cyber' | 'Pests';
+  priority_tier: 'Tier1_Immediate' | 'Tier2_High' | 'Tier3_Monitor';
+  salvage_playbook: string;
+  ashrae_threshold_note: string;
+  status: 'Active' | 'Mitigated';
+  updated_at: string;
+}
+
+export interface CirculationEmailReceipt {
+  id: string;
+  member_id: string;
+  action_type: 'Checkout' | 'Renew' | 'CheckIn';
+  book_title: string;
+  due_date: string | null;
+  receipt_body: string;
+  sent_at: string;
 }
 
 export type IllStatus =
@@ -1213,6 +1260,10 @@ export interface LibraryDatabase {
   bulk_edit_profiles?: BulkEditProfile[];
   preservation_trains?: PreservationTrain[];
   equipment_bundles?: EquipmentBundle[];
+  prisma_screening_records?: PrismaScreeningRecord[];
+  collection_conspectus?: CollectionConspectusEntry[];
+  risk_register_entries?: RiskRegisterEntry[];
+  circulation_email_receipts?: CirculationEmailReceipt[];
   notifications: PatronNotification[];
   library_settings: LibrarySettings;
   audit_logs: AuditLogEntry[];

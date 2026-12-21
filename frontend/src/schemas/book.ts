@@ -111,6 +111,8 @@ export const BookSchema = z.object({
   is_challenged: z.boolean().optional(),
   challenge_context: z.string().trim().optional(),
   openaire_grant_id: z.string().trim().optional(),
+  in_library_use_only: z.boolean().optional(),
+  in_house_use_count: z.number().int().nonnegative().optional(),
   deleted_at: z.string().nullable().optional(),
   deleted_by: z.string().uuid().nullable().optional(),
   created_at: z.string().min(10),

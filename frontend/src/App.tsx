@@ -1183,6 +1183,18 @@ function AppContent() {
                     await service.requestAlternativeFormat(input);
                     await refreshAll();
                   }}
+                  onSelfRenewEcard={async () => {
+                    await service.selfRenewEcard();
+                    await refreshAll();
+                  }}
+                  onSetReservationExpiry={async (reservationId, expiresAt) => {
+                    await service.setReservationPatronExpiry(reservationId, expiresAt);
+                    await refreshAll();
+                  }}
+                  onDeleteReview={async (reviewId) => {
+                    await service.deleteBookReview(reviewId);
+                    await refreshAll();
+                  }}
                 />
               </Suspense>
             )}
@@ -1569,6 +1581,26 @@ function AppContent() {
                     await service.advanceSerialRoutingHolder(id);
                     await refreshAll();
                   }}
+                  onSaveConspectus={async (input) => {
+                    await service.saveConspectusEntry(input);
+                    await refreshAll();
+                  }}
+                  onSaveRiskEntry={async (input) => {
+                    await service.saveRiskRegisterEntry(input);
+                    await refreshAll();
+                  }}
+                  onResolveRisk={async (id, status) => {
+                    await service.resolveRiskEntry(id, status);
+                    await refreshAll();
+                  }}
+                  onConsumeDpBudget={async (epsilon) => {
+                    await service.consumeAnalyticsDpBudget(epsilon);
+                    await refreshAll();
+                  }}
+                  onSendEmailReceipt={async (input) => {
+                    await service.dispatchCirculationReceipt(input);
+                    await refreshAll();
+                  }}
                   onUpdateSettings={async (patch) => {
                     await service.updateSettings(patch);
                     await refreshAll();
@@ -1711,6 +1743,18 @@ function AppContent() {
                   }}
                   onUpdateIllStatus={async (id, status) => {
                     await service.updateIllStatus(id, status);
+                    await refreshAll();
+                  }}
+                  onUpdateRepositoryStmEndorsement={async (id, input) => {
+                    await service.updateRepositoryStmAndEndorsement(id, input);
+                    await refreshAll();
+                  }}
+                  onCreatePrismaCandidate={async (input) => {
+                    await service.createPrismaCandidate(input);
+                    await refreshAll();
+                  }}
+                  onUpdatePrismaStage={async (id, stage, exclusionReason) => {
+                    await service.updatePrismaStage(id, stage, exclusionReason);
                     await refreshAll();
                   }}
                   onOpenAuth={() => openAuthPage('user', 'signin')}
@@ -1932,9 +1976,17 @@ function AppContent() {
             await service.submitBorrowRequest(bookId, notes);
             await refreshAll();
           }}
-          onPlaceHold={async (bookId) => {
-            await service.placeHold(bookId);
+          onPlaceHold={async (bookId, patronExpiresAt) => {
+            const res = await service.placeHold(bookId);
+            if (patronExpiresAt) {
+              await service.setReservationPatronExpiry(res.reservation.id, patronExpiresAt);
+            }
             await refreshAll();
+          }}
+          onRecordInHouseUse={async (bookId) => {
+            const count = await service.recordInHouseBookUse(bookId);
+            await refreshAll();
+            return count;
           }}
           onAcquireCdlSeat={async (bookId) => {
             await service.acquireCdlSeat(bookId);
@@ -2065,6 +2117,7 @@ function AppContent() {
             loans={snapshot?.loans ?? []}
             relations={snapshot?.book_relations ?? []}
             authorityTerms={snapshot?.authority_terms ?? []}
+            webArchiveQa={snapshot?.web_archive_qa ?? []}
             onSelectBook={(item) => selectCatalogBook(item.book.id)}
             onClose={() => setKnowledgeGraphTarget(undefined)}
           />

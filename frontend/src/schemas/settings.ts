@@ -21,6 +21,9 @@ export const LibrarySettingsSchema = z.object({
   global_alert_banner: z.string().max(400).optional(),
   staff_idle_timeout_mins: z.number().int().min(1).max(240).optional(),
   eresource_click_stats: z.record(z.number()).optional(),
+  dp_epsilon_budget_total: z.number().positive().optional(),
+  dp_epsilon_consumed: z.number().nonnegative().optional(),
+  cloned_policies: z.array(z.record(z.unknown())).optional(),
   updated_at: z.string().optional(),
 });
 

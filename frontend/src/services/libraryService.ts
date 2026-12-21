@@ -99,6 +99,10 @@ import type {
   SuggestionStatus,
   SuggestionUpvote,
   Vendor,
+  CirculationEmailReceipt,
+  CollectionConspectusEntry,
+  PrismaScreeningRecord,
+  RiskRegisterEntry,
   WebAnnotation,
   WebArchiveQaEntry,
   WebAuthnCredential,
@@ -109,11 +113,13 @@ import {
   advancePreservationTrainStage,
   appendAudit,
   approveBorrowRequest,
+  buildCirculationReceiptText,
   cancelHold,
   checkoutCopy,
   computeLibraryKPIs,
   computePseudonymizedLoanHash,
   computeRecalledDueDate,
+  evaluateEcardSelfRenewalEligibility,
   evaluateLostReplacementBilling,
   fuseReciprocalRank,
   generateUuid,
@@ -136,6 +142,7 @@ import {
   type EnrichedBook,
   type LibraryKPIs,
 } from '../domain/index.ts';
+import { getMemberUnpaidFineTotal } from '../domain/eligibility.ts';
 import { addDays, todayISODate } from '../domain/dateUtils.ts';
 import { DEMO_USER_IDS, createInitialDemoDatabase } from './demoSeed.ts';
 import { getSupabaseClient } from './supabaseClient.ts';
@@ -240,6 +247,10 @@ export interface LibrarySnapshot {
   bulk_edit_profiles?: BulkEditProfile[];
   preservation_trains?: PreservationTrain[];
   equipment_bundles?: EquipmentBundle[];
+  prisma_screening_records?: PrismaScreeningRecord[];
+  collection_conspectus?: CollectionConspectusEntry[];
+  risk_register_entries?: RiskRegisterEntry[];
+  circulation_email_receipts?: CirculationEmailReceipt[];
   notifications: PatronNotification[];
   audit_logs: AuditLogEntry[];
   // Anonymized public catalog view computed by search_books() RPC or local engine
@@ -955,6 +966,42 @@ export interface LibraryService {
     reviewerNotes: string
   ): Promise<RepositoryItem>;
   trackEresourceOutboundClick(channel: string): Promise<void>;
+  selfRenewEcard(): Promise<Member>;
+  recordInHouseBookUse(bookId: string): Promise<number>;
+  consumeAnalyticsDpBudget(epsilon: number): Promise<{
+    dp_epsilon_consumed: number;
+    dp_epsilon_budget_total: number;
+  }>;
+  setReservationPatronExpiry(reservationId: string, expiresAt: string | null): Promise<Reservation>;
+  updateRepositoryStmAndEndorsement(
+    id: string,
+    input: {
+      stmPeerReviewTags?: string[];
+      unSdgTags?: string[];
+      overlayEndorsements?: Array<{ journal: string; summary: string; endorsedAt: string }>;
+    }
+  ): Promise<RepositoryItem>;
+  createPrismaCandidate(
+    input: Omit<PrismaScreeningRecord, 'id' | 'screened_by' | 'created_at'>
+  ): Promise<PrismaScreeningRecord>;
+  updatePrismaStage(
+    id: string,
+    stage: PrismaScreeningRecord['stage'],
+    exclusionReason?: string
+  ): Promise<PrismaScreeningRecord>;
+  saveConspectusEntry(
+    input: Omit<CollectionConspectusEntry, 'id' | 'updated_at'>
+  ): Promise<CollectionConspectusEntry>;
+  saveRiskRegisterEntry(
+    input: Omit<RiskRegisterEntry, 'id' | 'updated_at'>
+  ): Promise<RiskRegisterEntry>;
+  resolveRiskEntry(id: string, status: RiskRegisterEntry['status']): Promise<RiskRegisterEntry>;
+  dispatchCirculationReceipt(input: {
+    memberId: string;
+    actionType: CirculationEmailReceipt['action_type'];
+    bookTitle: string;
+    dueDate: string | null;
+  }): Promise<CirculationEmailReceipt>;
 }
 
 const DEMO_STORAGE_KEY = 'nalanda_demo_db_v1';
@@ -1399,6 +1446,14 @@ export class DemoLibraryService implements LibraryService {
       bulk_edit_profiles: isStaff ? (this.db.bulk_edit_profiles ?? []) : [],
       preservation_trains: this.db.preservation_trains ?? [],
       equipment_bundles: this.db.equipment_bundles ?? [],
+      prisma_screening_records: this.db.prisma_screening_records ?? [],
+      collection_conspectus: this.db.collection_conspectus ?? [],
+      risk_register_entries: isStaff ? (this.db.risk_register_entries ?? []) : [],
+      circulation_email_receipts: actor
+        ? isStaff
+          ? (this.db.circulation_email_receipts ?? [])
+          : (this.db.circulation_email_receipts ?? []).filter((r) => r.member_id === actor.id)
+        : [],
       audit_logs: isAdmin ? this.db.audit_logs : [],
       enrichedCatalog: searchResult ? searchResult.items : engine.getAll(),
       totalCatalogMatches: searchResult ? searchResult.totalMatches : engine.getAll().length,
@@ -5260,6 +5315,232 @@ export class DemoLibraryService implements LibraryService {
       },
     });
   }
+
+  async selfRenewEcard(): Promise<Member> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required for self-service eCard renewal.');
+    const unpaid = getMemberUnpaidFineTotal(actor.id, this.db.fines);
+    const check = evaluateEcardSelfRenewalEligibility(actor, unpaid);
+    if (!check.eligible) throw new Error(check.reason);
+    const nextExpiry = addDays(todayISODate(), 365);
+    const updated: Member = {
+      ...actor,
+      membership_expires_at: nextExpiry,
+      virtual_card_code:
+        actor.virtual_card_code || `NL-VC-${actor.id.slice(0, 6).toUpperCase()}`,
+      virtual_card_expires_at: nextExpiry,
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      members: this.db.members.map((m) => (m.id === actor.id ? updated : m)),
+    });
+    return updated;
+  }
+
+  async recordInHouseBookUse(bookId: string): Promise<number> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required to record in-house reading room count.');
+    let nextCount = 0;
+    this.writeDb({
+      ...this.db,
+      books: this.db.books.map((b) => {
+        if (b.id !== bookId) return b;
+        nextCount = (b.in_house_use_count ?? 0) + 1;
+        return { ...b, in_house_use_count: nextCount };
+      }),
+    });
+    return nextCount;
+  }
+
+  async consumeAnalyticsDpBudget(epsilon: number): Promise<{
+    dp_epsilon_consumed: number;
+    dp_epsilon_budget_total: number;
+  }> {
+    this.requireStaff();
+    const safeEps = Math.max(0.1, Math.min(2.0, epsilon));
+    const total = this.db.library_settings.dp_epsilon_budget_total ?? 10;
+    const nextConsumed = Number(
+      ((this.db.library_settings.dp_epsilon_consumed ?? 0) + safeEps).toFixed(2)
+    );
+    if (nextConsumed > total) {
+      throw new Error('Differential privacy epsilon budget exhausted.');
+    }
+    this.writeDb({
+      ...this.db,
+      library_settings: {
+        ...this.db.library_settings,
+        dp_epsilon_consumed: nextConsumed,
+      },
+    });
+    return { dp_epsilon_consumed: nextConsumed, dp_epsilon_budget_total: total };
+  }
+
+  async setReservationPatronExpiry(
+    reservationId: string,
+    expiresAt: string | null
+  ): Promise<Reservation> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required.');
+    const existing = this.db.reservations.find((r) => r.id === reservationId);
+    if (!existing) throw new Error('Hold reservation not found.');
+    const updated: Reservation = { ...existing, patron_expires_at: expiresAt };
+    this.writeDb({
+      ...this.db,
+      reservations: this.db.reservations.map((r) => (r.id === reservationId ? updated : r)),
+    });
+    return updated;
+  }
+
+  async updateRepositoryStmAndEndorsement(
+    id: string,
+    input: {
+      stmPeerReviewTags?: string[];
+      unSdgTags?: string[];
+      overlayEndorsements?: Array<{ journal: string; summary: string; endorsedAt: string }>;
+    }
+  ): Promise<RepositoryItem> {
+    const existing = (this.db.repository_items ?? []).find((r) => r.id === id);
+    if (!existing) throw new Error('Repository item not found.');
+    const updated: RepositoryItem = {
+      ...existing,
+      ...(input.stmPeerReviewTags !== undefined
+        ? { stm_peer_review_tags: input.stmPeerReviewTags }
+        : {}),
+      ...(input.unSdgTags !== undefined ? { un_sdg_tags: input.unSdgTags } : {}),
+      ...(input.overlayEndorsements !== undefined
+        ? { overlay_endorsements: input.overlayEndorsements }
+        : {}),
+    };
+    this.writeDb({
+      ...this.db,
+      repository_items: (this.db.repository_items ?? []).map((r) => (r.id === id ? updated : r)),
+    });
+    return updated;
+  }
+
+  async createPrismaCandidate(
+    input: Omit<PrismaScreeningRecord, 'id' | 'screened_by' | 'created_at'>
+  ): Promise<PrismaScreeningRecord> {
+    const actor = this.currentMemberSync();
+    if (!actor) throw new Error('Sign in required.');
+    const row: PrismaScreeningRecord = {
+      ...input,
+      id: generateUuid(),
+      screened_by: actor.full_name,
+      created_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      prisma_screening_records: [row, ...(this.db.prisma_screening_records ?? [])],
+    });
+    return row;
+  }
+
+  async updatePrismaStage(
+    id: string,
+    stage: PrismaScreeningRecord['stage'],
+    exclusionReason = ''
+  ): Promise<PrismaScreeningRecord> {
+    this.requireStaff();
+    const existing = (this.db.prisma_screening_records ?? []).find((r) => r.id === id);
+    if (!existing) throw new Error('PRISMA candidate not found.');
+    const updated: PrismaScreeningRecord = {
+      ...existing,
+      stage,
+      exclusion_reason: exclusionReason,
+    };
+    this.writeDb({
+      ...this.db,
+      prisma_screening_records: (this.db.prisma_screening_records ?? []).map((r) =>
+        r.id === id ? updated : r
+      ),
+    });
+    return updated;
+  }
+
+  async saveConspectusEntry(
+    input: Omit<CollectionConspectusEntry, 'id' | 'updated_at'>
+  ): Promise<CollectionConspectusEntry> {
+    this.requireStaff();
+    const row: CollectionConspectusEntry = {
+      ...input,
+      id: generateUuid(),
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      collection_conspectus: [row, ...(this.db.collection_conspectus ?? [])],
+    });
+    return row;
+  }
+
+  async saveRiskRegisterEntry(
+    input: Omit<RiskRegisterEntry, 'id' | 'updated_at'>
+  ): Promise<RiskRegisterEntry> {
+    this.requireStaff();
+    const row: RiskRegisterEntry = {
+      ...input,
+      id: generateUuid(),
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      risk_register_entries: [row, ...(this.db.risk_register_entries ?? [])],
+    });
+    return row;
+  }
+
+  async resolveRiskEntry(
+    id: string,
+    status: RiskRegisterEntry['status']
+  ): Promise<RiskRegisterEntry> {
+    this.requireStaff();
+    const existing = (this.db.risk_register_entries ?? []).find((r) => r.id === id);
+    if (!existing) throw new Error('Risk register entry not found.');
+    const updated: RiskRegisterEntry = {
+      ...existing,
+      status,
+      updated_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      risk_register_entries: (this.db.risk_register_entries ?? []).map((r) =>
+        r.id === id ? updated : r
+      ),
+    });
+    return updated;
+  }
+
+  async dispatchCirculationReceipt(input: {
+    memberId: string;
+    actionType: CirculationEmailReceipt['action_type'];
+    bookTitle: string;
+    dueDate: string | null;
+  }): Promise<CirculationEmailReceipt> {
+    this.requireStaff();
+    const member = this.db.members.find((m) => m.id === input.memberId);
+    const body = buildCirculationReceiptText(
+      input.actionType,
+      member?.full_name ?? 'Patron',
+      input.bookTitle,
+      input.dueDate
+    );
+    const row: CirculationEmailReceipt = {
+      id: generateUuid(),
+      member_id: input.memberId,
+      action_type: input.actionType,
+      book_title: input.bookTitle,
+      due_date: input.dueDate,
+      receipt_body: body,
+      sent_at: new Date().toISOString(),
+    };
+    this.writeDb({
+      ...this.db,
+      circulation_email_receipts: [row, ...(this.db.circulation_email_receipts ?? [])],
+    });
+    return row;
+  }
 }
 
 export class SupabaseLibraryService implements LibraryService {
@@ -5494,11 +5775,15 @@ export class SupabaseLibraryService implements LibraryService {
       bulkProfilesRes,
       preservTrainsRes,
       equipmentBundlesRes,
+      prismaRes,
+      conspectusRes,
+      riskRes,
+      emailReceiptsRes,
     ] = await Promise.all([
       sb
         .from('books')
         .select(
-          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,cultural_protocol,shelving_hold_policy,hard_due_date,bookplate_donor,bookplate_endowment,is_challenged,challenge_context,openaire_grant_id,deleted_at,deleted_by,created_at,updated_at'
+          'id,isbn_13,isbn_10,title,authors,publisher,pub_year,edition,genres,tags,concept_tags,language,format,synopsis,cover_url,digital_url,call_number,replacement_cost,is_archived,work_group_id,mood_tags,pace,content_warnings,accessibility_features,iiif_manifest_url,doi,open_alex_id,exam_tracks,reading_level,is_cdl_restricted,translit_search,a11y_schema,page_list_count,print_page_map,media_overlay_smil,lrm_work_uri,lrm_expression_notes,lrm_relator_role,pda_model,pda_preview_count,pda_threshold,ocr_pages,georef_gcps,series_name,series_position,tk_labels,external_link_health,memento_url,cultural_protocol,shelving_hold_policy,hard_due_date,bookplate_donor,bookplate_endowment,is_challenged,challenge_context,openaire_grant_id,in_library_use_only,in_house_use_count,deleted_at,deleted_by,created_at,updated_at'
         )
         .order('created_at', { ascending: false }),
       sb.from('copies').select('*').order('copy_code', { ascending: true }),
@@ -5613,6 +5898,14 @@ export class SupabaseLibraryService implements LibraryService {
       isStaff ? sb.from('bulk_edit_profiles').select('*').order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null }),
       isStaff ? sb.from('preservation_trains').select('*').order('updated_at', { ascending: false }).limit(50) : Promise.resolve({ data: [], error: null }),
       sb.from('equipment_bundles').select('*').order('created_at', { ascending: false }).limit(30),
+      sb.from('prisma_screening_records').select('*').order('created_at', { ascending: false }).limit(60),
+      sb.from('collection_conspectus').select('*').order('updated_at', { ascending: false }).limit(60),
+      isStaff ? sb.from('risk_register_entries').select('*').order('updated_at', { ascending: false }).limit(60) : Promise.resolve({ data: [], error: null }),
+      isStaff
+        ? sb.from('circulation_email_receipts').select('*').order('sent_at', { ascending: false }).limit(60)
+        : member
+          ? sb.from('circulation_email_receipts').select('*').eq('member_id', member.id).order('sent_at', { ascending: false }).limit(40)
+          : Promise.resolve({ data: [], error: null }),
     ]);
 
     if (booksRes.error) throw new Error(booksRes.error.message);
@@ -5728,6 +6021,10 @@ export class SupabaseLibraryService implements LibraryService {
       bulk_edit_profiles: bulkProfilesRes.error ? [] : ((bulkProfilesRes.data ?? []) as BulkEditProfile[]),
       preservation_trains: preservTrainsRes.error ? [] : ((preservTrainsRes.data ?? []) as PreservationTrain[]),
       equipment_bundles: equipmentBundlesRes.error ? [] : ((equipmentBundlesRes.data ?? []) as EquipmentBundle[]),
+      prisma_screening_records: prismaRes.error ? [] : ((prismaRes.data ?? []) as PrismaScreeningRecord[]),
+      collection_conspectus: conspectusRes.error ? [] : ((conspectusRes.data ?? []) as CollectionConspectusEntry[]),
+      risk_register_entries: riskRes.error ? [] : ((riskRes.data ?? []) as RiskRegisterEntry[]),
+      circulation_email_receipts: emailReceiptsRes.error ? [] : ((emailReceiptsRes.data ?? []) as CirculationEmailReceipt[]),
       notifications: (notifRes.data ?? []) as PatronNotification[],
       audit_logs: (auditRes.data ?? []) as AuditLogEntry[],
       enrichedCatalog,
@@ -8407,5 +8704,135 @@ export class SupabaseLibraryService implements LibraryService {
     } catch {
       // Best-effort counter for guest traffic
     }
+  }
+
+  async selfRenewEcard(): Promise<Member> {
+    return this.rpc<Member>('self_renew_ecard', {});
+  }
+
+  async recordInHouseBookUse(bookId: string): Promise<number> {
+    return this.rpc<number>('record_in_house_book_use', { p_book_id: bookId });
+  }
+
+  async consumeAnalyticsDpBudget(epsilon: number): Promise<{
+    dp_epsilon_consumed: number;
+    dp_epsilon_budget_total: number;
+  }> {
+    return this.rpc<{
+      dp_epsilon_consumed: number;
+      dp_epsilon_budget_total: number;
+    }>('consume_analytics_dp_budget', { p_epsilon: epsilon });
+  }
+
+  async setReservationPatronExpiry(
+    reservationId: string,
+    expiresAt: string | null
+  ): Promise<Reservation> {
+    return this.updateRowById<Reservation>('reservations', reservationId, {
+      patron_expires_at: expiresAt,
+    });
+  }
+
+  async updateRepositoryStmAndEndorsement(
+    id: string,
+    input: {
+      stmPeerReviewTags?: string[];
+      unSdgTags?: string[];
+      overlayEndorsements?: Array<{ journal: string; summary: string; endorsedAt: string }>;
+    }
+  ): Promise<RepositoryItem> {
+    const patch: Record<string, unknown> = {};
+    if (input.stmPeerReviewTags !== undefined) {
+      patch.stm_peer_review_tags = input.stmPeerReviewTags;
+    }
+    if (input.unSdgTags !== undefined) {
+      patch.un_sdg_tags = input.unSdgTags;
+    }
+    if (input.overlayEndorsements !== undefined) {
+      patch.overlay_endorsements = input.overlayEndorsements;
+    }
+    return this.updateRowById<RepositoryItem>('repository_items', id, patch);
+  }
+
+  async createPrismaCandidate(
+    input: Omit<PrismaScreeningRecord, 'id' | 'screened_by' | 'created_at'>
+  ): Promise<PrismaScreeningRecord> {
+    const actor = await this.getCurrentMember();
+    if (!actor) throw new Error('Sign in required.');
+    return this.insertRow<PrismaScreeningRecord>('prisma_screening_records', {
+      ...input,
+      screened_by: actor.full_name,
+    });
+  }
+
+  async updatePrismaStage(
+    id: string,
+    stage: PrismaScreeningRecord['stage'],
+    exclusionReason = ''
+  ): Promise<PrismaScreeningRecord> {
+    return this.updateRowById<PrismaScreeningRecord>('prisma_screening_records', id, {
+      stage,
+      exclusion_reason: exclusionReason,
+    });
+  }
+
+  async saveConspectusEntry(
+    input: Omit<CollectionConspectusEntry, 'id' | 'updated_at'>
+  ): Promise<CollectionConspectusEntry> {
+    return this.insertRow<CollectionConspectusEntry>('collection_conspectus', {
+      ...input,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  async saveRiskRegisterEntry(
+    input: Omit<RiskRegisterEntry, 'id' | 'updated_at'>
+  ): Promise<RiskRegisterEntry> {
+    return this.insertRow<RiskRegisterEntry>('risk_register_entries', {
+      ...input,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  async resolveRiskEntry(
+    id: string,
+    status: RiskRegisterEntry['status']
+  ): Promise<RiskRegisterEntry> {
+    return this.updateRowById<RiskRegisterEntry>('risk_register_entries', id, {
+      status,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  async dispatchCirculationReceipt(input: {
+    memberId: string;
+    actionType: CirculationEmailReceipt['action_type'];
+    bookTitle: string;
+    dueDate: string | null;
+  }): Promise<CirculationEmailReceipt> {
+    const sb = this.client();
+    const { data: mRow } = await (sb.from('members') as unknown as {
+      select: (c: string) => {
+        eq: (col: string, val: string) => {
+          maybeSingle: () => Promise<{ data: { full_name: string } | null }>;
+        };
+      };
+    })
+      .select('full_name')
+      .eq('id', input.memberId)
+      .maybeSingle();
+    const body = buildCirculationReceiptText(
+      input.actionType,
+      mRow?.full_name ?? 'Patron',
+      input.bookTitle,
+      input.dueDate
+    );
+    return this.insertRow<CirculationEmailReceipt>('circulation_email_receipts', {
+      member_id: input.memberId,
+      action_type: input.actionType,
+      book_title: input.bookTitle,
+      due_date: input.dueDate,
+      receipt_body: body,
+    });
   }
 }

@@ -51,6 +51,7 @@ const Phase11DiscoveryLabModal = lazy(() =>
   }))
 );
 import { IFLA_AI_MODEL_CARD } from '../domain/scholarlyIR.ts';
+import { getItemCirculationModeBadge } from '../domain/index.ts';
 import { LOCAL_CONTEXTS_LABELS } from '../services/fairAndArchiveApis.ts';
 import { makeFallbackCoverDataUrl } from '../services/demoSeed.ts';
 import { buildCoinsTitleAttr } from '../services/bibliographicFormats.ts';
@@ -1496,19 +1497,35 @@ export function CatalogPage({
                 </div>
 
                 <div className="mt-auto flex items-center justify-between border-t border-stone-100 bg-stone-50/75 px-4 py-2.5">
-                  {item.availableCopies > 0 ? (
-                    <StatusBadge tone="emerald">
-                      {item.availableCopies}/{item.totalCopies} {l('Available', 'उपलब्ध')}
-                    </StatusBadge>
-                  ) : book.digital_url ? (
-                    <StatusBadge tone="sky">
-                      {l('Digital Read Online', 'ऑनलाइन पढ़ें')}
-                    </StatusBadge>
-                  ) : (
-                    <StatusBadge tone="amber">
-                      {l('Waitlist', 'प्रतीक्षा')} ({item.waitlistCount})
-                    </StatusBadge>
-                  )}
+                  {(() => {
+                    const mode = getItemCirculationModeBadge(book, item.availableCopies);
+                    if (mode === 'In Library Use Only') {
+                      return (
+                        <StatusBadge tone="sky">
+                          {l('In Library Use Only', 'केवल पुस्तकालय अध्ययन')}
+                        </StatusBadge>
+                      );
+                    }
+                    if (mode === 'Available to Borrow') {
+                      return (
+                        <StatusBadge tone="emerald">
+                          {item.availableCopies}/{item.totalCopies} {l('Available', 'उपलब्ध')}
+                        </StatusBadge>
+                      );
+                    }
+                    if (mode === 'Online Open Access') {
+                      return (
+                        <StatusBadge tone="sky">
+                          {l('Digital Read Online', 'ऑनलाइन पढ़ें')}
+                        </StatusBadge>
+                      );
+                    }
+                    return (
+                      <StatusBadge tone="amber">
+                        {l('Waitlist', 'प्रतीक्षा')} ({item.waitlistCount})
+                      </StatusBadge>
+                    );
+                  })()}
                   <div className="flex items-center gap-2">
                     <button
                       type="button"

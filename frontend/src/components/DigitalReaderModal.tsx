@@ -31,6 +31,7 @@ import {
   inspectEpubAccessibility12,
   parseLatexSegmentsToAccessibleMath,
   searchOcrPagesFuzzy,
+  segmentIndicManuscriptParallelFolio,
 } from '../domain/index.ts';
 import { useI18n } from '../i18n/translations.ts';
 
@@ -108,6 +109,7 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
   const [fuzzyOcr, setFuzzyOcr] = useState<boolean>(true);
   const [miradorCompareOpen, setMiradorCompareOpen] = useState<boolean>(false);
   const [allmapsOpacity, setAllmapsOpacity] = useState<number>(75);
+  const [indicLayoutOpen, setIndicLayoutOpen] = useState<boolean>(false);
   const [activeSmilIdx, setActiveSmilIdx] = useState<number>(0);
   const [annBody, setAnnBody] = useState<string>('');
   const [annQuote, setAnnQuote] = useState<string>('');
@@ -947,6 +949,41 @@ export const DigitalReaderModal: React.FC<DigitalReaderModalProps> = ({
                         ))}
                       </div>
                     )}
+                    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/40 p-3 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-amber-950">
+                          IndicDocLayout · Parallel Bilingual Manuscript Alignment
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIndicLayoutOpen((v) => !v)}
+                          className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                        >
+                          {indicLayoutOpen ? 'Hide Folio Blocks' : 'Inspect IndicDocLayout Blocks'}
+                        </button>
+                      </div>
+                      {indicLayoutOpen && (
+                        <div className="grid gap-1.5">
+                          {segmentIndicManuscriptParallelFolio(
+                            book.synopsis || `${book.title}\n${book.authors.join(', ')}\n[Margin] Bilingual critical commentary`,
+                            quotesNotes
+                          ).map((blk) => (
+                            <div
+                              key={blk.blockId}
+                              className="grid gap-2 rounded-lg border border-amber-200 bg-white p-2 sm:grid-cols-2"
+                            >
+                              <div>
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
+                                  {blk.regionLabel} · {blk.bboxPercent}
+                                </span>
+                                <p className="mt-1 text-[11px] font-medium text-stone-800">{blk.sourceText}</p>
+                              </div>
+                              <p className="text-[11px] text-slate-600">{blk.englishGloss}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 

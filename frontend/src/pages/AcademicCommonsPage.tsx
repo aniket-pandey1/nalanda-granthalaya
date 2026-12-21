@@ -45,6 +45,12 @@ const Phase11ScholarlyToolsPanel = lazy(() =>
     default: m.Phase11ScholarlyToolsPanel,
   }))
 );
+
+const Phase12ScholarlySuite = lazy(() =>
+  import('../components/Phase12ScholarlySuite.tsx').then((m) => ({
+    default: m.Phase12ScholarlySuite,
+  }))
+);
 import { diffRepositoryRevisions } from '../domain/phase9Governance.ts';
 import {
   buildDataCite45Xml,
@@ -167,6 +173,22 @@ interface AcademicCommonsPageProps {
     notes?: string;
   }) => Promise<void>;
   onUpdateIllStatus: (illId: string, status: IllStatus) => Promise<void>;
+  onUpdateRepositoryStmEndorsement?: (
+    id: string,
+    input: {
+      stmPeerReviewTags?: string[];
+      unSdgTags?: string[];
+      overlayEndorsements?: Array<{ journal: string; summary: string; endorsedAt: string }>;
+    }
+  ) => Promise<void>;
+  onCreatePrismaCandidate?: (
+    input: Omit<import('../schemas/index.ts').PrismaScreeningRecord, 'id' | 'screened_by' | 'created_at'>
+  ) => Promise<void>;
+  onUpdatePrismaStage?: (
+    id: string,
+    stage: import('../schemas/index.ts').PrismaScreeningRecord['stage'],
+    exclusionReason?: string
+  ) => Promise<void>;
   onOpenAuth: () => void;
 }
 
@@ -191,6 +213,9 @@ export function AcademicCommonsPage({
   onUpdateRepositoryReviewDecision,
   onSubmitIllRequest,
   onUpdateIllStatus,
+  onUpdateRepositoryStmEndorsement,
+  onCreatePrismaCandidate,
+  onUpdatePrismaStage,
   onOpenAuth,
 }: AcademicCommonsPageProps) {
   const { t } = useI18n();
@@ -1900,6 +1925,28 @@ export function AcademicCommonsPage({
           onReviewDecision={async (id, status, reviewerName, reviewerNotes) => {
             if (onUpdateRepositoryReviewDecision) {
               await onUpdateRepositoryReviewDecision(id, status, reviewerName, reviewerNotes);
+            }
+          }}
+        />
+        <Phase12ScholarlySuite
+          currentMember={currentMember}
+          repositoryItems={snapshot.repository_items ?? []}
+          courses={snapshot.courses ?? []}
+          books={snapshot.books}
+          prismaRecords={snapshot.prisma_screening_records ?? []}
+          onUpdateRepoStmEndorsement={async (id, input) => {
+            if (onUpdateRepositoryStmEndorsement) {
+              await onUpdateRepositoryStmEndorsement(id, input);
+            }
+          }}
+          onCreatePrismaCandidate={async (input) => {
+            if (onCreatePrismaCandidate) {
+              await onCreatePrismaCandidate(input);
+            }
+          }}
+          onUpdatePrismaStage={async (id, stage, exclusionReason) => {
+            if (onUpdatePrismaStage) {
+              await onUpdatePrismaStage(id, stage, exclusionReason);
             }
           }}
         />

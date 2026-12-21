@@ -72,6 +72,12 @@ const Phase11PatronServicesPanel = lazy(() =>
   }))
 );
 
+const Phase12PatronWalletPanel = lazy(() =>
+  import('../components/Phase12PatronWalletPanel.tsx').then((m) => ({
+    default: m.Phase12PatronWalletPanel,
+  }))
+);
+
 interface PatronPortalPageProps {
   snapshot: LibrarySnapshot;
   currentMember: Member | null;
@@ -155,6 +161,9 @@ interface PatronPortalPageProps {
     bookId: string;
     requestedFormat: import('../schemas/index.ts').AlternativeFormatRequest['requested_format'];
   }) => Promise<unknown>;
+  onSelfRenewEcard?: () => Promise<unknown>;
+  onSetReservationExpiry?: (reservationId: string, expiresAt: string | null) => Promise<unknown>;
+  onDeleteReview?: (reviewId: string) => Promise<void>;
 }
 
 const SHELF_META: Record<ReadingShelf, string> = {
@@ -198,6 +207,9 @@ export function PatronPortalPage({
   onPlaceBatchHoldGroup,
   onBookMemoryLab,
   onRequestAltFormat,
+  onSelfRenewEcard,
+  onSetReservationExpiry,
+  onDeleteReview,
 }: PatronPortalPageProps) {
   const [proxyNameDraft, setProxyNameDraft] = useState('');
   const [proxyMemberIdDraft, setProxyMemberIdDraft] = useState('');
@@ -2590,6 +2602,23 @@ export function PatronPortalPage({
         </div>
       )}
       <Suspense fallback={<div className="h-24 animate-pulse rounded-2xl border border-stone-200 bg-white" />}>
+        <Phase12PatronWalletPanel
+          currentMember={currentMember}
+          allMembers={snapshot.members}
+          books={snapshot.books}
+          loans={snapshot.loans}
+          reservations={snapshot.reservations}
+          fines={snapshot.fines}
+          reviews={snapshot.book_reviews}
+          emailReceipts={snapshot.circulation_email_receipts ?? []}
+          onSelfRenewEcard={async () => {
+            if (onSelfRenewEcard) await onSelfRenewEcard();
+          }}
+          onSetReservationExpiry={async (reservationId, expiresAt) => {
+            if (onSetReservationExpiry) await onSetReservationExpiry(reservationId, expiresAt);
+          }}
+          onDeleteReview={onDeleteReview}
+        />
         <Phase11PatronServicesPanel
           currentMember={currentMember}
           books={snapshot.books}
